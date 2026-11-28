@@ -1,7 +1,7 @@
 import { defaultAvatar, formatPrice, formatPriceRaw, getConditionTone, normalizeComment, displayDate } from "../utils/helpers";
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { FaHeart, FaShareAlt, FaArrowLeft, FaShieldAlt, FaCheckCircle, FaChartLine, FaShippingFast, FaStore, FaRulerCombined, FaPalette, FaTag, FaEdit, FaComment, FaBolt, FaExchangeAlt, FaClock } from 'react-icons/fa';
+import { FaHeart, FaShareAlt, FaArrowLeft, FaShieldAlt, FaCheckCircle, FaChartLine, FaShippingFast, FaStore, FaRulerCombined, FaPalette, FaTag, FaEdit, FaComment, FaBolt, FaExchangeAlt, FaClock, FaFlag } from 'react-icons/fa';
 import api, { checkInWishlist } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -11,6 +11,7 @@ import MediaCarousel from '../components/MediaCarousel';
 import CommentSection from '../components/CommentSection';
 import OfferModal from '../components/OfferModal';
 import ChatModal from '../components/ChatModal';
+import ReportModal from '../components/ReportModal';
 import ListingCard from '../components/ListingCard';
 import { useCart } from '../context/CartContext';
 
@@ -41,6 +42,7 @@ const ListingDetail = () => {
   const [counterModalOpen, setCounterModalOpen] = useState(false);
   const [counterAmount, setCounterAmount] = useState('');
   const [chatModalOpen, setChatModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
 
   const isOwner = Boolean(
     user && listing && (user.id || user._id) === listing.seller?._id
@@ -691,6 +693,18 @@ const ListingDetail = () => {
               <button className="btn btn-outline" onClick={handleShare}>
                 <FaShareAlt /> Share
               </button>
+              {/* Reporting is a buyer-side action: the seller cannot report their
+                  own listing, and the report form needs a signed-in account. */}
+              {!isOwner && user && (
+                <button
+                  className="btn btn-outline"
+                  onClick={() => setReportModalOpen(true)}
+                  aria-label={`Report ${listing.title || 'this listing'}`}
+                  style={{ color: 'var(--td-error)', borderColor: 'var(--td-error)' }}
+                >
+                  <FaFlag aria-hidden="true" /> Report
+                </button>
+              )}
               {/* Message Seller lives in the purchase row below for available items;
                   keep it here only for sold items, where that row is not rendered. */}
               {!isOwner && user && listing.seller && listing.sold && (
@@ -918,6 +932,12 @@ const ListingDetail = () => {
         seller={listing.seller}
       />
     )}
+
+    <ReportModal
+      listing={listing}
+      isOpen={reportModalOpen}
+      onClose={() => setReportModalOpen(false)}
+    />
     </>
   );
 };

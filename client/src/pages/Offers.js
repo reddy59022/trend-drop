@@ -1,4 +1,5 @@
 import { defaultListingImage, formatPrice, timeAgo } from "../utils/helpers";
+import { demoThumbnail, demoThumbnailSrcSet, CARD_IMAGE_SIZES } from "../utils/images";
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
@@ -175,7 +176,14 @@ const Offers = () => {
     return (
       <div key={offer._id} className="offer-card" style={{ animation: 'fadeInUp 0.3s ease-out' }}>
         <Link to={`/listing/${offer.listing?._id}`} className="offer-image">
-          <img src={offer.listing?.images?.[0] || defaultListingImage} alt="" />
+          <img
+            src={demoThumbnail(offer.listing?.images?.[0]) || offer.listing?.images?.[0] || defaultListingImage}
+            srcSet={demoThumbnailSrcSet(offer.listing?.images?.[0]) || undefined}
+            sizes={demoThumbnail(offer.listing?.images?.[0]) ? CARD_IMAGE_SIZES : undefined}
+            alt=""
+            loading="lazy"
+            decoding="async"
+          />
         </Link>
         <div className="offer-details">
           <h4>{offer.listing?.title}</h4>

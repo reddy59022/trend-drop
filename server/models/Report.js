@@ -14,10 +14,15 @@ const reportSchema = new mongoose.Schema({
   reason: {
     type: String,
     required: true,
-    enum: ['Inappropriate', 'Counterfeit', 'Spam', 'Wrong category', 'Other'],
+    // Kept in step with the categories the report dialog offers and the
+    // route's own allow-list: a buyer-facing category the model does not know
+    // makes a valid submission fail schema validation with a 400.
+    enum: ['Inappropriate', 'Counterfeit', 'Misleading', 'Prohibited', 'Spam', 'Wrong category', 'Other'],
   },
   description: {
     type: String,
+    // The dialog's counter and maxLength must match this limit, or a long
+    // explanation is accepted by the form and rejected on submit.
     maxlength: 500,
   },
   status: {

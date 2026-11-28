@@ -4,14 +4,20 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 
+// These values are the moderation categories the API accepts verbatim
+// (server/models/Report.js enum). Lowercase slugs used to be submitted and
+// rejected with "Invalid report reason", so the dialog could never submit.
 const reportReasons = [
-  { value: 'inappropriate', label: 'Inappropriate Content', icon: <FaTimesCircle aria-hidden="true" /> },
-  { value: 'counterfeit', label: 'Counterfeit Item', icon: <FaExclamationTriangle aria-hidden="true" /> },
-  { value: 'misleading', label: 'Misleading Description', icon: <FaPen aria-hidden="true" /> },
-  { value: 'prohibited', label: 'Prohibited Item', icon: <FaBan aria-hidden="true" /> },
-  { value: 'spam', label: 'Spam', icon: <FaEnvelope aria-hidden="true" /> },
-  { value: 'other', label: 'Other', icon: <FaComment aria-hidden="true" /> },
+  { value: 'Inappropriate', label: 'Inappropriate Content', icon: <FaTimesCircle aria-hidden="true" /> },
+  { value: 'Counterfeit', label: 'Counterfeit Item', icon: <FaExclamationTriangle aria-hidden="true" /> },
+  { value: 'Misleading', label: 'Misleading Description', icon: <FaPen aria-hidden="true" /> },
+  { value: 'Prohibited', label: 'Prohibited Item', icon: <FaBan aria-hidden="true" /> },
+  { value: 'Spam', label: 'Spam', icon: <FaEnvelope aria-hidden="true" /> },
+  { value: 'Other', label: 'Other', icon: <FaComment aria-hidden="true" /> },
 ];
+
+// Matches Listing.description's maxlength on the server.
+const MAX_DETAILS = 500;
 
 const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
   const { user } = useAuth();
@@ -75,14 +81,19 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
 
           <form onSubmit={handleSubmit}>
             <div className="form-group" style={{ marginBottom: 16 }}>
-              <label className="form-label">Reason for Report</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
+              <span className="form-label" id="report-modal-reason-label">Reason for Report</span>
+              <div
+                role="group"
+                aria-labelledby="report-modal-reason-label"
+                style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}
+              >
                 {reportReasons.map((r) => (
                   <button
                     key={r.value}
                     type="button"
                     className={`btn btn-sm ${reason === r.value ? 'btn-danger' : 'btn-outline'}`}
                     onClick={() => setReason(r.value)}
+                    aria-pressed={reason === r.value}
                     style={{ justifyContent: 'flex-start', gap: 8 }}
                   >
                     <span>{r.icon}</span> {r.label}
@@ -98,10 +109,10 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
                 placeholder="Provide any additional information..."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                maxLength={1000}
+                maxLength={MAX_DETAILS}
                 rows={4}
               />
-              <div className="form-hint" style={{ textAlign: 'right' }}>{description.length}/1000</div>
+              <div className="form-hint" style={{ textAlign: 'right' }}>{description.length}/{MAX_DETAILS}</div>
             </div>
 
             <div style={{ display: 'flex', gap: 12 }}>

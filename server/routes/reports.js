@@ -11,7 +11,9 @@ const { isValidObjectId } = require('../utils/validators');
 router.post('/', auth, async (req, res) => {
   try {
     const { listingId, reason, description } = req.body;
-    const VALID_REASONS = ['Inappropriate', 'Counterfeit', 'Spam', 'Wrong category', 'Other'];
+    // Must cover every category ReportModal offers, plus the legacy values
+    // already stored on earlier reports.
+    const VALID_REASONS = ['Inappropriate', 'Counterfeit', 'Misleading', 'Prohibited', 'Spam', 'Wrong category', 'Other'];
     if (!VALID_REASONS.includes(reason)) {
       return res.status(400).json({ message: 'Invalid report reason' });
     }

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
 import api from '../services/api';
 import { formatPrice, defaultListingImage } from '../utils/helpers';
+import { demoThumbnail, demoThumbnailSrcSet, CARD_IMAGE_SIZES } from '../utils/images';
 import { toast } from 'react-toastify';
 import { FaHistory, FaTrash, FaSearch, FaEye } from 'react-icons/fa';
 
@@ -83,7 +84,14 @@ const RecentlyViewed = () => {
           {items.map((item, i) => (
             <div key={item._id} className="listing-card" style={{ animation: `fadeInUp 0.3s ease-out ${i * 0.03}s both` }}>
               <div className="listing-card-image">
-                <img src={item.images?.[0] || defaultListingImage} alt={item.title} />
+                <img
+                  src={demoThumbnail(item.images?.[0]) || item.images?.[0] || defaultListingImage}
+                  srcSet={demoThumbnailSrcSet(item.images?.[0]) || undefined}
+                  sizes={demoThumbnail(item.images?.[0]) ? CARD_IMAGE_SIZES : undefined}
+                  alt={item.title}
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div className="listing-card-info">
                 <h3 className="listing-card-title">{item.title}</h3>

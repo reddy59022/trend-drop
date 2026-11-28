@@ -54,6 +54,14 @@ describe('ListingDetail page', () => {
     expect(await screen.findByText('Vintage Denim Jacket')).toBeInTheDocument();
     expect(screen.getByText('Seller One')).toBeInTheDocument();
   });
+  test('a buyer can open the report dialog from the listing', async () => {
+    prime();
+    renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });
+    await screen.findByText('Vintage Denim Jacket');
+    fireEvent.click(screen.getByRole('button', { name: /report vintage denim jacket/i }));
+    expect(await screen.findByRole('heading', { name: /report listing/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/additional details/i)).toBeInTheDocument();
+  });
   test('like button calls the like endpoint', async () => {
     prime();
     api.post.mockResolvedValue({ data: { liked: true, likes: ['user123'] } });

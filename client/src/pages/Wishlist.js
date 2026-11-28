@@ -4,6 +4,7 @@ import { getWishlist, removeFromWishlist } from '../services/api';
 import { useNavigate, Link } from 'react-router-dom';
 import { FaHeart, FaSearch } from 'react-icons/fa';
 import { formatPrice, defaultListingImage } from '../utils/helpers';
+import { demoThumbnail, demoThumbnailSrcSet, CARD_IMAGE_SIZES } from '../utils/images';
 import { toast } from 'react-toastify';
 
 const Wishlist = () => {
@@ -66,7 +67,14 @@ const Wishlist = () => {
               style={{ animation: `fadeInUp 0.3s ease-out ${i * 0.03}s both`, cursor: 'pointer' }}
               onClick={() => navigate(`/listing/${item.listing._id}`)}>
               <div className="listing-card-image">
-                <img src={item.listing.images?.[0] || defaultListingImage} alt={item.listing.title} />
+                <img
+                  src={demoThumbnail(item.listing.images?.[0]) || item.listing.images?.[0] || defaultListingImage}
+                  srcSet={demoThumbnailSrcSet(item.listing.images?.[0]) || undefined}
+                  sizes={demoThumbnail(item.listing.images?.[0]) ? CARD_IMAGE_SIZES : undefined}
+                  alt={item.listing.title}
+                  loading="lazy"
+                  decoding="async"
+                />
                 <button
                   className="like-btn liked"
                   onClick={(e) => { e.stopPropagation(); handleRemove(item.listing._id); }}

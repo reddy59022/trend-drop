@@ -7,6 +7,7 @@ import { useCart } from '../context/CartContext';
 import { useTheme } from '../context/ThemeContext';
 import { toast } from 'react-toastify';
 import { parseVideoUrl } from '../utils/videoEmbed';
+import { demoThumbnail, demoThumbnailSrcSet, CARD_IMAGE_SIZES } from '../utils/images';
 import { defaultAvatar, defaultListingImage, getConditionTone, formatPrice } from '../utils/helpers';
 
 const ListingCard = React.memo(({ listing }) => {
@@ -87,6 +88,11 @@ const ListingCard = React.memo(({ listing }) => {
   const conditionTone = getConditionTone(listing.condition);
 
   const hasNoImages = !listing.images || listing.images.length === 0;
+  // Cards are ~260px wide, so they use the 520px variant of a local demo
+  // photo (srcSet still offers the 1024px original on large screens).
+  const primaryImage = listing.images?.[0];
+  const cardImage = demoThumbnail(primaryImage) || primaryImage || defaultListingImage;
+  const cardImageSrcSet = demoThumbnailSrcSet(primaryImage);
   
   // Try to get video thumbnail for card preview
   let videoThumbnail = null;
@@ -156,7 +162,9 @@ const ListingCard = React.memo(({ listing }) => {
           <>
             {!imageLoaded && <div className="skeleton skeleton-image" />}
             <img
-              src={listing.images?.[0] || defaultListingImage}
+              src={cardImage}
+              srcSet={cardImageSrcSet || undefined}
+              sizes={cardImageSrcSet ? CARD_IMAGE_SIZES : undefined}
               alt={listing.title}
               loading="lazy"
               decoding="async"

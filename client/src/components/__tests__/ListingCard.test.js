@@ -29,6 +29,20 @@ describe('ListingCard', () => {
     await waitFor(() => expect(img.getAttribute('src')).toContain('data:image/svg+xml'));
     expect(img).toHaveStyle({ opacity: 1 });
   });
+  test('local demo photos load the 520px thumbnail lazily with a srcSet fallback', () => {
+    renderPage(<ListingCard listing={{ ...listing(), images: ['/img/demo/wool-trench.jpg'] }} />);
+    const img = screen.getByAltText('Cool Shirt');
+    expect(img.getAttribute('src')).toBe('/img/demo/thumbs/wool-trench.jpg');
+    expect(img.getAttribute('srcset')).toBe('/img/demo/thumbs/wool-trench.jpg 520w, /img/demo/wool-trench.jpg 1024w');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('decoding', 'async');
+  });
+  test('a remotely hosted seller photo is used unchanged and has no srcSet', () => {
+    renderPage(<ListingCard listing={listing()} />);
+    const img = screen.getByAltText('Cool Shirt');
+    expect(img.getAttribute('src')).toBe('http://img');
+    expect(img.getAttribute('srcset')).toBeNull();
+  });
   test('renders the listing title, price, and a link to the detail page', () => {
     renderPage(<ListingCard listing={listing()} />);
     expect(screen.getByText('Cool Shirt')).toBeInTheDocument();
