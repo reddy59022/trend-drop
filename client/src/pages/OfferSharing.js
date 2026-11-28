@@ -6,6 +6,7 @@ import { getOfferSharingStats, shareOfferToLikers, createBundleOffer } from '../
 import api from '../services/api';
 import { toast } from 'react-toastify';
 import { defaultListingImage, formatPrice } from '../utils/helpers';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const OfferSharing = () => {
   const { user } = useAuth();
@@ -21,6 +22,16 @@ const OfferSharing = () => {
   // Not editable in the current UI, so a plain object is enough — useState
   // would only add a setter that is never called.
   const bundleData = { buyerId: '', discountPercent: 10 };
+  const { dialogProps: shareDialogProps } = useDialogA11y({
+    isOpen: showShareModal,
+    onClose: () => setShowShareModal(false),
+    titleId: 'offer-sharing-share-title',
+  });
+  const { dialogProps: bundleDialogProps } = useDialogA11y({
+    isOpen: showBundleModal,
+    onClose: () => setShowBundleModal(false),
+    titleId: 'offer-sharing-bundle-title',
+  });
 
   useEffect(() => {
     if (!user) {
@@ -196,8 +207,8 @@ const OfferSharing = () => {
           justifyContent: 'center',
           zIndex: 1000,
         }}>
-          <div className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '90%' }}>
-            <h3 style={{ marginBottom: 16 }}>Share Offer to Likers</h3>
+          <div {...shareDialogProps} className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '90%', outline: 'none' }}>
+            <h3 id="offer-sharing-share-title" style={{ marginBottom: 16 }}>Share Offer to Likers</h3>
             <div style={{ marginBottom: 12 }}>
               <label htmlFor="offer-sharing-discount" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Discount (%)</label>
               <input id="offer-sharing-discount"
@@ -235,8 +246,8 @@ const OfferSharing = () => {
           justifyContent: 'center',
           zIndex: 1000,
         }}>
-          <div className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 500, width: '90%' }}>
-            <h3 style={{ marginBottom: 16 }}>Create Bundle Offer</h3>
+          <div {...bundleDialogProps} className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 500, width: '90%', outline: 'none' }}>
+            <h3 id="offer-sharing-bundle-title" style={{ marginBottom: 16 }}>Create Bundle Offer</h3>
             <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
               Select at least 2 listings to create a bundle (10% automatic discount)
             </p>

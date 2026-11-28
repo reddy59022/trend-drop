@@ -6,6 +6,7 @@ import { updateAIPreferences, getAIRecommendations, generateAIRecommendations, g
 import ListingCard from '../components/ListingCard';
 import { toast } from 'react-toastify';
 import { formatPrice } from '../utils/helpers';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const AIStylist = () => {
   const { user } = useAuth();
@@ -22,6 +23,11 @@ const AIStylist = () => {
   });
   const [outfitModalOpen, setOutfitModalOpen] = useState(false);
   const [outfitName, setOutfitName] = useState('');
+  const { dialogProps } = useDialogA11y({
+    isOpen: outfitModalOpen,
+    onClose: () => { setOutfitModalOpen(false); setOutfitName(''); },
+    titleId: 'aistylist-outfit-title',
+  });
 
   // Declared before the effect that uses it (and stable while activeTab is
   // unchanged), so the effect still refetches exactly when the user switches
@@ -298,8 +304,8 @@ const AIStylist = () => {
           zIndex: 1000,
           padding: 16,
         }}>
-          <div className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '100%' }}>
-            <h3 style={{ marginBottom: 12 }}>Create Outfit</h3>
+          <div {...dialogProps} className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '100%', outline: 'none' }}>
+            <h3 id="aistylist-outfit-title" style={{ marginBottom: 12 }}>Create Outfit</h3>
             <input
               type="text"
               className="form-input"

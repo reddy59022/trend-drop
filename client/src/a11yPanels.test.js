@@ -193,3 +193,44 @@ describe('admin write actions confirm and announce their outcome', () => {
     expect(src).not.toMatch(/handleResolveReport[\s\S]{0,400}console\.error/);
   });
 });
+
+describe('page-level sheets behave like the shared dialogs', () => {
+  const sheets = [
+    ['pages/ARShowrooms.js', 'arshowrooms-create-title'],
+    ['pages/LiveEvents.js', 'live-events-create-title'],
+    ['pages/Parties.js', 'parties-create-title'],
+    ['pages/SocialCommerce.js', 'social-commerce-connect-title'],
+    ['pages/AuctionDetail.js', 'auction-bid-confirm-title'],
+    ['pages/AIStylist.js', 'aistylist-outfit-title'],
+    ['pages/OfferSharing.js', 'offer-sharing-share-title'],
+    ['pages/ListingDetail.js', 'listing-counter-offer-title'],
+  ];
+
+  test.each(sheets)('%s takes its dialog semantics from useDialogA11y', (file, titleId) => {
+    const src = read(file);
+    // Name, role, focus move/restore, Tab trap, Escape and inert background all
+    // come from one place instead of being re-implemented per sheet.
+    expect(src).toContain("from '../hooks/useDialogA11y'");
+    expect(src).toMatch(/\{\.\.\.\w*[dD]ialogProps\}/);
+    expect(src).toContain(`id="${titleId}"`);
+  });
+
+  test('OfferSharing wires both of its sheets', () => {
+    const src = read('pages/OfferSharing.js');
+    expect(src).toContain('{...shareDialogProps}');
+    expect(src).toContain('{...bundleDialogProps}');
+    expect(src).toContain('id="offer-sharing-bundle-title"');
+  });
+});
+
+describe('confirm and consent dialogs inert the page behind them', () => {
+  test.each([
+    ['context/ConfirmContext.js'],
+    ['components/LegalConsentGate.js'],
+  ])('%s restores the background when it closes', (file) => {
+    const src = read(file);
+    expect(src).toContain("from '../hooks/useDialogA11y'");
+    expect(src).toContain('inertBackground(dialogRef.current)');
+    expect(src).toContain('restoreBackground();');
+  });
+});

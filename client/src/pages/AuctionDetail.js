@@ -9,6 +9,7 @@ import { toast } from 'react-toastify';
 import { formatPrice, formatPriceRaw, displayDateTime } from '../utils/helpers';
 import MediaCarousel from '../components/MediaCarousel';
 import CommentSection from '../components/CommentSection';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 // STUN servers for WebRTC - helps establish direct peer connection
 const ICE_SERVERS = [
@@ -35,6 +36,11 @@ const AuctionDetail = () => {
   const peerConnectionsRef = useRef(new Map()); // For seller: viewerId -> RTCPeerConnection
   const remotePeerRef = useRef(null); // For viewer: RTCPeerConnection to seller
   const localStreamRef = useRef(null);
+  const { dialogProps } = useDialogA11y({
+    isOpen: showBidModal,
+    onClose: () => setShowBidModal(false),
+    titleId: 'auction-bid-confirm-title',
+  });
 
   // Wire up local stream to video element once it exists in the DOM
   // Critical fix: videoRef.current is null at the moment setIsStreaming(true) is called
@@ -753,8 +759,8 @@ const AuctionDetail = () => {
       {/* Bid Confirmation Modal */}
       {showBidModal && (
         <div className="modal-overlay" onClick={() => setShowBidModal(false)}>
-          <div className="modal-content glass-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400, padding: 'var(--td-space-xl)' }}>
-            <h3 style={{ marginBottom: 'var(--td-space-md)' }}>Confirm Bid</h3>
+          <div {...dialogProps} className="modal-content glass-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400, padding: 'var(--td-space-xl)', outline: 'none' }}>
+            <h3 id="auction-bid-confirm-title" style={{ marginBottom: 'var(--td-space-md)' }}>Confirm Bid</h3>
             <p style={{ marginBottom: 'var(--td-space-lg)' }}>
               Place bid of <strong>{formatPriceRaw(parseFloat(bidAmount), auction.currency || 'USD')}</strong>?
             </p>

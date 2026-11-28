@@ -4,6 +4,7 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { FaShareAlt, FaInstagram, FaTiktok, FaPinterest, FaSnapchat, FaFacebook, FaPlus, FaSync, FaTrash, FaMobileAlt } from 'react-icons/fa';
 import api from '../services/api';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const SocialCommerce = () => {
   const { user } = useAuth();
@@ -15,6 +16,11 @@ const SocialCommerce = () => {
   const [showConnectModal, setShowConnectModal] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState('');
   const [accountId, setAccountId] = useState('');
+  const { dialogProps } = useDialogA11y({
+    isOpen: showConnectModal,
+    onClose: () => setShowConnectModal(false),
+    titleId: 'social-commerce-connect-title',
+  });
 
   useEffect(() => {
     if (!user) {
@@ -181,9 +187,9 @@ const SocialCommerce = () => {
       {/* Connect Modal */}
       {showConnectModal && (
         <div className="modal-overlay" onClick={() => setShowConnectModal(false)}>
-          <div className="modal-content glass-card" onClick={e => e.stopPropagation()}>
+          <div {...dialogProps} className="modal-content glass-card" onClick={e => e.stopPropagation()} style={{ outline: 'none' }}>
             <div className="modal-header">
-              <h2>Connect Social Platform</h2>
+              <h2 id="social-commerce-connect-title">Connect Social Platform</h2>
               <button className="modal-close btn btn-icon btn-ghost" onClick={() => setShowConnectModal(false)} aria-label="Close connect account dialog">
                 ×
               </button>

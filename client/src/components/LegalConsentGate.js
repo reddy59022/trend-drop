@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getLegalConsentStatus, acceptLegalDocuments } from '../services/api';
+import { inertBackground } from '../hooks/useDialogA11y';
 
 const PUBLIC_PATHS = ['/legal', '/login', '/register', '/verify-email', '/forgot-password', '/reset-password', '/unavailable'];
 
@@ -37,6 +38,9 @@ export default function LegalConsentGate() {
     if (!open) return undefined;
     restoreFocusRef.current = document.activeElement;
     titleRef.current?.focus();
+    // The gate sits over the whole app, so the page behind it is inert while it
+    // is open — otherwise a pointer or a screen reader can reach it.
+    const restoreBackground = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
     const onKeyDown = (event) => {
       if (event.key !== 'Tab' || !dialogRef.current) return;
       const nodes = dialogRef.current.querySelectorAll(
@@ -56,6 +60,7 @@ export default function LegalConsentGate() {
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      restoreBackground();
       const opener = restoreFocusRef.current;
       // The gate opens on page load, so the "opener" is usually <body>. Sending
       // focus back there would restart the tab order at the top of the page;

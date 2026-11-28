@@ -14,6 +14,7 @@ import ChatModal from '../components/ChatModal';
 import ReportModal from '../components/ReportModal';
 import ListingCard from '../components/ListingCard';
 import { useCart } from '../context/CartContext';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const ListingDetail = () => {
   const { id } = useParams();
@@ -43,6 +44,13 @@ const ListingDetail = () => {
   const [counterAmount, setCounterAmount] = useState('');
   const [chatModalOpen, setChatModalOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  // The page renders its own counter-offer sheet next to the shared modals, so
+  // it needs the same focus trap, Escape handling and inert page behind it.
+  const { dialogProps: counterDialogProps } = useDialogA11y({
+    isOpen: counterModalOpen && Boolean(buyerOffer),
+    onClose: () => { setCounterModalOpen(false); setCounterAmount(''); },
+    titleId: 'listing-counter-offer-title',
+  });
 
   const isOwner = Boolean(
     user && listing && (user.id || user._id) === listing.seller?._id
@@ -855,8 +863,8 @@ const ListingDetail = () => {
         zIndex: 1000,
         padding: 16,
       }}>
-        <div className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '100%' }}>
-          <h3 style={{ marginBottom: 8 }}>Counter Offer</h3>
+        <div {...counterDialogProps} className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '100%', outline: 'none' }}>
+          <h3 id="listing-counter-offer-title" style={{ marginBottom: 8 }}>Counter Offer</h3>
           <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
             Enter your counter amount (must be higher than {formatPriceRaw(buyerOffer.counterAmount || buyerOffer.amount, buyerOffer.currency || 'USD')})
           </p>

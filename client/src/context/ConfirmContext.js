@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { FaExclamationTriangle } from 'react-icons/fa';
+import { inertBackground } from '../hooks/useDialogA11y';
 
 /**
  * Cross-platform confirm dialog.
@@ -62,6 +63,9 @@ export const ConfirmProvider = ({ children }) => {
     if (!open) return undefined;
     restoreFocusRef.current = document.activeElement;
     cancelRef.current?.focus();
+    // aria-modal promises the page behind is unavailable; inert makes that true
+    // for pointer and AT users instead of only for Tab order.
+    const restoreBackground = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -86,6 +90,7 @@ export const ConfirmProvider = ({ children }) => {
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      restoreBackground();
       const opener = restoreFocusRef.current;
       // The row an action came from is usually replaced by the refetch that
       // follows, so fall back to the main landmark rather than dropping focus

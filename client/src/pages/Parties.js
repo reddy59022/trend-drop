@@ -5,6 +5,7 @@ import api from '../services/api';
 import { toast } from 'react-toastify';
 import { FaCalendarAlt, FaUsers, FaShare, FaClock, FaTag, FaHeart, FaSearch, FaPlus, FaGlassCheers } from 'react-icons/fa';
 import { displayDate } from '../utils/helpers';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const Parties = () => {
   const { user } = useAuth();
@@ -19,6 +20,11 @@ const Parties = () => {
     startTime: '',
     endTime: '',
     discountPercent: 10,
+  });
+  const { dialogProps } = useDialogA11y({
+    isOpen: showCreateModal,
+    onClose: () => setShowCreateModal(false),
+    titleId: 'parties-create-title',
   });
 
   const categories = ['All', 'Women', 'Men', 'Kids', 'Electronics', 'Home', 'Beauty', 'Accessories'];
@@ -215,8 +221,8 @@ const Parties = () => {
       {/* Create Party Modal */}
       {showCreateModal && (
         <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-          <div className="glass-card" style={{ maxWidth: 500, margin: '40px auto', padding: 'var(--td-space-lg)' }} onClick={e => e.stopPropagation()}>
-            <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Host a Shopping Party</h3>
+          <div {...dialogProps} className="glass-card" style={{ maxWidth: 500, margin: '40px auto', padding: 'var(--td-space-lg)', outline: 'none' }} onClick={e => e.stopPropagation()}>
+            <h3 id="parties-create-title" style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Host a Shopping Party</h3>
             <form onSubmit={handleCreateParty}>
               <div className="form-group">
                 <label htmlFor="parties-title" className="form-label">Title</label>

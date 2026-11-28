@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaVideo, FaCalendarAlt, FaUsers, FaTag, FaPlay, FaClock, FaChartBar, FaPlus } from 'react-icons/fa';
 import api from '../services/api';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const LiveEvents = () => {
   const { user } = useAuth();
@@ -25,6 +26,11 @@ const LiveEvents = () => {
     endTime: '',
     discount: 10,
     maxViewers: 100,
+  });
+  const { dialogProps } = useDialogA11y({
+    isOpen: showCreateModal,
+    onClose: () => setShowCreateModal(false),
+    titleId: 'live-events-create-title',
   });
 
   // Declared before the effect that uses it (and stable while user/activeTab
@@ -273,9 +279,9 @@ const LiveEvents = () => {
       {/* Create Event Modal */}
       {showCreateModal && (
         <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-          <div className="modal-content glass-card" onClick={e => e.stopPropagation()}>
+          <div {...dialogProps} className="modal-content glass-card" onClick={e => e.stopPropagation()} style={{ outline: 'none' }}>
             <div className="modal-header">
-              <h2>Create Live Shopping Event</h2>
+              <h2 id="live-events-create-title">Create Live Shopping Event</h2>
               <button className="modal-close btn btn-icon btn-ghost" onClick={() => setShowCreateModal(false)} aria-label="Close create event dialog">
                 ×
               </button>

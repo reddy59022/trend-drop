@@ -4,6 +4,7 @@ import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { FaCube, FaPlus, FaTrash, FaHeart, FaEye, FaHome, FaBed, FaChair, FaStore } from 'react-icons/fa';
 import api from '../services/api';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const ARShowrooms = () => {
   const { user } = useAuth();
@@ -19,6 +20,11 @@ const ARShowrooms = () => {
     roomType: 'custom',
     dimensions: { width: 10, length: 10, height: 3 },
     tags: [],
+  });
+  const { dialogProps } = useDialogA11y({
+    isOpen: showCreateModal,
+    onClose: () => setShowCreateModal(false),
+    titleId: 'arshowrooms-create-title',
   });
 
   // Declared before the effect that uses it (and stable while user/activeTab
@@ -212,9 +218,9 @@ const ARShowrooms = () => {
       {/* Create Showroom Modal */}
       {showCreateModal && (
         <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-          <div className="modal-content glass-card" onClick={e => e.stopPropagation()}>
+          <div {...dialogProps} className="modal-content glass-card" onClick={e => e.stopPropagation()} style={{ outline: 'none' }}>
             <div className="modal-header">
-              <h2>Create AR Showroom</h2>
+              <h2 id="arshowrooms-create-title">Create AR Showroom</h2>
               <button className="modal-close btn btn-icon btn-ghost" onClick={() => setShowCreateModal(false)} aria-label="Close create showroom dialog">
                 ×
               </button>
