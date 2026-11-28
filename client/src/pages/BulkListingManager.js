@@ -215,6 +215,7 @@ const BulkListingManager = () => {
         <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
           <input
             type="number"
+            aria-label="New price for selected listings"
             placeholder="New price ($)"
             value={bulkPrice}
             onChange={e => setBulkPrice(e.target.value)}

@@ -219,8 +219,8 @@ const Parties = () => {
             <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Host a Shopping Party</h3>
             <form onSubmit={handleCreateParty}>
               <div className="form-group">
-                <label className="form-label">Title</label>
-                <input
+                <label htmlFor="parties-title" className="form-label">Title</label>
+                <input id="parties-title"
                   type="text"
                   className="form-input"
                   value={newParty.title}
@@ -231,8 +231,8 @@ const Parties = () => {
               </div>
               
               <div className="form-group">
-                <label className="form-label">Description</label>
-                <textarea
+                <label htmlFor="parties-description" className="form-label">Description</label>
+                <textarea id="parties-description"
                   className="form-input"
                   value={newParty.description}
                   onChange={e => setNewParty({...newParty, description: e.target.value})}
@@ -242,8 +242,8 @@ const Parties = () => {
               </div>
               
               <div className="form-group">
-                <label className="form-label">Category</label>
-                <select
+                <label htmlFor="parties-category" className="form-label">Category</label>
+                <select id="parties-category"
                   className="form-input"
                   value={newParty.category}
                   onChange={e => setNewParty({...newParty, category: e.target.value})}
@@ -255,8 +255,8 @@ const Parties = () => {
               </div>
               
               <div className="form-group">
-                <label className="form-label">Start Date & Time</label>
-                <input
+                <label htmlFor="parties-start-date-time" className="form-label">Start Date & Time</label>
+                <input id="parties-start-date-time"
                   type="datetime-local"
                   className="form-input"
                   value={newParty.startTime}
@@ -266,8 +266,8 @@ const Parties = () => {
               </div>
               
               <div className="form-group">
-                <label className="form-label">End Date & Time</label>
-                <input
+                <label htmlFor="parties-end-date-time" className="form-label">End Date & Time</label>
+                <input id="parties-end-date-time"
                   type="datetime-local"
                   className="form-input"
                   value={newParty.endTime}
@@ -277,8 +277,8 @@ const Parties = () => {
               </div>
               
               <div className="form-group">
-                <label className="form-label">Discount %</label>
-                <input
+                <label htmlFor="parties-discount" className="form-label">Discount %</label>
+                <input id="parties-discount"
                   type="number"
                   className="form-input"
                   value={newParty.discountPercent}

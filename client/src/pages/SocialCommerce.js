@@ -191,8 +191,8 @@ const SocialCommerce = () => {
             <form onSubmit={handleConnect}>
               <div className="modal-body">
                 <div className="form-group">
-                  <label className="form-label">Select Platform</label>
-                  <select
+                  <label htmlFor="social-commerce-select-platform" className="form-label">Select Platform</label>
+                  <select id="social-commerce-select-platform"
                     value={selectedPlatform}
                     onChange={e => setSelectedPlatform(e.target.value)}
                     className="form-input"
@@ -205,8 +205,8 @@ const SocialCommerce = () => {
                   </select>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Account ID</label>
-                  <input
+                  <label htmlFor="social-commerce-account-id" className="form-label">Account ID</label>
+                  <input id="social-commerce-account-id"
                     type="text"
                     value={accountId}
                     onChange={e => setAccountId(e.target.value)}

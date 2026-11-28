@@ -170,8 +170,8 @@ const ReturnsCenter = () => {
           <h3 style={{ marginBottom: 16 }}><FaBoxOpen /> Request a Return</h3>
           <form onSubmit={createReturn}>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Select Purchase</label>
-              <select className="form-input" value={form.transactionId} onChange={e => setForm({ ...form, transactionId: e.target.value })}>
+              <label htmlFor="returns-center-select-purchase" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Select Purchase</label>
+              <select id="returns-center-select-purchase" className="form-input" value={form.transactionId} onChange={e => setForm({ ...form, transactionId: e.target.value })}>
                 <option value="">Choose a transaction...</option>
                 {eligible.map(t => (
                   <option key={String(t.transactionId)} value={String(t.transactionId)}>
@@ -194,8 +194,8 @@ const ReturnsCenter = () => {
               )}
             </div>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Reason</label>
-              <select className="form-input" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })}>
+              <label htmlFor="returns-center-reason" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Reason</label>
+              <select id="returns-center-reason" className="form-input" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })}>
                 <option value="">Select a reason...</option>
                 {RETURN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
               </select>
@@ -231,8 +231,8 @@ const ReturnsCenter = () => {
               )}
             </div>
             <div style={{ marginBottom: 16 }}>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Description (optional)</label>
-              <textarea className="form-input" style={{ minHeight: 80 }} placeholder="Tell the seller what went wrong..." maxLength={1000}
+              <label htmlFor="returns-center-description" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Description (optional)</label>
+              <textarea id="returns-center-description" className="form-input" style={{ minHeight: 80 }} placeholder="Tell the seller what went wrong..." maxLength={1000}
                 value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
             </div>
             <button type="submit" className="btn btn-primary">

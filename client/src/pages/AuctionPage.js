@@ -242,6 +242,7 @@ const AuctionPage = () => {
                             type="number"
                             min={auction.currentBid + 1}
                             step="1"
+                            aria-label={`Bid amount for ${auction.title}`}
                             placeholder={`Min: ${formatPriceRaw(auction.currentBid + 1, auction.currency || 'USD')}`}
                             value={bidAmount[auction._id] || ''}
                             onChange={(e) => setBidAmount({...bidAmount, [auction._id]: e.target.value})}

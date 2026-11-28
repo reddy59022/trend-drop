@@ -107,6 +107,7 @@ const VideoShopping = () => {
         <div className="glass-card" style={{ padding: 20, marginBottom: 24 }}>
           <h3 style={{ marginTop: 0 }}>Upload Video</h3>
           <select 
+            aria-label="Listing this video is for"
             value={selectedListing} 
             onChange={(e) => setSelectedListing(e.target.value)}
             className="input"

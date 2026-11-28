@@ -232,7 +232,7 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
 
         {/* Input */}
         <form onSubmit={handleSend} style={{ flexShrink: 0, padding: '12px 16px', background: 'var(--td-surface)', borderTop: '1px solid var(--td-border-light)', display: 'flex', gap: 10, alignItems: 'center' }}>
-          <input ref={inputRef} type="text" placeholder="Type a message..." value={newMessage} onChange={(e) => setNewMessage(e.target.value)} maxLength={2000} autoComplete="off" style={{ flex: 1, padding: '12px 18px', borderRadius: '24px', border: '1px solid var(--td-border)', fontSize: 14, background: 'var(--td-surface-secondary)', outline: 'none' }} />
+          <input ref={inputRef} type="text" aria-label="Message" placeholder="Type a message..." value={newMessage} onChange={(e) => setNewMessage(e.target.value)} maxLength={2000} autoComplete="off" style={{ flex: 1, padding: '12px 18px', borderRadius: '24px', border: '1px solid var(--td-border)', fontSize: 14, background: 'var(--td-surface-secondary)', outline: 'none' }} />
           <button type="submit" disabled={sending || !newMessage.trim()} style={{ flexShrink: 0, width: 46, height: 46, borderRadius: '50%', border: 'none', background: newMessage.trim() ? 'linear-gradient(135deg, var(--td-primary), var(--td-primary-dark))' : 'var(--td-surface-tertiary)', color: newMessage.trim() ? '#fff' : 'var(--td-text-tertiary)', cursor: newMessage.trim() ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: newMessage.trim() ? '0 4px 12px rgba(108,59,255,0.35)' : 'none' }}>
             {sending ? <FaSpinner className="spinner-sm" /> : <FaPaperPlane size={16} />}
           </button>

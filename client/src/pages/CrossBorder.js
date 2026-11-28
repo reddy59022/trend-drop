@@ -72,8 +72,8 @@ const CrossBorder = () => {
       <div className="glass-card" style={{ padding: 24 }}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
           <div className="form-group">
-            <label className="form-label">Country</label>
-            <select
+            <label htmlFor="cross-border-country" className="form-label">Country</label>
+            <select id="cross-border-country"
               value={settings.country}
               onChange={e => setSettings({...settings, country: e.target.value})}
               className="form-input"
@@ -85,8 +85,8 @@ const CrossBorder = () => {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Currency</label>
-            <input
+            <label htmlFor="cross-border-currency" className="form-label">Currency</label>
+            <input id="cross-border-currency"
               type="text"
               value={settings.currency}
               onChange={e => setSettings({...settings, currency: e.target.value})}
@@ -96,8 +96,8 @@ const CrossBorder = () => {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Tax ID (Optional)</label>
-            <input
+            <label htmlFor="cross-border-tax-id" className="form-label">Tax ID (Optional)</label>
+            <input id="cross-border-tax-id"
               type="text"
               value={settings.taxId || ''}
               onChange={e => setSettings({...settings, taxId: e.target.value})}

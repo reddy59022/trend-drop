@@ -155,6 +155,7 @@ const SavedSearches = () => {
           <h3 style={{ marginBottom: 12, fontWeight: 600 }}>Save a Search</h3>
           <input
             type="text"
+            aria-label="Search name"
             placeholder="Search name (e.g., 'Nike Air Max under $100')"
             value={form.name}
             onChange={e => setForm({ ...form, name: e.target.value })}
@@ -163,6 +164,7 @@ const SavedSearches = () => {
           />
           <input
             type="text"
+            aria-label="Search query"
             placeholder="Search query"
             value={form.query}
             onChange={e => setForm({ ...form, query: e.target.value })}
@@ -170,8 +172,8 @@ const SavedSearches = () => {
             style={{ marginBottom: 8 }}
           />
           <div style={{ marginBottom: 12 }}>
-            <label style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 4 }}>Notification Frequency</label>
-            <select
+            <label htmlFor="saved-searches-notification-frequency" style={{ fontSize: 13, fontWeight: 600, display: 'block', marginBottom: 4 }}>Notification Frequency</label>
+            <select id="saved-searches-notification-frequency"
               value={form.notificationFrequency}
               onChange={e => setForm({ ...form, notificationFrequency: e.target.value })}
               className="input"
@@ -243,6 +245,7 @@ const SavedSearches = () => {
                         onClick={e => e.stopPropagation()}
                       />
                       <select
+                        aria-label="Notification frequency"
                         value={form.notificationFrequency}
                         onChange={e => setForm({ ...form, notificationFrequency: e.target.value })}
                         className="input"

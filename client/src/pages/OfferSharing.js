@@ -199,8 +199,8 @@ const OfferSharing = () => {
           <div className="glass-card" style={{ padding: 'var(--td-space-xl)', maxWidth: 400, width: '90%' }}>
             <h3 style={{ marginBottom: 16 }}>Share Offer to Likers</h3>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Discount (%)</label>
-              <input
+              <label htmlFor="offer-sharing-discount" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Discount (%)</label>
+              <input id="offer-sharing-discount"
                 type="number"
                 value={shareData.discountValue}
                 onChange={(e) => setShareData({ ...shareData, discountValue: Number(e.target.value) })}

@@ -79,8 +79,8 @@ const TrendForecast = () => {
 
       <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 200 }}>
-          <label style={{ display: 'block', marginBottom: 8, fontWeight: 500 }}>Timeframe</label>
-          <select 
+          <label htmlFor="trend-forecast-timeframe" style={{ display: 'block', marginBottom: 8, fontWeight: 500 }}>Timeframe</label>
+          <select id="trend-forecast-timeframe" 
             value={timeframe} 
             onChange={(e) => setTimeframe(e.target.value)}
             className="input"

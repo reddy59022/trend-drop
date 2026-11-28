@@ -653,6 +653,7 @@ const AuctionDetail = () => {
                   type="number"
                   min={effectiveMinBid}
                   step="1"
+                  aria-label="Your bid amount"
                   placeholder={`Min: ${formatPriceRaw(effectiveMinBid, auction.currency || 'USD')}`}
                   value={bidAmount}
                   onChange={(e) => setBidAmount(e.target.value)}

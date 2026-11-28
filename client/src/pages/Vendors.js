@@ -75,6 +75,7 @@ const Vendors = () => {
         <div className="glass-card" style={{ padding: 20, marginBottom: 24 }}>
           <h3>Create Vendor Listing</h3>
           <select 
+            aria-label="Listing to add a co-vendor to"
             value={selectedListing} 
             onChange={(e) => setSelectedListing(e.target.value)}
             className="input"

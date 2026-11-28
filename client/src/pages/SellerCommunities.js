@@ -84,6 +84,7 @@ const SellerCommunities = () => {
           <h3 style={{ marginTop: 0 }}>Create New Community</h3>
           <input
             type="text"
+            aria-label="Community name"
             placeholder="Community Name"
             value={formData.name}
             onChange={(e) => setFormData({ ...formData, name: e.target.value })}
@@ -91,6 +92,7 @@ const SellerCommunities = () => {
             style={{ width: '100%', marginBottom: 12 }}
           />
           <textarea
+            aria-label="Community description"
             placeholder="Description"
             value={formData.description}
             onChange={(e) => setFormData({ ...formData, description: e.target.value })}

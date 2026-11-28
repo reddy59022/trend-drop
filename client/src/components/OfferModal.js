@@ -298,13 +298,13 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
               {canCounter && (
                 <form onSubmit={handleBuyerCounter} style={{ marginTop: 16 }}>
                   <div className="form-group" style={{ marginBottom: 12 }}>
-                    <label className="form-label">Your Counter Offer</label>
+                    <label htmlFor="offer-modal-your-counter-offer" className="form-label">Your Counter Offer</label>
                     <div style={{ position: 'relative' }}>
                       <span style={{
                         position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)',
                         fontWeight: 700, color: 'var(--td-text-tertiary)', fontSize: 16,
                       }}>{offerSymbol}</span>
-                      <input
+                      <input id="offer-modal-your-counter-offer"
                         type="number"
                         className="form-input"
                         placeholder={`Min: ${formatPriceRaw((offer.counterAmount || offer.amount) + 1, offerCurrency)}`}
@@ -324,6 +324,7 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
                   <div className="form-group" style={{ marginBottom: 12 }}>
                     <textarea
                       className="form-input"
+                      aria-label="Message to seller"
                       placeholder="Add a message (optional)..."
                       value={counterMessage}
                       onChange={(e) => setCounterMessage(e.target.value)}
@@ -408,13 +409,13 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
 
               {/* Custom Amount */}
               <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Your Offer</label>
+                <label htmlFor="offer-modal-your-offer" className="form-label">Your Offer</label>
                 <div style={{ position: 'relative' }}>
                   <span style={{
                     position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)',
                     fontWeight: 700, color: 'var(--td-text-tertiary)', fontSize: 16,
                   }}>{offerSymbol}</span>
-                  <input
+                  <input id="offer-modal-your-offer"
                     type="number"
                     className="form-input"
                     placeholder={`Min: ${formatPriceRaw(minOffer, offerCurrency)}`}
@@ -434,8 +435,8 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
 
               {/* Message */}
               <div className="form-group" style={{ marginBottom: 20 }}>
-                <label className="form-label">Message (Optional)</label>
-                <textarea
+                <label htmlFor="offer-modal-message" className="form-label">Message (Optional)</label>
+                <textarea id="offer-modal-message"
                   className="form-input"
                   placeholder="Add a note to the seller..."
                   value={message}

@@ -67,6 +67,7 @@ const PromptModal = ({ title, placeholder, onConfirm, onCancel, value, setValue,
         <textarea
           ref={inputRef}
           className="form-input"
+          aria-label={title}
           placeholder={placeholder || ''}
           value={value}
           onChange={(e) => setValue(e.target.value)}

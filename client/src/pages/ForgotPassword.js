@@ -53,10 +53,10 @@ const ForgotPassword = () => {
             </div>
             <form className="auth-form" onSubmit={handleSubmit}>
               <div className="form-group">
-                <label className="form-label">Email Address</label>
+                <label htmlFor="forgot-password-email-address" className="form-label">Email Address</label>
                 <div style={{ position: 'relative' }}>
                   <FaEnvelope style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--td-text-tertiary)' }} />
-                  <input type="email" className="form-input" placeholder="you@example.com" value={email}
+                  <input id="forgot-password-email-address" type="email" className="form-input" placeholder="you@example.com" value={email}
                     onChange={(e) => setEmail(e.target.value)} style={{ paddingLeft: 36 }} required />
                 </div>
               </div>

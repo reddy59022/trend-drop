@@ -55,8 +55,8 @@ const PriceSuggestion = () => {
       <div className="suggestion-container glass-card">
         <form onSubmit={handleSubmit} className="suggestion-form">
           <div className="form-group">
-            <label>Item Title</label>
-            <input
+            <label htmlFor="price-suggestion-title">Item Title</label>
+            <input id="price-suggestion-title"
               type="text"
               name="title"
               value={formData.title}
@@ -68,8 +68,8 @@ const PriceSuggestion = () => {
 
           <div className="form-row">
             <div className="form-group">
-              <label>Category</label>
-              <select name="category" value={formData.category} onChange={handleChange}>
+              <label htmlFor="price-suggestion-category">Category</label>
+              <select id="price-suggestion-category" name="category" value={formData.category} onChange={handleChange}>
                 {categories.map(cat => (
                   <option key={cat} value={cat}>{cat}</option>
                 ))}
@@ -77,8 +77,8 @@ const PriceSuggestion = () => {
             </div>
 
             <div className="form-group">
-              <label>Condition</label>
-              <select name="condition" value={formData.condition} onChange={handleChange}>
+              <label htmlFor="price-suggestion-condition">Condition</label>
+              <select id="price-suggestion-condition" name="condition" value={formData.condition} onChange={handleChange}>
                 {conditions.map(cond => (
                   <option key={cond} value={cond}>{cond}</option>
                 ))}
@@ -87,8 +87,8 @@ const PriceSuggestion = () => {
           </div>
 
           <div className="form-group">
-            <label>Brand (Optional)</label>
-            <input
+            <label htmlFor="price-suggestion-brand">Brand (Optional)</label>
+            <input id="price-suggestion-brand"
               type="text"
               name="brand"
               value={formData.brand}

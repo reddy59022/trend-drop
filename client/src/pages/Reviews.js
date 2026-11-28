@@ -99,16 +99,16 @@ const Reviews = () => {
       {showForm && (
         <form className="glass-card" onSubmit={handleSubmit} style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)', animation: 'fadeInUp 0.3s ease-out' }}>
           <div className="form-group" style={{ marginBottom: 12 }}>
-            <label className="form-label">Listing ID (purchase you want to review)</label>
-            <input className="form-input" value={form.listingId} onChange={e => setForm({ ...form, listingId: e.target.value })} required placeholder="Paste listing ID" />
+            <label htmlFor="reviews-listing-id" className="form-label">Listing ID (purchase you want to review)</label>
+            <input id="reviews-listing-id" className="form-input" value={form.listingId} onChange={e => setForm({ ...form, listingId: e.target.value })} required placeholder="Paste listing ID" />
           </div>
           <div className="form-group" style={{ marginBottom: 12 }}>
             <label className="form-label">Your Rating</label>
             <StarRating rating={form.rating} size={28} onRate={(r) => setForm({ ...form, rating: r })} />
           </div>
           <div className="form-group" style={{ marginBottom: 16 }}>
-            <label className="form-label">Your Review</label>
-            <textarea className="form-input" value={form.review} onChange={e => setForm({ ...form, review: e.target.value })} rows={3} maxLength={500} placeholder="Share your experience..." />
+            <label htmlFor="reviews-your-review" className="form-label">Your Review</label>
+            <textarea id="reviews-your-review" className="form-input" value={form.review} onChange={e => setForm({ ...form, review: e.target.value })} rows={3} maxLength={500} placeholder="Share your experience..." />
             <div className="form-hint" style={{ textAlign: 'right' }}>{form.review.length}/500</div>
           </div>
           <button type="submit" className="btn btn-primary btn-block" disabled={submitting}>

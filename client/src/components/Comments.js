@@ -69,6 +69,7 @@ const Comments = ({ listingId }) => {
         <form onSubmit={handleSubmit} style={{ marginBottom: 'var(--td-space-lg)' }}>
           <div className="form-group">
             <textarea
+              aria-label="Add a comment"
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
               className="form-input"

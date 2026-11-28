@@ -505,8 +505,8 @@ const VirtualTryOn = () => {
       {selectedTab === 'upload' && (
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)' }}>
           <div className="form-group" style={{ marginBottom: 'var(--td-space-lg)' }}>
-            <label className="form-label">Upload Photo</label>
-            <input 
+            <label htmlFor="virtual-try-on-upload-photo" className="form-label">Upload Photo</label>
+            <input id="virtual-try-on-upload-photo" 
               type="file" 
               accept="image/*" 
               onChange={handleUploadImage}
@@ -536,8 +536,8 @@ const VirtualTryOn = () => {
             <h4 style={{ marginBottom: 'var(--td-space-sm)' }}>Measurements (optional)</h4>
             <div className="form-grid">
               <div>
-                <label className="form-label">Bust (in)</label>
-                <input
+                <label htmlFor="virtual-try-on-bust" className="form-label">Bust (in)</label>
+                <input id="virtual-try-on-bust"
                   type="number"
                   className="form-input"
                   value={measurements.bust}
@@ -547,8 +547,8 @@ const VirtualTryOn = () => {
                 />
               </div>
               <div>
-                <label className="form-label">Waist (in)</label>
-                <input
+                <label htmlFor="virtual-try-on-waist" className="form-label">Waist (in)</label>
+                <input id="virtual-try-on-waist"
                   type="number"
                   className="form-input"
                   value={measurements.waist}
@@ -558,8 +558,8 @@ const VirtualTryOn = () => {
                 />
               </div>
               <div>
-                <label className="form-label">Hip (in)</label>
-                <input
+                <label htmlFor="virtual-try-on-hip" className="form-label">Hip (in)</label>
+                <input id="virtual-try-on-hip"
                   type="number"
                   className="form-input"
                   value={measurements.hip}
@@ -569,8 +569,8 @@ const VirtualTryOn = () => {
                 />
               </div>
               <div>
-                <label className="form-label">Inseam (in)</label>
-                <input
+                <label htmlFor="virtual-try-on-inseam" className="form-label">Inseam (in)</label>
+                <input id="virtual-try-on-inseam"
                   type="number"
                   className="form-input"
                   value={measurements.inseam}

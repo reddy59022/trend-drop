@@ -144,6 +144,7 @@ const AIStylist = () => {
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
               <select
                 multiple
+                aria-label="Preferred categories"
                 value={preferences.categories || []}
                 onChange={e => setPreferences({...preferences, categories: Array.from(e.target.selectedOptions, o => o.value)})}
                 className="form-input"
@@ -157,6 +158,7 @@ const AIStylist = () => {
               </select>
               <input
                 type="text"
+                aria-label="Favorite brands"
                 placeholder="Favorite brands (comma separated)"
                 value={preferences.brands?.join(', ') || ''}
                 onChange={e => setPreferences({...preferences, brands: e.target.value.split(',').map(b => b.trim()).filter(Boolean)})}
@@ -167,6 +169,7 @@ const AIStylist = () => {
             <div style={{ display: 'flex', gap: 12 }}>
               <input
                 type="number"
+                aria-label="Minimum price"
                 placeholder="Min price"
                 value={preferences.priceRange?.min || ''}
                 onChange={e => setPreferences({...preferences, priceRange: {...preferences.priceRange, min: Number(e.target.value)}})}
@@ -175,6 +178,7 @@ const AIStylist = () => {
               />
               <input
                 type="number"
+                aria-label="Maximum price"
                 placeholder="Max price"
                 value={preferences.priceRange?.max || ''}
                 onChange={e => setPreferences({...preferences, priceRange: {...preferences.priceRange, max: Number(e.target.value)}})}
@@ -299,6 +303,7 @@ const AIStylist = () => {
             <input
               type="text"
               className="form-input"
+              aria-label="Outfit name"
               value={outfitName}
               onChange={(e) => setOutfitName(e.target.value)}
               placeholder="Outfit name"

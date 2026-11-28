@@ -92,8 +92,8 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
             </div>
 
             <div className="form-group" style={{ marginBottom: 20 }}>
-              <label className="form-label">Additional Details</label>
-              <textarea
+              <label htmlFor="report-modal-additional-details" className="form-label">Additional Details</label>
+              <textarea id="report-modal-additional-details"
                 className="form-input"
                 placeholder="Provide any additional information..."
                 value={description}

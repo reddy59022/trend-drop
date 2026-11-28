@@ -849,6 +849,7 @@ const ListingDetail = () => {
           <input
             type="number"
             className="form-input"
+            aria-label="Counter offer amount"
             value={counterAmount}
             onChange={(e) => setCounterAmount(e.target.value)}
             placeholder="Enter amount"

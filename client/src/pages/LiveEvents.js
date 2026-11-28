@@ -283,8 +283,8 @@ const LiveEvents = () => {
             <form onSubmit={handleCreateEvent}>
               <div className="modal-body">
                 <div className="form-group">
-                  <label className="form-label">Event Title</label>
-                  <input
+                  <label htmlFor="live-events-event-title" className="form-label">Event Title</label>
+                  <input id="live-events-event-title"
                     type="text"
                     value={newEvent.title}
                     onChange={e => setNewEvent({...newEvent, title: e.target.value})}
@@ -294,8 +294,8 @@ const LiveEvents = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Description</label>
-                  <textarea
+                  <label htmlFor="live-events-description" className="form-label">Description</label>
+                  <textarea id="live-events-description"
                     value={newEvent.description}
                     onChange={e => setNewEvent({...newEvent, description: e.target.value})}
                     className="form-textarea"
@@ -303,8 +303,8 @@ const LiveEvents = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Listing IDs (comma separated)</label>
-                  <input
+                  <label htmlFor="live-events-listing-ids" className="form-label">Listing IDs (comma separated)</label>
+                  <input id="live-events-listing-ids"
                     type="text"
                     value={newEvent.listingIds.join(', ')}
                     onChange={e => setNewEvent({...newEvent, listingIds: e.target.value.split(',')})}
@@ -314,8 +314,8 @@ const LiveEvents = () => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div className="form-group">
-                    <label className="form-label">Start Time</label>
-                    <input
+                    <label htmlFor="live-events-start-time" className="form-label">Start Time</label>
+                    <input id="live-events-start-time"
                       type="datetime-local"
                       value={newEvent.startTime}
                       onChange={e => setNewEvent({...newEvent, startTime: e.target.value})}
@@ -324,8 +324,8 @@ const LiveEvents = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">End Time</label>
-                    <input
+                    <label htmlFor="live-events-end-time" className="form-label">End Time</label>
+                    <input id="live-events-end-time"
                       type="datetime-local"
                       value={newEvent.endTime}
                       onChange={e => setNewEvent({...newEvent, endTime: e.target.value})}
@@ -336,8 +336,8 @@ const LiveEvents = () => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div className="form-group">
-                    <label className="form-label">Discount % (optional)</label>
-                    <input
+                    <label htmlFor="live-events-discount" className="form-label">Discount % (optional)</label>
+                    <input id="live-events-discount"
                       type="number"
                       min="0"
                       max="50"
@@ -347,8 +347,8 @@ const LiveEvents = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Max Viewers</label>
-                    <input
+                    <label htmlFor="live-events-max-viewers" className="form-label">Max Viewers</label>
+                    <input id="live-events-max-viewers"
                       type="number"
                       min="1"
                       max="1000"

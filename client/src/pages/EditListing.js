@@ -307,6 +307,7 @@ const EditListing = () => {
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 type="url"
+                aria-label="Product video URL"
                 value={videoUrl}
                 onChange={(e) => {
                   const url = e.target.value;
@@ -354,18 +355,18 @@ const EditListing = () => {
           {/* FORM FIELDS */}
           <div className="form-grid" style={{ marginTop: 'var(--td-space-lg)' }}>
             <div className="form-group full-width">
-              <label className="form-label">Title *</label>
-              <input type="text" name="title" value={formData.title} onChange={handleChange} required className="form-input" />
+              <label htmlFor="edit-listing-title" className="form-label">Title *</label>
+              <input id="edit-listing-title" type="text" name="title" value={formData.title} onChange={handleChange} required className="form-input" />
             </div>
 
             <div className="form-group full-width">
-              <label className="form-label">Description *</label>
-              <textarea name="description" value={formData.description} onChange={handleChange} required rows={4} className="form-input" />
+              <label htmlFor="edit-listing-description" className="form-label">Description *</label>
+              <textarea id="edit-listing-description" name="description" value={formData.description} onChange={handleChange} required rows={4} className="form-input" />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Category *</label>
-              <select name="category" value={formData.category} onChange={handleChange} className="form-input">
+              <label htmlFor="edit-listing-category" className="form-label">Category *</label>
+              <select id="edit-listing-category" name="category" value={formData.category} onChange={handleChange} className="form-input">
                 <option>Women</option>
                 <option>Men</option>
                 <option>Kids</option>
@@ -377,18 +378,18 @@ const EditListing = () => {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Brand</label>
-              <input type="text" name="brand" value={formData.brand} onChange={handleChange} className="form-input" />
+              <label htmlFor="edit-listing-brand" className="form-label">Brand</label>
+              <input id="edit-listing-brand" type="text" name="brand" value={formData.brand} onChange={handleChange} className="form-input" />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Size</label>
-              <input type="text" name="size" value={formData.size} onChange={handleChange} placeholder="e.g. M, 10" className="form-input" />
+              <label htmlFor="edit-listing-size" className="form-label">Size</label>
+              <input id="edit-listing-size" type="text" name="size" value={formData.size} onChange={handleChange} placeholder="e.g. M, 10" className="form-input" />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Condition *</label>
-              <select name="condition" value={formData.condition} onChange={handleChange} className="form-input">
+              <label htmlFor="edit-listing-condition" className="form-label">Condition *</label>
+              <select id="edit-listing-condition" name="condition" value={formData.condition} onChange={handleChange} className="form-input">
                 <option>New with tags</option>
                 <option>New without tags</option>
                 <option>Good</option>
@@ -398,8 +399,8 @@ const EditListing = () => {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Color</label>
-              <input type="text" name="color" value={formData.color} onChange={handleChange} className="form-input" />
+              <label htmlFor="edit-listing-color" className="form-label">Color</label>
+              <input id="edit-listing-color" type="text" name="color" value={formData.color} onChange={handleChange} className="form-input" />
             </div>
           </div>
 
@@ -408,16 +409,16 @@ const EditListing = () => {
             <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Shipping</h2>
             <div className="form-grid">
               <div className="form-group">
-                <label className="form-label">Ships From</label>
-                <select name="shipsFrom" value={formData.shipsFrom} onChange={handleChange} className="form-input">
+                <label htmlFor="edit-listing-ships-from" className="form-label">Ships From</label>
+                <select id="edit-listing-ships-from" name="shipsFrom" value={formData.shipsFrom} onChange={handleChange} className="form-input">
                   {countries.map(c => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">Weight</label>
+                <label htmlFor="edit-listing-weight" className="form-label">Weight</label>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input type="number" name="weight" value={formData.weight} onChange={handleChange} min="0.1" step="0.1" className="form-input" style={{ flex: 1 }} />
-                  <select name="weightUnit" value={formData.weightUnit} onChange={handleChange} className="form-input" style={{ width: 80 }}>
+                  <input id="edit-listing-weight" type="number" name="weight" value={formData.weight} onChange={handleChange} min="0.1" step="0.1" className="form-input" style={{ flex: 1 }} />
+                  <select name="weightUnit" aria-label="Weight unit" value={formData.weightUnit} onChange={handleChange} className="form-input" style={{ width: 80 }}>
                     <option value="kg">kg</option>
                     <option value="lb">lb</option>
                     <option value="oz">oz</option>
@@ -441,8 +442,8 @@ const EditListing = () => {
                 </label>
               </div>
               <div className="form-group full-width">
-                <label className="form-label">Shipping Fee ({currency || 'USD'})</label>
-                <input type="number" name="shippingCost" value={formData.shippingCost} onChange={handleChange} min="0" step="0.01" className="form-input" />
+                <label htmlFor="edit-listing-shipping-cost" className="form-label">Shipping Fee ({currency || 'USD'})</label>
+                <input id="edit-listing-shipping-cost" type="number" name="shippingCost" value={formData.shippingCost} onChange={handleChange} min="0" step="0.01" className="form-input" />
                 <p className="form-hint">Default for {formData.shipsFrom}: {formatPrice(defaultShippingFees[formData.shipsFrom] || 3.99, currency || 'USD')}</p>
               </div>
             </div>
@@ -453,21 +454,21 @@ const EditListing = () => {
             <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Pricing</h2>
             <div className="form-grid">
               <div className="form-group">
-                <label className="form-label">Price * ({currency || 'USD'})</label>
-                <input type="number" name="price" value={formData.price} onChange={handleChange} min="5" step="0.01" required className="form-input" />
+                <label htmlFor="edit-listing-price" className="form-label">Price * ({currency || 'USD'})</label>
+                <input id="edit-listing-price" type="number" name="price" value={formData.price} onChange={handleChange} min="5" step="0.01" required className="form-input" />
                 {formData.price > 0 && <p className="form-hint">You'll earn ~{formatPrice(sellerEarnings, currency || 'USD')} after fees</p>}
               </div>
               <div className="form-group">
-                <label className="form-label">Original Price</label>
-                <input type="number" name="originalPrice" value={formData.originalPrice} onChange={handleChange} min="0" step="0.01" className="form-input" />
+                <label htmlFor="edit-listing-original-price" className="form-label">Original Price</label>
+                <input id="edit-listing-original-price" type="number" name="originalPrice" value={formData.originalPrice} onChange={handleChange} min="0" step="0.01" className="form-input" />
               </div>
               <div className="form-group">
-                <label className="form-label">Quantity</label>
-                <input type="number" name="quantity" value={formData.quantity} onChange={handleChange} min="1" max="999" className="form-input" />
+                <label htmlFor="edit-listing-quantity" className="form-label">Quantity</label>
+                <input id="edit-listing-quantity" type="number" name="quantity" value={formData.quantity} onChange={handleChange} min="1" max="999" className="form-input" />
               </div>
               <div className="form-group">
-                <label className="form-label">Status</label>
-                <select name="status" value={formData.status} onChange={handleChange} className="form-input">
+                <label htmlFor="edit-listing-status" className="form-label">Status</label>
+                <select id="edit-listing-status" name="status" value={formData.status} onChange={handleChange} className="form-input">
                   <option value="active">Active</option>
                   <option value="draft">Draft</option>
                 </select>
@@ -501,8 +502,8 @@ const EditListing = () => {
               {autoRespondEnabled && (
                 <div className="form-grid" style={{ marginTop: 12 }}>
                   <div className="form-group">
-                    <label className="form-label">Least price you'll accept * ({currency || 'USD'})</label>
-                    <input
+                    <label htmlFor="edit-listing-least-price-you-ll-accept" className="form-label">Least price you'll accept * ({currency || 'USD'})</label>
+                    <input id="edit-listing-least-price-you-ll-accept"
                       type="number"
                       value={autoRespondMinPrice}
                       onChange={(e) => setAutoRespondMinPrice(e.target.value)}
@@ -574,8 +575,8 @@ const EditListing = () => {
                 </div>
 
                 <div style={{ marginBottom: 'var(--td-space-md)' }}>
-                  <label className="form-label" style={{ fontSize: 14, fontWeight: 600 }}>Boost Duration</label>
-                  <select value={boostDuration} onChange={e => setBoostDuration(Number(e.target.value))} className="form-input" style={{ maxWidth: 200 }}>
+                  <label htmlFor="edit-listing-boost-duration" className="form-label" style={{ fontSize: 14, fontWeight: 600 }}>Boost Duration</label>
+                  <select id="edit-listing-boost-duration" value={boostDuration} onChange={e => setBoostDuration(Number(e.target.value))} className="form-input" style={{ maxWidth: 200 }}>
                     <option value={7}>7 days</option>
                     <option value={14}>14 days (recommended)</option>
                     <option value={21}>21 days</option>

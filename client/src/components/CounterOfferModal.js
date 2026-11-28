@@ -153,13 +153,13 @@ const CounterOfferModal = ({
           {/* Form */}
           <form onSubmit={handleSubmit}>
             <div className="form-group" style={{ marginBottom: 16 }}>
-              <label className="form-label">Your Counter Offer</label>
+              <label htmlFor="counter-offer-modal-your-counter-offer" className="form-label">Your Counter Offer</label>
               <div style={{ position: 'relative' }}>
                 <FaDollarSign style={{
                   position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)',
                   fontWeight: 700, color: 'var(--td-text-tertiary)', fontSize: 18,
                 }} />
-                <input
+                <input id="counter-offer-modal-your-counter-offer"
                   type="number"
                   className={`form-input ${error ? 'form-input-error' : ''}`}
                   placeholder={`Min: ${formatPriceRaw(minAllowed, currency)}`}
@@ -185,8 +185,8 @@ const CounterOfferModal = ({
             </div>
 
             <div className="form-group" style={{ marginBottom: 20 }}>
-              <label className="form-label">Message (Optional)</label>
-              <textarea
+              <label htmlFor="counter-offer-modal-message" className="form-label">Message (Optional)</label>
+              <textarea id="counter-offer-modal-message"
                 className="form-input"
                 placeholder="Add a note..."
                 value={counterMessage}

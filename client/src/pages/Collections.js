@@ -144,6 +144,7 @@ const Collections = () => {
           <h3 style={{ marginBottom: 12, fontWeight: 600 }}>New Collection</h3>
           <input
             type="text"
+            aria-label="Collection name"
             placeholder="Collection name"
             value={form.name}
             onChange={e => setForm({ ...form, name: e.target.value })}
@@ -151,6 +152,7 @@ const Collections = () => {
             style={{ marginBottom: 8 }}
           />
           <textarea
+            aria-label="Collection description"
             placeholder="Description (optional)"
             value={form.description}
             onChange={e => setForm({ ...form, description: e.target.value })}
@@ -215,6 +217,7 @@ const Collections = () => {
                         onClick={e => e.stopPropagation()}
                       />
                       <textarea
+                        aria-label="Collection description"
                         value={form.description}
                         onChange={e => setForm({ ...form, description: e.target.value })}
                         className="input"

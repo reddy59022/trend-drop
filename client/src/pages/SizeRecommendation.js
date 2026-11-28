@@ -66,8 +66,8 @@ const SizeRecommendation = () => {
         <form onSubmit={handleSave}>
           <div className="form-grid">
             <div className="form-group">
-              <label className="form-label">Bust (in)</label>
-              <input
+              <label htmlFor="size-recommendation-bust" className="form-label">Bust (in)</label>
+              <input id="size-recommendation-bust"
                 type="number"
                 className="form-input"
                 value={measurements.bust}
@@ -77,8 +77,8 @@ const SizeRecommendation = () => {
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Waist (in)</label>
-              <input
+              <label htmlFor="size-recommendation-waist" className="form-label">Waist (in)</label>
+              <input id="size-recommendation-waist"
                 type="number"
                 className="form-input"
                 value={measurements.waist}
@@ -88,8 +88,8 @@ const SizeRecommendation = () => {
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Hip (in)</label>
-              <input
+              <label htmlFor="size-recommendation-hip" className="form-label">Hip (in)</label>
+              <input id="size-recommendation-hip"
                 type="number"
                 className="form-input"
                 value={measurements.hip}
@@ -99,8 +99,8 @@ const SizeRecommendation = () => {
               />
             </div>
             <div className="form-group">
-              <label className="form-label">Inseam (in)</label>
-              <input
+              <label htmlFor="size-recommendation-inseam" className="form-label">Inseam (in)</label>
+              <input id="size-recommendation-inseam"
                 type="number"
                 className="form-input"
                 value={measurements.inseam}

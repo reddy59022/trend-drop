@@ -370,7 +370,7 @@ const SellerDashboard = () => {
             <div style={{ padding: 'var(--td-space-lg)', borderBottom: '1px solid var(--td-border-light)', background: 'var(--td-surface-2)' }}>
               <h4 style={{ marginBottom: 12 }}>{editingBundle ? 'Edit Bundle Rule' : 'Create Bundle Rule'}</h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <input className="form-input" placeholder="Rule name (e.g., Summer Bundle)" value={bundleForm.name} onChange={e => setBundleForm({...bundleForm, name: e.target.value})} />
+                <input className="form-input" aria-label="Bundle rule name" placeholder="Rule name (e.g., Summer Bundle)" value={bundleForm.name} onChange={e => setBundleForm({...bundleForm, name: e.target.value})} />
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span>Buy</span>
                   <input className="form-input" type="number" min={2} aria-label="Bundle minimum item quantity" style={{ width: 70 }} value={bundleForm.minQuantity} onChange={e => setBundleForm({...bundleForm, minQuantity: Number(e.target.value)})} />
@@ -393,7 +393,7 @@ const SellerDashboard = () => {
                   ))}
                 </div>
               </div>
-              <textarea className="form-input" style={{ marginTop: 12, minHeight: 60 }} placeholder="Description shown to buyers (optional)" value={bundleForm.description} onChange={e => setBundleForm({...bundleForm, description: e.target.value})} />
+              <textarea className="form-input" aria-label="Bundle description" style={{ marginTop: 12, minHeight: 60 }} placeholder="Description shown to buyers (optional)" value={bundleForm.description} onChange={e => setBundleForm({...bundleForm, description: e.target.value})} />
               <button className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={handleCreateBundle}>
                 {editingBundle ? 'Update Rule' : 'Create Rule'}
               </button>
@@ -443,9 +443,9 @@ const SellerDashboard = () => {
             <div style={{ padding: 'var(--td-space-lg)', borderBottom: '1px solid var(--td-border-light)', background: 'var(--td-surface-2)' }}>
               <h4 style={{ marginBottom: 12 }}>{editingPromo ? 'Edit Promo Code' : 'Create Promo Code'}</h4>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <input className="form-input" placeholder="Code (e.g., SAVE10)" value={promoForm.code} onChange={e => setPromoForm({...promoForm, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')})} />
+                <input className="form-input" aria-label="Promo code" placeholder="Code (e.g., SAVE10)" value={promoForm.code} onChange={e => setPromoForm({...promoForm, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')})} />
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <select className="form-input" style={{ width: 'auto' }} value={promoForm.discountType} onChange={e => setPromoForm({...promoForm, discountType: e.target.value})}>
+                  <select className="form-input" aria-label="Promo discount type" style={{ width: 'auto' }} value={promoForm.discountType} onChange={e => setPromoForm({...promoForm, discountType: e.target.value})}>
                     <option value="percentage">% Off</option>
                     <option value="fixed">$ Off</option>
                   </select>
@@ -463,7 +463,7 @@ const SellerDashboard = () => {
                   <span style={{ fontSize: 11, color: 'var(--td-text-tertiary)' }}>(0 = unlimited)</span>
                 </div>
               </div>
-              <textarea className="form-input" style={{ marginTop: 12, minHeight: 60 }} placeholder="Description (optional)" value={promoForm.description} onChange={e => setPromoForm({...promoForm, description: e.target.value})} />
+              <textarea className="form-input" aria-label="Promo description" style={{ marginTop: 12, minHeight: 60 }} placeholder="Description (optional)" value={promoForm.description} onChange={e => setPromoForm({...promoForm, description: e.target.value})} />
               <button className="btn btn-primary btn-sm" style={{ marginTop: 12 }} onClick={handleCreatePromo}>
                 {editingPromo ? 'Update Promo' : 'Create Promo'}
               </button>
@@ -512,8 +512,8 @@ const SellerDashboard = () => {
           </p>
 
           <div style={{ marginBottom: 12 }}>
-            <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Select Listing</label>
-            <select className="form-input" value={selectedListing} onChange={e => setSelectedListing(e.target.value)}>
+            <label htmlFor="seller-dashboard-select-listing" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Select Listing</label>
+            <select id="seller-dashboard-select-listing" className="form-input" value={selectedListing} onChange={e => setSelectedListing(e.target.value)}>
               <option value="">Choose a listing...</option>
               {listings.map(l => (
                 <option key={l._id} value={l._id}>{l.title} ({formatPrice(l.price, l.currency || 'USD')})</option>
@@ -523,21 +523,21 @@ const SellerDashboard = () => {
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 12 }}>
             <div>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Type</label>
-              <select className="form-input" value={offerToLikersForm.discountType} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountType: e.target.value})}>
+              <label htmlFor="seller-dashboard-discount-type" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Type</label>
+              <select id="seller-dashboard-discount-type" className="form-input" value={offerToLikersForm.discountType} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountType: e.target.value})}>
                 <option value="percentage">Percentage (%)</option>
                 <option value="fixed">Fixed Amount ($)</option>
               </select>
             </div>
             <div>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Value</label>
-              <input className="form-input" type="number" min={1} value={offerToLikersForm.discountValue} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountValue: e.target.value})} />
+              <label htmlFor="seller-dashboard-discount-value" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Value</label>
+              <input id="seller-dashboard-discount-value" className="form-input" type="number" min={1} value={offerToLikersForm.discountValue} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountValue: e.target.value})} />
             </div>
           </div>
 
           <div style={{ marginBottom: 16 }}>
-            <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Valid For (hours)</label>
-            <select className="form-input" style={{ width: 150 }} value={offerToLikersForm.validHours} onChange={e => setOfferToLikersForm({...offerToLikersForm, validHours: e.target.value})}>
+            <label htmlFor="seller-dashboard-valid-for" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Valid For (hours)</label>
+            <select id="seller-dashboard-valid-for" className="form-input" style={{ width: 150 }} value={offerToLikersForm.validHours} onChange={e => setOfferToLikersForm({...offerToLikersForm, validHours: e.target.value})}>
               <option value={24}>24 hours</option>
               <option value={48}>48 hours</option>
               <option value={72}>72 hours</option>

@@ -222,8 +222,8 @@ const ARShowrooms = () => {
             <form onSubmit={handleCreateShowroom}>
               <div className="modal-body">
                 <div className="form-group">
-                  <label className="form-label">Showroom Name</label>
-                  <input
+                  <label htmlFor="arshowrooms-showroom-name" className="form-label">Showroom Name</label>
+                  <input id="arshowrooms-showroom-name"
                     type="text"
                     value={newShowroom.name}
                     onChange={e => setNewShowroom({...newShowroom, name: e.target.value})}
@@ -233,8 +233,8 @@ const ARShowrooms = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Description</label>
-                  <textarea
+                  <label htmlFor="arshowrooms-description" className="form-label">Description</label>
+                  <textarea id="arshowrooms-description"
                     value={newShowroom.description}
                     onChange={e => setNewShowroom({...newShowroom, description: e.target.value})}
                     className="form-textarea"
@@ -242,8 +242,8 @@ const ARShowrooms = () => {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Room Type</label>
-                  <select
+                  <label htmlFor="arshowrooms-room-type" className="form-label">Room Type</label>
+                  <select id="arshowrooms-room-type"
                     value={newShowroom.roomType}
                     onChange={e => setNewShowroom({...newShowroom, roomType: e.target.value})}
                     className="form-input"
@@ -257,8 +257,8 @@ const ARShowrooms = () => {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
                   <div className="form-group">
-                    <label className="form-label">Width (m)</label>
-                    <input
+                    <label htmlFor="arshowrooms-width" className="form-label">Width (m)</label>
+                    <input id="arshowrooms-width"
                       type="number"
                       min="1"
                       max="100"
@@ -271,8 +271,8 @@ const ARShowrooms = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Length (m)</label>
-                    <input
+                    <label htmlFor="arshowrooms-length" className="form-label">Length (m)</label>
+                    <input id="arshowrooms-length"
                       type="number"
                       min="1"
                       max="100"
@@ -285,8 +285,8 @@ const ARShowrooms = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">Height (m)</label>
-                    <input
+                    <label htmlFor="arshowrooms-height" className="form-label">Height (m)</label>
+                    <input id="arshowrooms-height"
                       type="number"
                       min="1"
                       max="100"
