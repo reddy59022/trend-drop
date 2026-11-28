@@ -13,7 +13,46 @@ import ReportModal from '../ReportModal';
 
 beforeEach(() => { resetTestState(); setAuth(authUser()); resetApiMock(api); api.post.mockResolvedValue({ data: {} }); });
 
+// Minimal opener so the focus restore target (the Report button) is real.
+const Harness = ({ onReportSubmitted }) => {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Open report</button>
+      <ReportModal
+        listing={{ _id: 'l1', title: 'Cool Shirt' }}
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onReportSubmitted={onReportSubmitted}
+      />
+    </>
+  );
+};
+
 describe('ReportModal', () => {
+  test('exposes dialog semantics with an accessible name', () => {
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
+    const dialog = screen.getByRole('dialog', { name: /report listing/i });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAttribute('aria-labelledby', 'report-modal-title');
+  });
+  test('moves focus into the dialog on open and returns it to the trigger on close', async () => {
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: /open report/i });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(screen.getByRole('dialog', { name: /report listing/i })).toHaveFocus();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+  test('Escape closes the dialog', async () => {
+    const onClose = jest.fn();
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={onClose} />);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
   test('renders reason buttons and a submit button', () => {
     render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
     expect(screen.getAllByRole('button').length).toBeGreaterThan(2);

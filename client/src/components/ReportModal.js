@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FaTimes, FaSpinner, FaFlag, FaUpload, FaExclamationTriangle, FaTimesCircle, FaPen, FaBan, FaEnvelope, FaComment } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -24,6 +24,43 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
   const [reason, setReason] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const dialogRef = useRef(null);
+  // Inline `onClose` props change identity on every parent render; keeping the
+  // handler in a ref lets the open effect depend on `isOpen` alone, so focus is
+  // not re-captured (or restored early) on unrelated re-renders.
+  const onCloseRef = useRef(onClose);
+  const restoreFocusRef = useRef(null);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    // Remember what opened the dialog so focus can go back there on close.
+    restoreFocusRef.current = document.activeElement;
+    if (dialogRef.current) dialogRef.current.focus();
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onCloseRef.current?.();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      const target = restoreFocusRef.current;
+      restoreFocusRef.current = null;
+      // The trigger can be gone (route change, listing removed) — only restore
+      // focus to an element that is still in the document.
+      if (target && typeof target.focus === 'function' && document.contains(target)) {
+        target.focus();
+      }
+    };
+  }, [isOpen]);
 
   if (!isOpen || !listing) return null;
 
@@ -57,9 +94,18 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="report-modal-title"
+        ref={dialogRef}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 480, outline: 'none' }}
+      >
         <div className="modal-header">
-          <h2><FaFlag style={{ marginRight: 8, color: 'var(--td-error)' }} /> Report Listing</h2>
+          <h2 id="report-modal-title"><FaFlag style={{ marginRight: 8, color: 'var(--td-error)' }} aria-hidden="true" /> Report Listing</h2>
           <button className="modal-close" onClick={onClose} aria-label="Close report dialog"><FaTimes /></button>
         </div>
 
