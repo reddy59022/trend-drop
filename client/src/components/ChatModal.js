@@ -4,6 +4,7 @@ import { startConversation, getConversationWithUser } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { defaultAvatar, timeAgo, formatPrice } from '../utils/helpers';
 import { toast } from 'react-toastify';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const ChatModal = ({ isOpen, onClose, listing, seller }) => {
   const { user } = useAuth();
@@ -16,6 +17,7 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const pollIntervalRef = useRef(null);
+  const { dialogProps } = useDialogA11y({ isOpen, onClose, titleId: 'chat-modal-title' });
 
   useEffect(() => {
     if (isOpen && user) {
@@ -136,7 +138,7 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
 
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: 16 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: '100%', height: '85vh', display: 'flex', flexDirection: 'column', borderRadius: 'var(--td-radius-xl)', overflow: 'hidden', background: 'var(--td-surface)', boxShadow: 'var(--td-shadow-xxl)' }}>
+      <div {...dialogProps} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 560, width: '100%', height: '85vh', display: 'flex', flexDirection: 'column', borderRadius: 'var(--td-radius-xl)', overflow: 'hidden', background: 'var(--td-surface)', boxShadow: 'var(--td-shadow-xxl)', outline: 'none' }}>
         
         {/* Header */}
         <div style={{ flexShrink: 0, padding: '16px 20px', background: 'linear-gradient(135deg, var(--td-primary) 0%, var(--td-primary-dark) 100%)', color: '#fff' }}>
@@ -144,7 +146,7 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <img src={seller?.avatar || defaultAvatar} alt={sellerName} style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(255,255,255,0.3)' }} />
               <div>
-                <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{sellerName}</h2>
+                <h2 id="chat-modal-title" style={{ fontSize: 16, fontWeight: 700, margin: 0 }}>{sellerName}</h2>
                 <div style={{ fontSize: 12, opacity: 0.8, display: 'flex', alignItems: 'center', gap: 4 }}><FaStore size={10} /> Seller</div>
               </div>
             </div>

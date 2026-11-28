@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { FaTimes, FaSpinner, FaFlag, FaUpload, FaExclamationTriangle, FaTimesCircle, FaPen, FaBan, FaEnvelope, FaComment } from 'react-icons/fa';
+import React, { useState } from 'react';
+import { FaTimes, FaSpinner, FaFlag, FaExclamationTriangle, FaTimesCircle, FaPen, FaBan, FaEnvelope, FaComment } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 // These values are the moderation categories the API accepts verbatim
 // (server/models/Report.js enum). Lowercase slugs used to be submitted and
@@ -19,133 +20,34 @@ const reportReasons = [
 // Matches Listing.description's maxlength on the server.
 const MAX_DETAILS = 500;
 
-// Controls the dialog can hand focus to. Disabled controls are excluded so the
-// Tab cycle always lands on something usable (Submit stays out of the loop until
-// a reason is picked).
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
-// Layout-based visibility (offsetParent, getClientRects) is unavailable under
-// jsdom and unreliable mid-animation, so this filters on what the DOM declares:
-// the selector already drops disabled controls, and hidden ones are skipped here.
-const focusableIn = (root) => Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR))
-  .filter((el) => !el.hasAttribute('hidden') && !el.closest('[hidden]'));
-
-// The modal renders inside the page tree rather than in a portal, so making the
-// background inert means walking up from the dialog and marking every sibling
-// along the way. Each ancestor stays reachable, everything beside the chain does
-// not. Returns a restore function; attributes that were already inert are left
-// alone so nesting another dialog does not clear the outer one's markers.
-const inertBackground = (node) => {
-  const marked = [];
-  let current = node;
-  while (current && current.parentElement && current !== document.body) {
-    Array.from(current.parentElement.children).forEach((sibling) => {
-      if (sibling === current) return;
-      if (sibling.hasAttribute('inert')) return;
-      if (sibling.tagName === 'SCRIPT' || sibling.tagName === 'STYLE' || sibling.tagName === 'LINK') return;
-      sibling.setAttribute('inert', '');
-      sibling.setAttribute('aria-hidden', 'true');
-      marked.push(sibling);
-    });
-    current = current.parentElement;
-  }
-  return () => marked.forEach((el) => {
-    el.removeAttribute('inert');
-    el.removeAttribute('aria-hidden');
-  });
-};
-
 const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
   const { user } = useAuth();
   const [reason, setReason] = useState('');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const dialogRef = useRef(null);
-  // Inline `onClose` props change identity on every parent render; keeping the
-  // handler in a ref lets the open effect depend on `isOpen` alone, so focus is
-  // not re-captured (or restored early) on unrelated re-renders.
-  const onCloseRef = useRef(onClose);
-  const restoreFocusRef = useRef(null);
+  const [liveMessage, setLiveMessage] = useState('');
+  const { dialogProps } = useDialogA11y({ isOpen, onClose, titleId: 'report-modal-title' });
 
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!isOpen) return undefined;
-
-    // Remember what opened the dialog so focus can go back there on close.
-    restoreFocusRef.current = document.activeElement;
-    if (dialogRef.current) dialogRef.current.focus();
-    const restoreBackground = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
-
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onCloseRef.current?.();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-
-      // aria-modal promises that everything outside this dialog is unavailable,
-      // so Tab and Shift+Tab wrap instead of walking into the page behind it.
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      const focusable = focusableIn(dialog);
-      if (focusable.length === 0) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-
-      if (active === dialog || !dialog.contains(active)) {
-        // Focus is on the frame itself or has escaped behind it.
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      } else if (event.shiftKey && active === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      restoreBackground();
-      const target = restoreFocusRef.current;
-      restoreFocusRef.current = null;
-      // The trigger can be gone (route change, listing removed) — only restore
-      // focus to an element that is still in the document.
-      if (target && typeof target.focus === 'function' && document.contains(target)) {
-        target.focus();
-      }
-    };
-  }, [isOpen]);
+  // The page behind the dialog is inert while it is open, so a toast rendered
+  // out there is muted for assistive tech. Mirror failures into a live region
+  // inside the dialog, which stays the active context; clearing first makes an
+  // identical repeat announce again.
+  const announce = (message) => {
+    setLiveMessage('');
+    window.setTimeout(() => setLiveMessage(message), 60);
+    toast.error(message);
+  };
 
   if (!isOpen || !listing) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!user) {
-      toast.error('Please login to report');
+      announce('Please login to report');
       return;
     }
     if (!reason) {
-      toast.error('Please select a reason');
+      announce('Please select a reason');
       return;
     }
 
@@ -160,7 +62,7 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
       onReportSubmitted?.();
       onClose();
     } catch (error) {
-      toast.error(error.response?.data?.message || 'Failed to submit report');
+      announce(error.response?.data?.message || 'Failed to submit report');
     } finally {
       setSubmitting(false);
     }
@@ -169,12 +71,8 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
+        {...dialogProps}
         className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="report-modal-title"
-        ref={dialogRef}
-        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 480, outline: 'none' }}
       >
@@ -184,10 +82,12 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
         </div>
 
         <div className="modal-body">
-          <div style={{ 
-            background: 'rgba(255, 77, 109, 0.08)', 
-            borderRadius: 'var(--td-radius-sm)', 
-            padding: 12, 
+          <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">{liveMessage}</div>
+
+          <div style={{
+            background: 'rgba(255, 77, 109, 0.08)',
+            borderRadius: 'var(--td-radius-sm)',
+            padding: 12,
             marginBottom: 16,
             display: 'flex',
             gap: 10,
@@ -195,7 +95,7 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
             fontSize: 13,
             color: 'var(--td-text-secondary)',
           }}>
-            <FaExclamationTriangle color="var(--td-error)" style={{ marginTop: 2, flexShrink: 0 }} />
+            <FaExclamationTriangle color="var(--td-error)" style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
             <span>Reports are reviewed by our team. False reports may result in account restrictions.</span>
           </div>
 

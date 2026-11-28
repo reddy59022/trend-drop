@@ -99,6 +99,28 @@ describe('ReportModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit Report/i }));
     expect(api.post).not.toHaveBeenCalled();
   });
+  test('clicking a reason does not close the dialog through the overlay', () => {
+    const onClose = jest.fn();
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: /^spam$/i }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  test('announces a failure in a live region inside the dialog', async () => {
+    setAuth(null); // a signed-out submit is rejected before the request
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^spam$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /submit report/i }));
+    const status = screen.getByRole('status');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    await waitFor(() => expect(status).toHaveTextContent('Please login to report'));
+  });
+  test('announces the server error message inside the dialog', async () => {
+    api.post.mockRejectedValueOnce({ response: { data: { message: 'Report limit reached' } } });
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /^spam$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /submit report/i }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Report limit reached'));
+  });
   test('submits the reason as the moderation category the API accepts', async () => {
     render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Misleading Description/i }));

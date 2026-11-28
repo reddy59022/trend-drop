@@ -3,6 +3,7 @@ import { FaTimes, FaSpinner, FaExchangeAlt, FaArrowUp, FaDollarSign } from 'reac
 import api from '../services/api';
 import { toast } from 'react-toastify';
 import { formatPrice, formatPriceRaw } from '../utils/helpers';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 /**
  * CounterOfferModal - Reusable counter-offer dialog for Offers page
@@ -25,6 +26,12 @@ const CounterOfferModal = ({
   const [counterMessage, setCounterMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const { dialogProps } = useDialogA11y({
+    isOpen: isOpen && Boolean(offer),
+    onClose,
+    titleId: 'counter-offer-modal-title',
+    closeOnEscape: !submitting,
+  });
 
   // Calculate minimum allowed amount when offer changes
   useEffect(() => {
@@ -123,10 +130,15 @@ const CounterOfferModal = ({
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+      <div
+        {...dialogProps}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 480, outline: 'none' }}
+      >
         <div className="modal-header">
-          <h2>
-            <FaExchangeAlt style={{ marginRight: 8, color: 'var(--td-primary)' }} />
+          <h2 id="counter-offer-modal-title">
+            <FaExchangeAlt style={{ marginRight: 8, color: 'var(--td-primary)' }} aria-hidden="true" />
             Counter Offer
           </h2>
           <button className="modal-close" onClick={onClose} disabled={submitting} aria-label="Close counter offer">

@@ -4,6 +4,7 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import { formatPrice, formatPriceRaw, currencies, displayDateTime } from '../utils/helpers';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 /**
  * OfferModal - Full Counter-Offer Chain Support (v14.0)
@@ -27,6 +28,12 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
   const [offer, setOffer] = useState(existingOffer || null);
   const [counterAmount, setCounterAmount] = useState('');
   const [counterMessage, setCounterMessage] = useState('');
+  const { dialogProps } = useDialogA11y({
+    isOpen,
+    onClose,
+    titleId: 'offer-modal-title',
+    closeOnEscape: !submitting,
+  });
 
   // Load existing offer if provided
   useEffect(() => {
@@ -243,9 +250,14 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
+      <div
+        {...dialogProps}
+        className="modal"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 520, outline: 'none' }}
+      >
         <div className="modal-header">
-          <h2><FaGavel style={{ marginRight: 8, color: 'var(--td-primary)' }} /> 
+          <h2 id="offer-modal-title"><FaGavel style={{ marginRight: 8, color: 'var(--td-primary)' }} aria-hidden="true" /> 
             {offer ? 'Offer Details' : 'Make an Offer'}
           </h2>
           <button className="modal-close" onClick={onClose} aria-label="Close offer dialog"><FaTimes /></button>
