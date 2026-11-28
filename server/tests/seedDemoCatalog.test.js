@@ -3,12 +3,15 @@
  * its detection rules are safety-critical: a false positive takes a real
  * seller's listing out of the marketplace. These tests pin both directions.
  */
+const fs = require('fs');
+const path = require('path');
 const {
   isFixtureListing,
   catalogDoc,
   CATALOG,
   DEMO_SELLER,
   FIXTURE_TITLE_PATTERNS,
+  PHOTOS,
 } = require('../scripts/seed-demo-catalog');
 
 describe('seed-demo-catalog fixture detection', () => {
@@ -82,6 +85,20 @@ describe('seed-demo-catalog content', () => {
       expect(entry.description.length).toBeGreaterThan(30);
       expect(['New with tags', 'New without tags', 'Good', 'Fair', 'Poor']).toContain(entry.condition);
     }
+  });
+
+  it('gives every listing a photo that ships with the client', () => {
+    const demoDir = path.join(__dirname, '..', '..', 'client', 'public', 'img', 'demo');
+    for (const entry of CATALOG) {
+      const file = PHOTOS[entry.title];
+      expect(typeof file).toBe('string');
+      expect(fs.existsSync(path.join(demoDir, `${file}.jpg`))).toBe(true);
+      expect(catalogDoc(entry).images).toEqual([`/img/demo/${file}.jpg`]);
+    }
+    // no orphan files or entries
+    const files = fs.readdirSync(demoDir).filter((f) => f.endsWith('.jpg')).map((f) => f.replace(/[.]jpg$/, ''));
+    expect(new Set(files).size).toBe(CATALOG.length);
+    expect(Object.values(PHOTOS).sort()).toEqual(files.sort());
   });
 
   it('builds a live, in-stock, unboosted document with zero fake engagement', () => {

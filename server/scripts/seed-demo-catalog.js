@@ -58,6 +58,52 @@ const DEMO_SELLER = {
   },
 };
 
+// One studio photo per listing, served from client/public/img/demo. Generated
+// for the demo closet (no third-party stock licensing involved); each file is
+// square, 1024px, and shows the actual item in the listing title.
+const PHOTOS = {
+  'Silk Bias-Cut Midi Skirt': 'silk-bias-skirt',
+  'Wool-Blend Tailored Trousers': 'wool-tailored-trousers',
+  'Oversized Denim Jacket': 'oversized-denim-jacket',
+  'Cashmere Crewneck Cardigan': 'cashmere-cardigan',
+  'Leather Chelsea Boots': 'leather-chelsea-boots',
+  'Merino Wool Crewneck Sweater': 'merino-crewneck',
+  'Trucker Jacket': 'trucker-jacket',
+  'Pleated Chino Trousers': 'pleated-chinos',
+  'Suede Chelsea Boots': 'suede-chelsea-boots',
+  'Oxford Shirt': 'oxford-shirt',
+  'Waterproof Rain Jacket': 'kids-rain-jacket',
+  'Knitted Wool Jumper': 'kids-wool-jumper',
+  'Denim Overalls': 'denim-overalls',
+  'Canvas Sneakers': 'kids-canvas-sneakers',
+  'Cotton Pyjama Set': 'kids-pyjamas',
+  'Fujifilm X-T30 II Camera Body': 'fujifilm-xt30',
+  'WH-1000XM5 Noise-Cancelling Headphones': 'sony-wh1000xm5',
+  'Keychron K8 Mechanical Keyboard': 'keychron-k8',
+  'Beosound A1 Portable Speaker': 'beosound-a1',
+  'Paperwhite 11th Gen E-Reader': 'kindle-paperwhite',
+  'Stoneware Dinner Set (4 Piece)': 'stoneware-dinner-set',
+  'Washed Linen Bedding Set': 'linen-bedding',
+  'Brass Table Lamp': 'brass-table-lamp',
+  'Handwoven Wool Rug': 'wool-rug',
+  'Amber Glass Vase': 'amber-vase',
+  'Philosykos Eau de Parfum 50ml': 'diptyque-philosykos',
+  'Parsley Seed Anti-Oxidant Serum': 'aesop-serum',
+  'Pillow Talk Eyeshadow Palette': 'pillow-talk-palette',
+  'No.7 Bonding Oil 30ml': 'olaplex-oil',
+  'Lip Balm Trio': 'le-labo-balm',
+  'Leather Tote Bag': 'leather-tote',
+  'Silk Twill Scarf': 'hermes-scarf',
+  'Acetate Sunglasses': 'acetate-sunglasses',
+  'Merino Rib Beanie': 'merino-beanie',
+  'Leather Belt': 'apc-belt',
+  'Wool Trench Coat': 'wool-trench',
+  'Cashmere Scarf': 'cashmere-scarf',
+  'Linen Shirt': 'linen-shirt',
+  'Quilted Vest': 'quilted-vest',
+  'Double-Breasted Blazer': 'double-breasted-blazer',
+};
+
 const CATALOG = [
   // Women
   { title: 'Silk Bias-Cut Midi Skirt', brand: 'Arket', category: 'Women', size: '10', color: 'Ivory', condition: 'Good', price: 48, originalPrice: 89, weight: 0.3, shipsFrom: 'US', description: 'Fluid sandwashed silk skirt with a true bias cut that skims rather than clings. Worn a handful of times; no pulls or marks. Waist 29in, length 32in.' },
@@ -155,9 +201,7 @@ const catalogDoc = (entry) => {
     price: entry.price,
     originalPrice: entry.originalPrice || entry.price,
     currency: 'USD',
-    // No stock photography is bundled with the repo, so the branded
-    // "photo coming soon" art is used rather than a misleading stand-in.
-    images: [],
+    images: PHOTOS[entry.title] ? [`/img/demo/${PHOTOS[entry.title]}.jpg`] : [],
     category: entry.category,
     brand: entry.brand,
     size: entry.size,
@@ -351,4 +395,4 @@ if (require.main === module) {
 
 // Exported for tests: the fixture detector is destructive-adjacent (it hides
 // listings from the public catalog), so its matching rules are pinned.
-module.exports = { isFixtureListing, catalogDoc, CATALOG, DEMO_SELLER, FIXTURE_TITLE_PATTERNS, FIXTURE_BRANDS };
+module.exports = { isFixtureListing, catalogDoc, CATALOG, DEMO_SELLER, FIXTURE_TITLE_PATTERNS, FIXTURE_BRANDS, PHOTOS };
