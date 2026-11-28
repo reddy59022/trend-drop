@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../services/api');
@@ -45,6 +45,43 @@ describe('ReportModal', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     await waitFor(() => expect(trigger).toHaveFocus());
+  });
+  test('Tab wraps from the last control to the first, and Shift+Tab wraps back', () => {
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    const firstControl = within(dialog).getByRole('button', { name: /close report dialog/i });
+    // Submit is disabled until a reason is picked, so Cancel is the last stop.
+    const lastControl = within(dialog).getByRole('button', { name: /^cancel$/i });
+
+    lastControl.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(firstControl).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(lastControl).toHaveFocus();
+  });
+  test('pulls focus back inside when Tab starts outside the dialog', () => {
+    render(<ReportModal listing={{ _id: 'l1' }} isOpen onClose={jest.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    const firstControl = within(dialog).getByRole('button', { name: /close report dialog/i });
+    // The background is inert while open, so focus can only be parked on the
+    // document itself — the case a browser hits after a programmatic blur.
+    dialog.blur();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(firstControl).toHaveFocus();
+  });
+  test('marks the background inert while open and clears it on close', async () => {
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: /open report/i });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('inert');
+    expect(trigger).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(trigger).not.toHaveAttribute('inert');
+    expect(trigger).not.toHaveAttribute('aria-hidden');
   });
   test('Escape closes the dialog', async () => {
     const onClose = jest.fn();

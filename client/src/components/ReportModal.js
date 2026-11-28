@@ -19,6 +19,49 @@ const reportReasons = [
 // Matches Listing.description's maxlength on the server.
 const MAX_DETAILS = 500;
 
+// Controls the dialog can hand focus to. Disabled controls are excluded so the
+// Tab cycle always lands on something usable (Submit stays out of the loop until
+// a reason is picked).
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+// Layout-based visibility (offsetParent, getClientRects) is unavailable under
+// jsdom and unreliable mid-animation, so this filters on what the DOM declares:
+// the selector already drops disabled controls, and hidden ones are skipped here.
+const focusableIn = (root) => Array.from(root.querySelectorAll(FOCUSABLE_SELECTOR))
+  .filter((el) => !el.hasAttribute('hidden') && !el.closest('[hidden]'));
+
+// The modal renders inside the page tree rather than in a portal, so making the
+// background inert means walking up from the dialog and marking every sibling
+// along the way. Each ancestor stays reachable, everything beside the chain does
+// not. Returns a restore function; attributes that were already inert are left
+// alone so nesting another dialog does not clear the outer one's markers.
+const inertBackground = (node) => {
+  const marked = [];
+  let current = node;
+  while (current && current.parentElement && current !== document.body) {
+    Array.from(current.parentElement.children).forEach((sibling) => {
+      if (sibling === current) return;
+      if (sibling.hasAttribute('inert')) return;
+      if (sibling.tagName === 'SCRIPT' || sibling.tagName === 'STYLE' || sibling.tagName === 'LINK') return;
+      sibling.setAttribute('inert', '');
+      sibling.setAttribute('aria-hidden', 'true');
+      marked.push(sibling);
+    });
+    current = current.parentElement;
+  }
+  return () => marked.forEach((el) => {
+    el.removeAttribute('inert');
+    el.removeAttribute('aria-hidden');
+  });
+};
+
 const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
   const { user } = useAuth();
   const [reason, setReason] = useState('');
@@ -41,17 +84,48 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
     // Remember what opened the dialog so focus can go back there on close.
     restoreFocusRef.current = document.activeElement;
     if (dialogRef.current) dialogRef.current.focus();
+    const restoreBackground = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
 
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onCloseRef.current?.();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      // aria-modal promises that everything outside this dialog is unavailable,
+      // so Tab and Shift+Tab wrap instead of walking into the page behind it.
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = focusableIn(dialog);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+
+      if (active === dialog || !dialog.contains(active)) {
+        // Focus is on the frame itself or has escaped behind it.
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
 
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
+      restoreBackground();
       const target = restoreFocusRef.current;
       restoreFocusRef.current = null;
       // The trigger can be gone (route change, listing removed) — only restore
