@@ -182,4 +182,21 @@ const getCurrencyByCountry = (countryCode) => {
 // Get all currency codes as array
 const getAllCurrencyCodes = () => Object.keys(currencies);
 
-module.exports = { currencies, countryCurrencyMap, convertPrice, formatPrice, getCurrencyByCountry, getAllCurrencyCodes };
+// Platform charge currency: TrendDrop collects in USD (Stripe intents are
+// created in USD), while listing/ledger amounts stay in the listing's own
+// currency. Rates are quoted per USD, so the USD value of an amount is
+// amount / rate. Without this, a EUR 100 listing was authorized as 100 USD:
+// the buyer paid ~8% less than the item is worth and the platform's fee was
+// never collected (it paid the seller EUR 92 out of USD 100).
+const toUsdCents = (amount, currency) => {
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return 0;
+  const code = String(currency || 'USD').toUpperCase();
+  const rate = (currencies[code] && currencies[code].rate) || 1;
+  const usd = rate > 0 ? value / rate : value;
+  return Math.round(usd * 100);
+};
+
+const toUsdAmount = (amount, currency) => toUsdCents(amount, currency) / 100;
+
+module.exports = { currencies, countryCurrencyMap, convertPrice, toUsdCents, toUsdAmount, formatPrice, getCurrencyByCountry, getAllCurrencyCodes };

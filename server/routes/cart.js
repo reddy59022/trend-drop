@@ -8,11 +8,13 @@ const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
 const { calculatePaymentBreakdown, releaseAuthorization, issueRefund } = require('../config/payments');
+const { toUsdCents } = require('../config/currencies');
 const {
   createShippingLabel,
   shippingLabelPayload,
 } = require('../services/easypostService');
 const { isValidObjectId } = require('../utils/validators');
+const { allocateLineLedger } = require('../criticalRules');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { createPurchaseRollback } = require('../utils/purchaseRollback');
 const { saleNotification } = require('../utils/saleNotification');
@@ -61,10 +63,17 @@ const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qt
   const itemSubtotal = Math.round(salePrice * qty * 100) / 100;
   const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
   const lineTotal = Math.round((itemSubtotal + breakdown.buyer.shippingCost + protectionTotal) * 100) / 100;
-  const platformTotal = Math.round(breakdown.seller.platformFee * qty * 100) / 100;
-  const earningsTotal = Math.round(breakdown.seller.sellerEarnings * qty * 100) / 100;
-  const boostFee = Math.round(getBoostFee(listing, salePrice) * qty * 100) / 100;
-  const netEarnings = Math.round((earningsTotal - boostFee) * 100) / 100;
+  // Fees and boost are capped by the line's own proceeds so a discount can
+  // never leave the seller owing money for a sale (see allocateLineLedger).
+  const ledger = allocateLineLedger({
+    discountedSubtotal: itemSubtotal,
+    platformFee: Math.round(breakdown.seller.platformFee * qty * 100) / 100,
+    boostFee: Math.round(getBoostFee(listing, salePrice) * qty * 100) / 100,
+  });
+  const platformTotal = ledger.platformFee;
+  const boostFee = ledger.boostFee;
+  const netEarnings = ledger.sellerEarnings;
+  const earningsTotal = Math.round((netEarnings + boostFee) * 100) / 100;
   return { combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal, platformTotal, earningsTotal, boostFee, netEarnings };
 };
 
@@ -397,8 +406,9 @@ router.post('/checkout', auth, async (req, res) => {
     // ============================================================
     const plannedLines = [];
     const plannedPriceByListing = new Map();
-    let listTotal = 0;
-    let offerTotal = 0;
+    // USD cents: the intent holds USD, each line is priced in its listing currency.
+    let listCents = 0;
+    let offerCents = 0;
     let hasOfferBasis = false;
     for (const item of cart.items) {
       const plannedListing = await Listing.findById(item.listing?._id || item.listing);
@@ -411,25 +421,26 @@ router.post('/checkout', auth, async (req, res) => {
       const listLine = computeCartLineFinancials(
         plannedListing, plannedSeller, plannedSellerCountry, toCountry, plannedQty, plannedListing.price
       );
-      listTotal += listLine.lineTotal;
+      listCents += toUsdCents(listLine.lineTotal, plannedListing.currency || 'USD');
 
       if (offerPrice != null) {
         hasOfferBasis = true;
         const offerLine = computeCartLineFinancials(
           plannedListing, plannedSeller, plannedSellerCountry, toCountry, plannedQty, offerPrice
         );
-        offerTotal += offerLine.lineTotal;
+        offerCents += toUsdCents(offerLine.lineTotal, plannedListing.currency || 'USD');
         plannedLines.push({ listing: plannedListing, offerPrice });
       } else {
-        offerTotal += listLine.lineTotal;
+        offerCents += toUsdCents(listLine.lineTotal, plannedListing.currency || 'USD');
         plannedLines.push({ listing: plannedListing, offerPrice: null });
       }
     }
 
-    const round2 = (n) => Math.round(n * 100) / 100;
     const metaDiscount = (Number(pi.metadata?.promoDiscount) || 0) + (Number(pi.metadata?.bundleDiscount) || 0);
-    const expectedListCents = Math.round((round2(listTotal) - metaDiscount) * 100);
-    const expectedOfferCents = Math.round((round2(offerTotal) - metaDiscount) * 100);
+    const discountCurrency = plannedLines[0]?.listing.currency || 'USD';
+    const metaDiscountCents = toUsdCents(metaDiscount, discountCurrency);
+    const expectedListCents = Math.max(0, listCents - metaDiscountCents);
+    const expectedOfferCents = Math.max(0, offerCents - metaDiscountCents);
 
     const authorizedCents = Number(pi.amount);
     const authorizedIsReal = Number.isFinite(authorizedCents) && authorizedCents > 0

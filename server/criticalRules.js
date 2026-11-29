@@ -49,6 +49,33 @@ const calculateRefundSettlement = ({ totalPaid, sellerEarnings, inventoryQuantit
   restoredQuantity: Number.isInteger(inventoryQuantity) && inventoryQuantity > 0 ? inventoryQuantity : 1,
 });
 
+/**
+ * Split ONE line's discounted subtotal into the three legs that must add up to
+ * it exactly: platform fee, boost fee and seller earnings.
+ *
+ * WHY: the platform fee has a per-country minimum (0.40-0.50). On a heavily
+ * discounted line the minimum exceeded the discounted item value, so
+ * `sellerEarnings` went negative and the seller was DEBITED for making a sale
+ * (and the ledger legs no longer summed to the subtotal). No leg may leave the
+ * line: fees and boost are capped by what the line actually sold for, and the
+ * seller keeps (or owes) nothing outside it. All three are integer cents.
+ */
+const allocateLineLedger = ({ discountedSubtotal, platformFee, boostFee = 0 }) => {
+  const subtotalCents = Math.max(0, Math.round((Number(discountedSubtotal) || 0) * 100));
+  const feeCents = Math.min(Math.max(0, Math.round((Number(platformFee) || 0) * 100)), subtotalCents);
+  // Boost is a seller cost: it can never exceed what is left after the fee, or
+  // the seller would be charged for a sale that produced no money.
+  const boostCents = Math.min(
+    Math.max(0, Math.round((Number(boostFee) || 0) * 100)),
+    subtotalCents - feeCents,
+  );
+  return {
+    platformFee: feeCents / 100,
+    boostFee: boostCents / 100,
+    sellerEarnings: (subtotalCents - feeCents - boostCents) / 100,
+  };
+};
+
 const isValidMoneyInput = (value, max) => {
   if (typeof value !== 'number') return false;
   if (!Number.isFinite(value)) return false;
@@ -87,6 +114,7 @@ module.exports = {
   calculateBuyerTotal,
   calculatePlatformNet,
   allocateDiscountedSellerNet,
+  allocateLineLedger,
   reconcileItemLedger,
   calculateRefundSettlement,
   isValidMoneyInput,

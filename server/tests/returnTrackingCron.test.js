@@ -45,6 +45,12 @@ async function makeReturn({ responsibility = 'seller', ageDays = 7, provider = t
   });
   txn.returnDetails.returnId = returnRequest._id;
   await txn.save();
+  // Mirror reality: the sale credited the seller. Without this the fixture
+  // relied on the old clawback floor at 0 to hide the missing credit.
+  await User.updateOne(
+    { _id: seller._id },
+    { $inc: { 'balance.pending': 92, 'balance.totalEarned': 92 } },
+  );
   created.push(txn._id, returnRequest._id);
   return { txn, returnRequest, listing, paymentIntentId };
 }
@@ -58,7 +64,7 @@ beforeAll(async () => {
   seller = await User.create({
     name: 'Return Cron Seller', email: `return-cron-seller-${Date.now()}@test.com`, password: 'password123',
     emailVerified: true, authProvider: 'email', country: 'US', currency: 'USD',
-    balance: { available: 0, pending: 92, totalEarned: 92, totalPaidOut: 0, currency: 'USD' },
+    balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
   });
   buyer = await User.create({
     name: 'Return Cron Buyer', email: `return-cron-buyer-${Date.now()}@test.com`, password: 'password123',
@@ -143,6 +149,10 @@ describe('automated return tracking and settlement', () => {
 
   test('RTC.6 reclaims a return claim abandoned by a dead worker', async () => {
     const { txn, returnRequest, listing } = await makeReturn({ ageDays: 7 });
+    // Earlier cases in this file deliberately leave an un-refunded credit in the
+    // shared seller (RTC.5), so assert the clawback's NET effect, not an
+    // absolute balance.
+    const pendingBefore = (await User.findById(seller._id)).balance.pending;
     // The worker claimed the settlement, then died (deploy restart). The claim
     // -- and the buyer's refund -- stayed stuck forever.
     await Transaction.updateOne(
@@ -165,7 +175,10 @@ describe('automated return tracking and settlement', () => {
     // The unwind still runs exactly once: inventory back, seller clawed back.
     expect((await Listing.findById(listing._id)).quantity).toBe(1);
     const sellerAfter = await User.findById(seller._id);
-    expect(sellerAfter.balance.pending).toBe(0);
+    // The sale was credited when it happened (see makeReturn) and the refund
+    // claws exactly that credit back: the clawback removes this sale's earnings
+    // and nothing else (no debt, no seizure of another order's credit).
+    expect(sellerAfter.balance.pending).toBe(Math.round((pendingBefore - txn.paymentBreakdown.sellerEarnings) * 100) / 100);
   });
 
   test('RTC.7 a live return claim is not trampled by a concurrent worker', async () => {

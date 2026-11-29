@@ -134,7 +134,13 @@ const clawbackSellerEarnings = async (sellerId, earnings) => {
     {
       $set: {
         'balance.available': { $subtract: [{ $ifNull: ['$balance.available', 0] }, '$__clawFromAvailable'] },
-        'balance.pending': { $max: [0, { $subtract: [{ $ifNull: ['$balance.pending', 0] }, '$__clawRemaining'] }] },
+        // REVENUE: pending is NOT floored here. When a seller has already
+        // withdrawn the earnings (available == 0) and no escrow is left, the
+        // remainder is a receivable — a negative pending balance that future
+        // sale credits offset. Flooring it forgave the shortfall, so the
+        // platform paid the buyer's refund out of its own money. Same
+        // convention as chargeSellerPostage / chargebacks.
+        'balance.pending': { $subtract: [{ $ifNull: ['$balance.pending', 0] }, '$__clawRemaining'] },
         'balance.totalEarned': { $max: [0, { $subtract: [{ $ifNull: ['$balance.totalEarned', 0] }, amt] }] },
       },
     },

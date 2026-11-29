@@ -543,7 +543,8 @@ router.put('/:id/receive', auth, async (req, res) => {
           if (txn.payout) txn.payout.status = 'refunded';
           else txn.payout = { status: 'refunded' };
           await txn.save();
-          const refund = await issueRefund(paymentIntentId, buyerRefund > 0 ? buyerRefund : undefined);
+          // buyerRefund is in the transaction's currency; Stripe refunds the USD charge.
+          const refund = await issueRefund(paymentIntentId, buyerRefund > 0 ? buyerRefund : undefined, txn.currency || 'USD');
           // Stripe can accept the call and still reject the refund. Only a
           // provider-accepted result may settle the return.
           applyProviderRefundResult(returnRequest, refund, paymentIntentId);

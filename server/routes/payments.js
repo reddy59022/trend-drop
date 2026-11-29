@@ -12,6 +12,7 @@ const Offer = require('../models/Offer');
 const Promo = require('../models/Promo');
 const BundleRule = require('../models/BundleRule');
 const Order = require('../models/Order');
+const { toUsdCents } = require('../config/currencies');
 const {
   stripe,
   countryCommissions,
@@ -36,7 +37,7 @@ const { increment } = require('../utils/metrics');
 // the seller's boost fee is never serialised into it (utils/transactionView.js).
 const { sanitizeTransactionForViewer, sanitizeTransactionsForViewer } = require('../utils/transactionView');
 const { boostConfig } = require('../config/boost');
-const { isValidMoneyInput, isPositiveIntegerQuantity } = require('../criticalRules');
+const { isValidMoneyInput, isPositiveIntegerQuantity, allocateLineLedger } = require('../criticalRules');
 const { sellerSaleTotal, reverseSellerCredits, offsetNegativePending } = require('../utils/balances');
 const { requirePostageFunded, postageFundingFailure } = require('../utils/postageFunding');
 const { reverseTrackedBoostEntries } = require('../utils/boostLedger');
@@ -79,10 +80,18 @@ const batchLineMath = (plan) => {
       { freeShipping: !!listing.shipping?.freeShipping },
     )
     : breakdown;
-  const platformFeeTotal = Math.round(discountedBreakdown.seller.platformFee * plan.qty * 100) / 100;
+  // Fees are capped by what the line actually sold for (see
+  // allocateLineLedger): a minimum fee above a heavily discounted price used
+  // to debit the seller and record a fee the platform never collected.
+  const ledger = allocateLineLedger({
+    discountedSubtotal,
+    platformFee: Math.round(discountedBreakdown.seller.platformFee * plan.qty * 100) / 100,
+    boostFee: Math.round(getBoostFee(listing, discountedUnitPrice) * plan.qty * 100) / 100,
+  });
+  const platformFeeTotal = ledger.platformFee;
   const sellerEarningsBeforeBoost = Math.round((discountedSubtotal - platformFeeTotal) * 100) / 100;
-  const boostFee = Math.round(getBoostFee(listing, discountedUnitPrice) * plan.qty * 100) / 100;
-  const sellerEarningsWithBoost = Math.round((sellerEarningsBeforeBoost - boostFee) * 100) / 100;
+  const boostFee = ledger.boostFee;
+  const sellerEarningsWithBoost = ledger.sellerEarnings;
   return {
     discountAmount, discountedSubtotal, discountedUnitPrice, discountedBreakdown,
     platformFeeTotal, sellerEarningsBeforeBoost, boostFee, sellerEarningsWithBoost,
@@ -214,6 +223,8 @@ router.post('/create-intent', auth, async (req, res) => {
 
     // Validate all items and calculate total
     let totalAmount = 0;
+    // Buyer charge accumulated in integer USD cents (see chargeCents below).
+    let chargeCents = 0;
     const breakdowns = [];
     const itemData = [];
     let promoDiscount = 0;
@@ -330,7 +341,11 @@ router.post('/create-intent', auth, async (req, res) => {
       const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
       const lineTotal = Math.round((itemSubtotal + shippingCostTotal + protectionTotal) * 100) / 100;
 
-      totalAmount += lineTotal;
+      // The card is charged in USD while a listing/ledger amount is in its own
+      // currency. Authorize the USD value of the line, in integer cents, so a
+      // EUR/GBP/JPY listing is never charged at face value in dollars.
+      chargeCents += toUsdCents(lineTotal, listing.currency || 'USD');
+      totalAmount = chargeCents / 100;
       breakdowns.push(breakdown);
       itemData.push({
         listing, seller, sellerCountry, toCountry, salePrice, breakdown,
@@ -379,8 +394,14 @@ router.post('/create-intent', auth, async (req, res) => {
       }
     }
 
-    // Apply promo discount to total
-    if (promoDiscount > 0) {
+    // Discounts are subtracted from the authorization when the cart is priced
+    // in the charge currency (USD), so the buyer's hold is exactly the price
+    // they see. A non-USD cart cannot subtract a listing-currency discount from
+    // a USD hold (that mixed two currencies and could authorize LESS than the
+    // discounted USD total, which the capture gate rejects), so it authorizes
+    // the full USD plan and capture applies the discount.
+    const chargeCurrencyUniform = itemData.every((d) => (d.listing.currency || 'USD') === 'USD');
+    if (chargeCurrencyUniform && promoDiscount > 0) {
       totalAmount = Math.max(0, Math.round((totalAmount - promoDiscount) * 100) / 100);
     }
 
@@ -414,7 +435,9 @@ router.post('/create-intent', auth, async (req, res) => {
       }
     }
 
-    if (bundleDiscountTotal > 0) {
+    // Same rule as the promo: subtract from the hold only when the cart is in
+    // the charge currency; otherwise capture applies the bundle discount.
+    if (chargeCurrencyUniform && bundleDiscountTotal > 0) {
       totalAmount = Math.max(0, Math.round((totalAmount - bundleDiscountTotal) * 100) / 100);
     }
 
@@ -755,21 +778,27 @@ router.post('/confirm-batch', auth, async (req, res) => {
         remaining -= share;
       });
     }
-    const discountCents = orderPlans.reduce((sum, p) => sum + Math.round((p.discountAmount || 0) * 100), 0);
-
-    const plannedTotal = orderPlans.reduce(
-      (sum, p) => Math.round((sum + p.totalPaidTotal) * 100) / 100,
-      0
-    );
     // LOOP-BREAK FIX: only enforce amount parity when the intent carries a
     // REAL authorized amount (>0). Test mocks / legacy intents persist with
     // amount 0/undefined — rejecting them here breaks every existing
     // batch/cart/legacy checkout test that never set an amount. Real Stripe
     // intents always carry amount>0, so the revenue guard still holds live.
     const authorizedCents = Number(paymentIntent.amount);
+    // USD cents — the same conversion create-intent authorized with.
+    const expectedCaptureCents = orderPlans.reduce(
+      (sum, p) => sum + toUsdCents(p.totalPaidTotal - (p.discountAmount || 0), p.listing.currency || 'USD'),
+      0,
+    );
+    // A discount that covers the whole order cannot be charged. Capturing the
+    // undiscounted plan would charge the buyer full price for a free order;
+    // capturing nothing would credit sellers for money never collected. Release
+    // the hold and refuse, before any label is bought.
+    if (expectedCaptureCents <= 0) {
+      return releaseAuthOnFailure(res, 400, {
+        message: 'This discount covers the entire order total. Reduce the discount and try again.',
+      });
+    }
     if (Number.isFinite(authorizedCents) && authorizedCents > 0) {
-      const allocatedDiscountCents = discountCents;
-      const expectedCaptureCents = Math.round(plannedTotal * 100) - allocatedDiscountCents;
       // One-sided: an authorization BELOW the order total can never be
       // captured for the full amount (the platform would fund the gap).
       if (authorizedCents < expectedCaptureCents) {
@@ -893,12 +922,15 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // transaction ledger. Recomputing from raw metadata can diverge after a
       // price/quantity change or cent rounding and would capture an amount
       // different from the receipts and payouts below.
+      // USD cents: the intent holds USD while each line's totals are in the
+      // listing's currency, so every line is converted before summing.
+      const lineCurrency = (p) => p.listing.currency || 'USD';
       const discountedCents = orderPlans.reduce(
-        (sum, p) => sum + Math.round((p.totalPaidTotal - (p.discountAmount || 0)) * 100),
+        (sum, p) => sum + toUsdCents(p.totalPaidTotal - (p.discountAmount || 0), lineCurrency(p)),
         0,
       );
       const plannedCents = orderPlans.reduce(
-        (sum, p) => sum + Math.round(p.totalPaidTotal * 100),
+        (sum, p) => sum + toUsdCents(p.totalPaidTotal, lineCurrency(p)),
         0,
       );
       const authorizedCents = Number(paymentIntent.amount) || 0;
@@ -907,13 +939,13 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // at the recomputed plan total — never fall through to the ENTIRE hold,
       // which would charge the buyer the old authorization for a near-free
       // order. The request also never exceeds the hold (Stripe rejects one).
-      const requestedCents = discountedCents > 0 ? discountedCents : plannedCents;
-      const orderTotalCents = authorizedCents > 0 ? Math.min(requestedCents, authorizedCents) : requestedCents;
+      const orderTotalCents = authorizedCents > 0 ? Math.min(discountedCents, authorizedCents) : discountedCents;
       captureResult = await capturePaymentIntent(paymentIntentId, orderTotalCents);
+      captured = true;
     } else {
       captureResult = { id: paymentIntentId, status: 'succeeded' };
+      captured = true;
     }
-    captured = true;
 
     // ========== PHASE 3: Commit all writes ==========
     for (const plan of orderPlans) {
@@ -929,8 +961,12 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // so ANY later failure in this request reverses it; otherwise a failed
       // sale leaves the seller owing a boost fee for an order that never
       // existed.
-      const lineBoostFee = Math.round(getBoostFee(listing, discountedUnitPrice) * plan.qty * 100) / 100;
-      await recordBoostFeeOwed(listing._id, getBoostFee(listing, discountedUnitPrice), plan.qty);
+      // Record exactly the fee the sale charged (capped by the line's own
+      // proceeds), so the listing ledger and the transaction agree.
+      const lineBoostFee = boostFee;
+      if (lineBoostFee > 0) {
+        await Listing.findByIdAndUpdate(listing._id, { $inc: { 'boost.feeLedger.owed': lineBoostFee } });
+      }
       if (lineBoostFee > 0) boostLedgerEntries.push({ listingId: listing._id, amount: lineBoostFee });
 
       const appliedPromoId = paymentIntent.metadata?.appliedPromoId
@@ -1484,7 +1520,12 @@ router.post('/confirm', auth, async (req, res) => {
 
     const metaDiscount = (Number(paymentIntent.metadata?.promoDiscount) || 0)
       + (Number(paymentIntent.metadata?.bundleDiscount) || 0);
-    const expectedCentsFor = (bd) => Math.round((bd.buyer.totalPaid - metaDiscount) * 100);
+    // Discounts and totals are in the listing's currency; the intent is in
+    // USD cents, so convert before comparing.
+    const expectedCentsFor = (bd) => toUsdCents(
+      bd.buyer.totalPaid - metaDiscount,
+      listing.currency || 'USD',
+    );
 
     const freeShipping = !!listing.shipping?.freeShipping;
     const listBreakdown = calculatePaymentBreakdown(
@@ -1534,6 +1575,15 @@ router.post('/confirm', auth, async (req, res) => {
     const captureAmount = (Number.isFinite(authorizedCents) && orderCents > 0 && authorizedCents > orderCents)
       ? orderCents
       : null;
+    // A fully-discounted order cannot be charged: capturing the full hold would
+    // over-charge the buyer. Release the authorization and refuse.
+    if (orderCents <= 0) {
+      const voided = await voidStrandedSingleUnitIntent(paymentIntent, paymentIntentId, req.user._id, listingId);
+      return res.status(400).json({
+        message: 'This discount covers the entire order total. Reduce the discount and try again.',
+        paymentReleased: voided,
+      });
+    }
 
     const sellerAddress = sellerParcelAddress(seller, sellerCountry);
 

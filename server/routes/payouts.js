@@ -318,8 +318,10 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       // Returning 400 here means the Web/iOS/Android "Cash Out" button shows
       // a confusing error after an order auto-completes. Return the existing
       // payout with 200 so the client sees the money was already credited.
-      const salePrice = transaction.paymentBreakdown?.subtotal || transaction.paymentBreakdown?.totalPaid || transaction.itemPrice || transaction.listing?.price || 0;
-      const commissionAmount = transaction.paymentBreakdown?.platformFee || Math.round(salePrice * COMMISSION_RATE * 100) / 100;
+      const salePrice = transaction.paymentBreakdown?.subtotal
+        ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
+      const commissionAmount = transaction.paymentBreakdown?.platformFee
+        ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
       const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
       await existingPayout.populate(['listing', 'transaction']).catch(() => {});
       return res.json({
@@ -336,8 +338,14 @@ router.post('/process/:transactionId', auth, async (req, res) => {
 
     // CRITICAL: Use actual breakdown values, NOT recalculated from totalPaid
     // commission is on item price only, NOT on shipping + buyer protection
-    const salePrice = transaction.paymentBreakdown?.subtotal || transaction.paymentBreakdown?.totalPaid || transaction.itemPrice || transaction.listing?.price || 0;
-    const commissionAmount = transaction.paymentBreakdown?.platformFee || Math.round(salePrice * COMMISSION_RATE * 100) / 100;
+    // ?? not ||: a legitimate 0 platform fee (fully discounted sale) must not
+    // fall back to 8% of the sale price (that under-paid the seller), and a
+    // legitimate 0 subtotal must not fall back to totalPaid (which includes
+    // shipping and buyer protection).
+    const salePrice = transaction.paymentBreakdown?.subtotal
+      ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
+    const commissionAmount = transaction.paymentBreakdown?.platformFee
+      ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
     const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
 
     let payout;
@@ -421,8 +429,14 @@ router.post('/auto-create', auth, async (req, res) => {
     }
 
     // CRITICAL: Use actual breakdown values, NOT recalculated from totalPaid
-    const salePrice = transaction.paymentBreakdown?.subtotal || transaction.paymentBreakdown?.totalPaid || transaction.itemPrice || transaction.listing?.price || 0;
-    const commissionAmount = transaction.paymentBreakdown?.platformFee || Math.round(salePrice * COMMISSION_RATE * 100) / 100;
+    // ?? not ||: a legitimate 0 platform fee (fully discounted sale) must not
+    // fall back to 8% of the sale price (that under-paid the seller), and a
+    // legitimate 0 subtotal must not fall back to totalPaid (which includes
+    // shipping and buyer protection).
+    const salePrice = transaction.paymentBreakdown?.subtotal
+      ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
+    const commissionAmount = transaction.paymentBreakdown?.platformFee
+      ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
     const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
 
     let payout;

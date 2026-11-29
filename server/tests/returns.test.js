@@ -407,7 +407,8 @@ describe('Returns & Refund Management', () => {
     expect(settled.status).toBe(200);
 
     // The refund must be THIS line's amount ($56.50), never undefined (= full $113 intent).
-    expect(payments.issueRefund).toHaveBeenCalledWith(paymentIntentId, 56.5);
+    // The refund amount is in the transaction's currency; Stripe is charged in USD.
+    expect(payments.issueRefund).toHaveBeenCalledWith(paymentIntentId, 56.5, 'USD');
     const done = await Return.findById(created.body._id);
     expect(done.refundAmount).toBe(56.5);
     expect(done.providerRefundAmount).toBe(5650);

@@ -1,4 +1,5 @@
 const { increment } = require('../utils/metrics');
+const { toUsdCents } = require('./currencies');
 const {
   roundMoney,
   calculateBuyerTotal,
@@ -115,7 +116,14 @@ const calculatePaymentBreakdown = (itemPrice, fromCountry, toCountry, weightKg =
   const buyerProtectionPercent = buyerCommission.buyerProtection;
   const platformFee = roundMoney(itemPrice * (platformFeePercent / 100));
   const buyerProtectionFee = roundMoney(itemPrice * (buyerProtectionPercent / 100));
-  const clampedPlatformFee = Math.max(sellerCommission.minFee, Math.min(platformFee, sellerCommission.maxFee));
+  // The per-country floor protects small sales, but it must never exceed the
+  // item being sold: a $0.40 line with a $0.50 minimum fee used to record a
+  // fee larger than the sale, leaving the seller with nothing and the platform
+  // books claiming money that was never collected.
+  const clampedPlatformFee = Math.min(
+    Math.max(sellerCommission.minFee, Math.min(platformFee, sellerCommission.maxFee)),
+    roundMoney(Math.max(0, itemPrice)),
+  );
   const totalPaid = calculateBuyerTotal(itemPrice, shippingCost, buyerProtectionFee);
   const sellerEarnings = calculateSellerNet(itemPrice, clampedPlatformFee);
   const buyerCountry = ['US', 'CA'].includes(toCountry) ? 'US' :
@@ -437,17 +445,24 @@ const verifyStripeWebhook = (payload, signature) => {
 // amount is OPTIONAL — omit it for a full refund. When provided (cents are
 // computed here), a PARTIAL refund is issued (e.g. buyer-remorse returns
 // refund only the item price; outbound shipping stays with the buyer).
+// `currency` is the currency the amount is denominated in (the transaction's
+// listing currency). Stripe refunds are always in the charge currency (USD),
+// so a non-USD amount is converted first — refunding 92 EUR as 92 USD shorted
+// the buyer while the platform paid out the seller's EUR credit in full.
 // In mock mode every refund is recorded in global.__mockRefunds keyed by
 // payment intent id so tests can assert the exact amount refunded.
-const issueRefund = async (paymentIntentId, amount) => {
+const issueRefund = async (paymentIntentId, amount, currency = 'USD') => {
+  const amountCents = amount === undefined || amount === null || amount === ''
+    ? null
+    : toUsdCents(amount, currency);
   if (!stripe) {
     if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-    return mockStripe().refund(paymentIntentId, amount);
+    return mockStripe().refund(paymentIntentId, amountCents === null ? undefined : amountCents / 100);
   }
   const refundParams = { payment_intent: paymentIntentId };
-  if (amount) refundParams.amount = Math.round(amount * 100);
+  if (amountCents) refundParams.amount = amountCents;
   try {
-    const idempotencyKey = generateIdempotencyKey({ paymentIntentId, action: 'refund', amount: amount ?? null });
+    const idempotencyKey = generateIdempotencyKey({ paymentIntentId, action: 'refund', amount: amountCents ?? null, currency });
     const result = await stripe.refunds.create(refundParams, { idempotencyKey });
     increment('trenddrop_refunds_total', { source: 'payment_config', status: 'succeeded' });
     return result;

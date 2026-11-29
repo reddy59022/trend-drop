@@ -557,7 +557,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
           stripeRefundResult = await releaseAuthorization(paymentIntentId);
         } else {
           // Payment captured — issue a FULL refund.
-          stripeRefundResult = await issueRefund(paymentIntentId, refundAmount);
+          stripeRefundResult = await issueRefund(paymentIntentId, refundAmount, claimed.currency || 'USD');
         }
         if (stripeRefundResult && stripeRefundResult.status && !['succeeded', 'pending', 'cancelled', 'canceled'].includes(stripeRefundResult.status)) {
           throw new Error(`Stripe refund not accepted (status: ${stripeRefundResult.status})`);
@@ -1329,6 +1329,7 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
           stripeRefundResult = await issueRefund(
             paymentIntentId,
             responsibility === 'buyer' ? refundAmount : undefined,
+            txn.currency || 'USD',
           );
         } else if (pi.status === 'requires_capture') {
           stripeRefundResult = await releaseAuthorization(paymentIntentId);
@@ -1478,6 +1479,7 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
           stripeRefundResult = await issueRefund(
             paymentIntentId,
             responsibility === 'buyer' ? refundAmount : undefined,
+            txn.currency || 'USD',
           );
         } else if (pi.status === 'requires_capture') {
           stripeRefundResult = await releaseAuthorization(paymentIntentId);

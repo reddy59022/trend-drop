@@ -9,6 +9,7 @@ const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { calculatePaymentBreakdown, authorizePaymentIntent, findPaymentIntent, verifyIntentBinding, verifyIntentAmount, releaseAuthorization, issueRefund } = require('../config/payments');
+const { toUsdCents } = require('../config/currencies');
 const {
   createShippingLabel,
   shippingLabelPayload,
@@ -281,7 +282,7 @@ router.post('/guest', async (req, res) => {
     // listing if its price rose after authorization. Delegated to the shared
     // helper so the real-amount-only rule stays consistent across every money
     // path (see verifyIntentAmount in config/payments.js).
-    const amountCheck = verifyIntentAmount(gate.pi, breakdown.buyer.totalPaid * 100);
+    const amountCheck = verifyIntentAmount(gate.pi, toUsdCents(breakdown.buyer.totalPaid, listing.currency || 'USD'));
     if (!amountCheck.ok) {
       return res.status(400).json({ message: amountCheck.reason });
     }
@@ -528,7 +529,7 @@ router.post('/', auth, async (req, res) => {
       // what this order charges (guards price changes between authorize and
       // confirm, and cheap-intent-for-expensive-item swaps). Shared helper —
       // see verifyIntentAmount in config/payments.js.
-      const amountCheck = verifyIntentAmount(gate.pi, breakdown.buyer.totalPaid * 100);
+      const amountCheck = verifyIntentAmount(gate.pi, toUsdCents(breakdown.buyer.totalPaid, listing.currency || 'USD'));
       if (!amountCheck.ok) {
         return res.status(400).json({ message: amountCheck.reason });
       }
@@ -818,7 +819,7 @@ router.post('/offer/:offerId', auth, async (req, res) => {
     // AMOUNT PARITY (round 25): the accepted-offer intent must cover exactly
     // the offer price + shipping + protection that this purchase charges.
     // Shared helper — see verifyIntentAmount in config/payments.js.
-    const amountCheck = verifyIntentAmount(offerGate.pi, breakdown.buyer.totalPaid * 100);
+    const amountCheck = verifyIntentAmount(offerGate.pi, toUsdCents(breakdown.buyer.totalPaid, listing.currency || 'USD'));
     if (!amountCheck.ok) {
       return res.status(400).json({ message: amountCheck.reason });
     }

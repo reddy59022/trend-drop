@@ -1011,9 +1011,12 @@ describe('single confirm branches', () => {
     const listing = await makeListing(seller.user, 10);
     const piId = makeIntent(buyer.user._id, listing, 50000, 'requires_capture', { promoDiscount: '999999' });
     const res = await postConfirm({ paymentIntentId: piId, listingId: listing._id.toString() });
-    // metaDiscount larger than totalPaid -> the full hold is captured (null amount)
-    expect(res.status).toBe(200);
-    expect(res.body.captureResult.status).toBe('succeeded');
+    // metaDiscount larger than totalPaid -> nothing can be charged. Charging the
+    // full hold here over-charged the buyer for a free order, so the request is
+    // refused (clean 400, never a 500) and the authorization is released.
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/covers the entire order/i);
+    expect(global.__mockPaymentIntents[piId].status).toBe('canceled');
   });
 
   test('single-unit void failure surfaces as paymentReleased:false (injected)', async () => {
