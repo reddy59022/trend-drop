@@ -318,7 +318,6 @@ const Messages = () => {
           {filtered.map((conv, i) => (
             <button key={conv.otherUser?._id || `c-${i}`}
               type="button"
-              aria-label={`${conv.otherUser?.name || 'Unknown'}${conv.unreadCount > 0 ? `, ${conv.unreadCount} unread` : ''}${conv.listing?.title ? `, about ${conv.listing.title}` : ''}`}
               style={{
                 display: 'flex', gap: 12, padding: '14px 16px', alignItems: 'center', width: '100%',
                 textAlign: 'left', font: 'inherit', color: 'inherit',
@@ -332,6 +331,9 @@ const Messages = () => {
               onFocus={(e) => e.currentTarget.style.background = 'var(--td-surface-hover)'}
               onBlur={(e) => e.currentTarget.style.background = conv.unreadCount > 0 ? 'rgba(108, 59, 255, 0.05)' : 'transparent'}
             >
+              {/* No aria-label: the row is named by its own text, so the visible
+                  name, preview and time stay inside the accessible name
+                  (WCAG 2.5.3 Label in Name). */}
               <img src={conv.otherUser?.avatar || defaultAvatar} alt="" style={{ width: 48, height: 48, borderRadius: 'var(--td-radius-full)', objectFit: 'cover', flexShrink: 0, border: '2px solid var(--td-border)' }} />
               {/* Phrasing content only: a <button> must not contain divs. */}
               <span style={{ display: 'block', flex: 1, minWidth: 0 }}>
@@ -349,7 +351,10 @@ const Messages = () => {
                 </span>
               </span>
               {conv.unreadCount > 0 && (
-                <span className="badge badge-primary" aria-hidden="true">{conv.unreadCount}</span>
+                <>
+                  <span className="badge badge-primary" aria-hidden="true">{conv.unreadCount}</span>
+                  <span className="sr-only">{conv.unreadCount} unread</span>
+                </>
               )}
             </button>
           ))}
