@@ -219,6 +219,26 @@ jobs:
           npm run test:e2e 2>&1 | tee /tmp/e2e.log
           echo "summary=$(grep -E '[0-9]+ (passed|failed)' /tmp/e2e.log | tail -1)" >> "$GITHUB_OUTPUT"
 
+      # Failure detail must be readable without the job log: the check-run
+      # annotations endpoint is public for a public repository, so a failed
+      # E2E run reports which tests broke and why right where the run lists its
+      # annotations. Never masks the failure (the step above still fails).
+      - name: E2E failure diagnostics
+        if: failure()
+        run: |
+          set +e
+          [ -f /tmp/e2e.log ] || exit 0
+          clean=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' /tmp/e2e.log)
+          printf '%s\n' "$clean" | grep -E '^\s+[0-9]+\) |^\s+Error: ' -A 3 | head -60 \
+            | while IFS= read -r line; do
+                [ -n "$line" ] && echo "::error::$(printf '%s' "$line" | cut -c1-400)"
+              done
+          printf '%s\n' "$clean" | grep -E ':: Fix|Locator:|waiting for|passed|failed' | head -12 \
+            | while IFS= read -r line; do
+                echo "::error::$(printf '%s' "$line" | cut -c1-400)"
+              done
+          exit 0
+
       - name: Post test summary
         if: always()
         run: |
