@@ -47,16 +47,19 @@ const isLiveRegion = (el) => typeof el.matches === 'function' && el.matches(LIVE
 export const inertBackground = (node) => {
   const marked = [];
   let current = node;
+  // A plain loop rather than forEach: the callback would close over `current`,
+  // which changes each iteration (and CRA's lint gate rejects functions declared
+  // in a loop that reference a mutable outer binding).
   while (current && current.parentElement && current !== document.body) {
-    Array.from(current.parentElement.children).forEach((sibling) => {
-      if (sibling === current) return;
-      if (sibling.hasAttribute('inert')) return;
-      if (sibling.tagName === 'SCRIPT' || sibling.tagName === 'STYLE' || sibling.tagName === 'LINK') return;
-      if (isLiveRegion(sibling)) return;
+    for (const sibling of Array.from(current.parentElement.children)) {
+      if (sibling === current) continue;
+      if (sibling.hasAttribute('inert')) continue;
+      if (sibling.tagName === 'SCRIPT' || sibling.tagName === 'STYLE' || sibling.tagName === 'LINK') continue;
+      if (isLiveRegion(sibling)) continue;
       sibling.setAttribute('inert', '');
       sibling.setAttribute('aria-hidden', 'true');
       marked.push(sibling);
-    });
+    }
     current = current.parentElement;
   }
   return () => marked.forEach((el) => {
