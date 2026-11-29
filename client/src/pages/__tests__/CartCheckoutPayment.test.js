@@ -304,4 +304,42 @@ describe('Cart checkout — payment confirmation status (R32)', () => {
 
     expect(screen.queryByTestId('sandbox-payment-notice')).not.toBeInTheDocument();
   });
+
+  test('a retry after a failed order mints a new intent instead of reusing the canceled one', async () => {
+    prepareCheckout();
+    // First attempt authorizes, then fulfilment fails and its hold is released.
+    // The second attempt must start from a NEW client secret: Stripe rejects
+    // the canceled one with payment_intent_unexpected_state.
+    let intents = 0;
+    api.post.mockImplementation((url) => {
+      if (url === '/payments/create-intent') {
+        intents += 1;
+        return Promise.resolve({
+          data: { clientSecret: `cs_attempt_${intents}`, paymentIntentId: `pi_attempt_${intents}`, amount: 56.5, breakdowns: [BREAKDOWN] },
+        });
+      }
+      if (url === '/payments/confirm-batch') {
+        return intents === 1
+          ? Promise.reject({ response: { status: 502, data: { message: 'Shipping label could not be created. Your payment was not captured.' } } })
+          : Promise.resolve({ data: { orders: [{ _id: 'order_2' }], transactions: [{ _id: 'txn_2' }] } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    const pay = await renderCheckout();
+    fireEvent.click(pay);
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/payments/cancel-payment',
+      expect.objectContaining({ paymentIntentId: 'pi_attempt_1' })
+    ));
+
+    fireEvent.click(pay);
+
+    await waitFor(() => expect(intents).toBe(2));
+    await waitFor(() => expect(globalThis.__tdStripe.confirmCardPayment).toHaveBeenCalledTimes(2));
+    expect(globalThis.__tdStripe.confirmCardPayment.mock.calls[0][0]).toBe('cs_attempt_1');
+    expect(globalThis.__tdStripe.confirmCardPayment.mock.calls[1][0]).toBe('cs_attempt_2');
+    await waitFor(() => expect(globalThis.__tdCart.clearCart).toHaveBeenCalled());
+  });
 });

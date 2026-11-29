@@ -56,8 +56,6 @@ const Cart = () => {
   // Authoritative payment state created by the SERVER. The intent is created
   // BEFORE the Stripe form renders so the button amount (displayed) always
   // equals the amount the card will actually be charged.
-  const [clientSecret, setClientSecret] = useState(null);
-  const [paymentIntentId, setPaymentIntentId] = useState(null);
   const [serverTotalAmount, setServerTotalAmount] = useState(null);
   // Promo code state
   const [promoCode, setPromoCode] = useState('');
@@ -223,8 +221,6 @@ const Cart = () => {
     // been entered. Creating it here used the default US address, then a
     // buyer changing country authorized the wrong shipping total and caused
     // confirm-batch to reject the payment (or risked amount drift).
-    setClientSecret(null);
-    setPaymentIntentId(null);
     setServerTotalAmount(null);
     setShowForm(true);
     setPaymentLoading(false);
@@ -239,21 +235,21 @@ const Cart = () => {
       // country changes the server-computed total, so this must happen after
       // the buyer has completed the form rather than on the initial checkout
       // click.
-      let activeClientSecret = clientSecret;
-      let activePaymentIntentId = paymentIntentId;
-      if (!activeClientSecret || !activePaymentIntentId) {
-        const createRes = await api.post('/payments/create-intent', {
-          items: buildItemsPayload(),
-          shippingAddress: shippingInfo,
-          buyerCountry: shippingInfo.country || 'US',
-          promoCode: appliedPromo ? appliedPromo.code : null,
-        });
-        activeClientSecret = createRes.data.clientSecret;
-        activePaymentIntentId = createRes.data.paymentIntentId;
-        setClientSecret(activeClientSecret);
-        setPaymentIntentId(activePaymentIntentId);
-        setServerTotalAmount(createRes.data.amount != null ? createRes.data.amount : null);
-      }
+      //
+      // ALWAYS mint a new intent per submission. A failed fulfilment releases
+      // (cancels) the previous authorization, and Stripe rejects a canceled
+      // client secret on the next confirm with payment_intent_unexpected_state
+      // ("payment_method could not be updated because it has a status of
+      // canceled"). Reusing the cached secret made every retry impossible.
+      const createRes = await api.post('/payments/create-intent', {
+        items: buildItemsPayload(),
+        shippingAddress: shippingInfo,
+        buyerCountry: shippingInfo.country || 'US',
+        promoCode: appliedPromo ? appliedPromo.code : null,
+      });
+      const activeClientSecret = createRes.data.clientSecret;
+      const activePaymentIntentId = createRes.data.paymentIntentId;
+      setServerTotalAmount(createRes.data.amount != null ? createRes.data.amount : null);
 
       // STEP 2: Confirm payment with Stripe (3DS2/SCA-aware)
       let { error: confirmError, paymentIntent } = await stripe.confirmCardPayment(activeClientSecret, {

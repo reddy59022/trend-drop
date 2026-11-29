@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { increment } = require('../utils/metrics');
 const { toUsdCents } = require('./currencies');
 const {
@@ -199,13 +200,25 @@ const authorizePaymentIntent = async (amount, currency, metadata = {}) => {
     // as with real Stripe.
     return mockStripe().authorize(amount, currency, metadata, idempotencyKey);
   }
-  return stripe.paymentIntents.create({
+  const createIntent = (key) => stripe.paymentIntents.create({
     amount: Math.round(amount * 100),
     currency: currency.toLowerCase(),
     metadata,
     capture_method: 'manual',
     automatic_payment_methods: { enabled: true },
-  }, { idempotencyKey });
+  }, { idempotencyKey: key });
+
+  const intent = await createIntent(idempotencyKey);
+  // Stripe replays the stored response for an idempotency key for 24 hours —
+  // including a canceled intent. Retrying a checkout after a failed attempt
+  // could therefore receive the canceled authorization again, and the client
+  // confirm failed with payment_intent_unexpected_state so the buyer could
+  // never pay. A canceled replay is not a usable authorization: mint a fresh
+  // intent under a new key instead of handing it back.
+  if (intent && intent.status === 'canceled') {
+    return createIntent(`${idempotencyKey}_${crypto.randomUUID()}`);
+  }
+  return intent;
 };
 
 // STEP 2: Capture the authorized payment (only after fulfillment)

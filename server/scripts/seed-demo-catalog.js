@@ -52,6 +52,17 @@ const DEMO_SELLER = {
   bio: 'A small studio closet of well-made secondhand pieces. Everything is measured, photographed and packed by hand in Portland.',
   location: 'Portland, OR',
   country: 'US',
+  // Labels need a ship-from address; without one every order from this closet
+  // failed at postage purchase. Matches the platform fulfilment origin in
+  // services/shippingPurchase.js.
+  shippingAddress: {
+    fullName: 'Maison Vela',
+    street1: '1120 NW Marshall St',
+    city: 'Portland',
+    state: 'OR',
+    postalCode: '97209',
+    country: 'US',
+  },
   store: {
     tagline: 'Well-made secondhand, measured and packed by hand',
     returnPolicy: '14-day returns on items not as described. Buyer pays return shipping.',

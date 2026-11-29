@@ -125,7 +125,12 @@ const shippingProviderStatus = () => ({
 
 const authHeader = () => `Basic ${Buffer.from(`${apiKey()}:`).toString('base64')}`;
 
-const clean = (value) => (typeof value === 'string' ? value.trim() : '');
+// Collapse repeated whitespace as well as trimming: carrier APIs reject values
+// like 'Frisco  TX' or a street typed with a trailing comma, which a buyer can
+// easily produce on a phone keyboard.
+const clean = (value) => (typeof value === 'string'
+  ? value.trim().replace(/\s+/g, ' ').replace(/,\s*$/, '')
+  : '');
 
 const normalizeAddress = (address = {}, role = 'address') => {
   const normalized = {
@@ -152,6 +157,11 @@ const normalizeAddress = (address = {}, role = 'address') => {
       `The ${role} is incomplete: US shipments require a ZIP code.`,
       { code: 'SHIPPING_ADDRESS_INVALID', status: 422 },
     );
+  }
+  // Carriers expect the two-letter state code; 'tx' from a phone keyboard is
+  // the same address, so normalize instead of handing it to the carrier.
+  if (normalized.country === 'US' && normalized.state) {
+    normalized.state = normalized.state.toUpperCase();
   }
   return Object.fromEntries(Object.entries(normalized).filter(([, value]) => value));
 };

@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const Transaction = require('../models/Transaction');
@@ -170,6 +171,10 @@ router.post('/batch', auth, async (req, res) => {
       {
         itemIds: items.map(i => i.listingId).join(','),
         buyerId: req.user._id.toString(),
+        // Same per-attempt nonce as /payments/create-intent: Stripe replays a
+        // canceled intent for an idempotency key, which made a retry after a
+        // failed checkout unusable.
+        attemptNonce: crypto.randomUUID(),
       }
     );
 

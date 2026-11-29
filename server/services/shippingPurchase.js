@@ -14,19 +14,38 @@ const normalizeBuyerAddress = (address, fallbackName) => ({
   fullName: address?.fullName || fallbackName,
 });
 
-const sellerParcelAddress = (seller, fallbackCountry) => (
-  seller?.shippingAddress
-    ? {
-      fullName: seller.shippingAddress.fullName || seller.name,
-      street1: seller.shippingAddress.street1 || seller.shippingAddress.street,
-      street2: seller.shippingAddress.street2,
-      city: seller.shippingAddress.city,
-      state: seller.shippingAddress.state,
-      postalCode: seller.shippingAddress.postalCode || seller.shippingAddress.zip,
-      country: seller.shippingAddress.country || fallbackCountry,
-    }
-    : { fullName: seller?.name, country: fallbackCountry }
-);
+// Platform fulfilment origin. TrendDrop buys the label, so an order must still
+// be shippable when a seller never entered a ship-from address (demo closets,
+// sellers who skipped onboarding). Without this fallback label purchase threw
+// "The seller address is incomplete" AFTER the buyer authorized, so every order
+// from that seller failed. Override per deployment with PLATFORM_SHIP_FROM_*.
+const platformShipFromAddress = (fallbackCountry) => ({
+  fullName: process.env.PLATFORM_SHIP_FROM_NAME || 'TrendDrop Fulfillment',
+  street1: process.env.PLATFORM_SHIP_FROM_STREET1 || '1120 NW Marshall St',
+  street2: process.env.PLATFORM_SHIP_FROM_STREET2 || '',
+  city: process.env.PLATFORM_SHIP_FROM_CITY || 'Portland',
+  state: process.env.PLATFORM_SHIP_FROM_STATE || 'OR',
+  postalCode: process.env.PLATFORM_SHIP_FROM_POSTAL_CODE || '97209',
+  country: (process.env.PLATFORM_SHIP_FROM_COUNTRY || fallbackCountry || 'US').toUpperCase(),
+});
+
+const sellerParcelAddress = (seller, fallbackCountry) => {
+  const stored = seller?.shippingAddress || {};
+  const street1 = stored.street1 || stored.street;
+  const city = stored.city;
+  if (street1 && city) {
+    return {
+      fullName: stored.fullName || seller.name,
+      street1,
+      street2: stored.street2,
+      city,
+      state: stored.state,
+      postalCode: stored.postalCode || stored.zip,
+      country: stored.country || fallbackCountry,
+    };
+  }
+  return platformShipFromAddress(fallbackCountry);
+};
 
 const refundPurchasedLabels = async (labels = [], reason = 'purchase_failed') => {
   // Refunds are attempted twice, then durably queued for the retry cron — an
