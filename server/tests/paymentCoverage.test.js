@@ -131,11 +131,12 @@ describe('public payment endpoints', () => {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }));
 
-  test('publishable-key reports placeholder when unconfigured', async () => {
+  test('publishable-key reports no key when unconfigured', async () => {
     delete process.env.STRIPE_PUBLISHABLE_KEY;
     const res = await request(app).get('/api/payments/publishable-key');
     expect(res.status).toBe(200);
-    expect(res.body.publishableKey).toBe('pk_test_placeholder');
+    // No placeholder fake key: the client keys checkout off `configured`.
+    expect(res.body.publishableKey).toBeNull();
     expect(res.body.configured).toBe(false);
     // An unconfigured deployment is never advertised as a sandbox.
     expect(res.body.testMode).toBe(false);
@@ -1348,12 +1349,12 @@ describe('production payment safety gates', () => {
       delete process.env.E2E_IN_MEMORY;
       expect(config.isTestConfirmationAllowed()).toBe(true);
 
-      // A production deployment on Stripe TEST keys is still a development
-      // environment; live keys keep the endpoint disabled.
+      // A deployed environment is never allowed, whatever its key prefix:
+      // real test orders authorize through Stripe.js with a test card.
       const savedStripe = process.env.STRIPE_SECRET_KEY;
       process.env.NODE_ENV = 'production';
       process.env.STRIPE_SECRET_KEY = 'sk_test_confirmation_probe';
-      expect(config.isTestConfirmationAllowed()).toBe(true);
+      expect(config.isTestConfirmationAllowed()).toBe(false);
       process.env.STRIPE_SECRET_KEY = ['sk', 'live', 'confirmation_probe'].join('_');
       expect(config.isTestConfirmationAllowed()).toBe(false);
       if (savedStripe === undefined) delete process.env.STRIPE_SECRET_KEY;

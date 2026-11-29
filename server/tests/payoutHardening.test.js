@@ -126,7 +126,7 @@ describe('PAH.1 payout minimum', () => {
     }
   });
 
-  test('production on Stripe TEST keys simulates cash-out without Connect', async () => {
+  test('production on Stripe TEST keys still refuses to simulate a cash-out', async () => {
     const user = await makeUser('payout_test_mode');
     const previousEnv = process.env.NODE_ENV;
     const previousStripe = process.env.STRIPE_SECRET_KEY;
@@ -134,9 +134,10 @@ describe('PAH.1 payout minimum', () => {
     process.env.STRIPE_SECRET_KEY = 'sk_test_payout_probe';
     try {
       const { processSellerPayout } = require('../config/payments');
-      const payout = await processSellerPayout(user._id, 10, 'USD', 'bank');
-      expect(payout.mock).toBe(true);
-      expect(payout.status).toBe('paid');
+      // No simulation on a deployment: without a connected account the payout
+      // fails closed so the caller can release the balance it reserved.
+      await expect(processSellerPayout(user._id, 10, 'USD', 'bank'))
+        .rejects.toMatchObject({ code: 'PAYOUT_PROVIDER_UNAVAILABLE', status: 503 });
     } finally {
       process.env.NODE_ENV = previousEnv;
       if (previousStripe === undefined) delete process.env.STRIPE_SECRET_KEY;

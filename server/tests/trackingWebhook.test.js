@@ -208,7 +208,7 @@ describe('TW · Tracking webhook advances a shipment to delivered', () => {
     }
   });
 
-  test('TW.6a-test production on Stripe TEST keys accepts the demo carrier secret', async () => {
+  test('TW.6a-test production on Stripe TEST keys rejects the demo carrier secret', async () => {
     const txn = await mkShippedTxn();
     const previousEnv = process.env.NODE_ENV;
     const previousSecret = process.env.TRACKING_WEBHOOK_SECRET;
@@ -221,8 +221,10 @@ describe('TW · Tracking webhook advances a shipment to delivered', () => {
         .post('/api/shipping/tracking-event')
         .set('x-tracking-secret', 'trenddrop-tracking-dev')
         .send({ transactionId: txn._id, status: 'delivered' });
-      expect(res.status).toBe(200);
-      expect((await Transaction.findById(txn._id)).status).toBe('delivered');
+      // The unauthenticated development driver is closed on every deployed
+      // environment, whatever its Stripe key prefix.
+      expect(res.status).toBe(503);
+      expect((await Transaction.findById(txn._id)).status).toBe('shipped');
     } finally {
       process.env.NODE_ENV = previousEnv;
       if (previousSecret === undefined) delete process.env.TRACKING_WEBHOOK_SECRET;

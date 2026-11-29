@@ -81,8 +81,10 @@ confirmation.
 
 Authenticated buyers and sellers can advance a shipment through every outbound
 state without a real carrier scan. The endpoint is available only when the
-provider is in mock or sandbox mode and is intentionally absent on live
-production.
+provider is in harness or sandbox mode and is intentionally absent on live
+production. A deployment never fabricates a label: with no key configured it
+fails closed (`EASYPOST_NOT_CONFIGURED`), so test orders must use
+`EASYPOST_MODE=sandbox` with an EasyPost Test key to get a real test label.
 
 ```bash
 curl -X POST "$BASE_URL/api/shipping/sandbox/advance" \

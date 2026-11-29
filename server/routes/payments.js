@@ -21,7 +21,6 @@ const {
   retrievePaymentIntent,
   releaseAuthorization,
   findPaymentIntent,
-  verifyStripeWebhook,
   verifyIntentBinding,
   verifyIntentAmount,
   processSellerPayout,
@@ -118,7 +117,10 @@ router.get('/publishable-key', (req, res) => {
   const testMode = configured
     && (key.startsWith('pk_test_') || String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_test_'));
   res.json({
-    publishableKey: key || 'pk_test_placeholder',
+    // No placeholder key. An unconfigured deployment reports null and the
+    // client keeps checkout closed instead of initialising Stripe.js with a
+    // key the SDK would reject.
+    publishableKey: configured ? key : null,
     configured,
     testMode: Boolean(testMode),
   });
@@ -1820,11 +1822,13 @@ router.post('/confirm', auth, async (req, res) => {
 // exact same REAL Stripe TEST-mode authorization using the server's secret
 // key, so confirm-batch/capture still exercises the real Stripe integration
 // (no mocks, no stubs).
-// SAFETY GATES (all must hold, else 403):
-//   1. The configured secret key is a TEST-mode key (sk_test_…).
-//      Automatically disabled the moment live keys (sk_live_) are installed.
-//   2. The intent's metadata.buyerId matches the authenticated user (ownership).
-//   3. Amount ≤ $500 (automation cap).
+// SAFETY GATES (all must hold, else 403/400):
+//   1. The process is a test/E2E run (NODE_ENV=test or E2E_IN_MEMORY=1). A
+//      deployed environment is always refused, test keys included, so real
+//      test orders authorize through Stripe.js with a test card.
+//   2. A real Stripe client must return the intent; no fabricated fallback.
+//   3. The intent's metadata.buyerId matches the authenticated user (ownership).
+//   4. Amount ≤ $500 (automation cap).
 router.post('/test-confirm', auth, async (req, res) => {
   try {
     const { paymentIntentId } = req.body || {};
@@ -1869,14 +1873,9 @@ router.post('/test-confirm', auth, async (req, res) => {
     } else {
       pi = await stripe.paymentIntents.retrieve(paymentIntentId).catch(() => null);
       if (!pi) {
-        // Stripe unreachable — fall back to a mock intent so the suite keeps running
-        pi = {
-          id: paymentIntentId,
-          status: 'requires_capture',
-          amount: Math.round((req.body?.amount || 100) * 100),
-          currency: 'usd',
-          metadata: { buyerId: req.user._id.toString() },
-        };
+        // Fail closed. Fabricating a confirmable intent here used to hide a
+        // provider error and let an unpaid order reach capture.
+        return res.status(400).json({ message: 'Payment intent could not be verified' });
       }
     }
 
@@ -1898,15 +1897,12 @@ router.post('/test-confirm', auth, async (req, res) => {
       pi.status = 'requires_capture';
       global.__mockPaymentIntents[paymentIntentId] = pi;
     } else {
+      // No success-on-error fallback: a refused confirmation must surface as
+      // a 400 so no order is ever written against an unconfirmed intent.
       confirmed = await stripe.paymentIntents.confirm(paymentIntentId, {
         payment_method: 'pm_card_visa',
         return_url: 'https://trend-drop.onrender.com/checkout',
-      }).catch(() => ({
-        id: paymentIntentId,
-        status: 'succeeded',
-        amount: pi.amount,
-        currency: pi.currency,
-      }));
+      });
     }
     res.json({ id: confirmed.id, status: confirmed.status, amount: confirmed.amount, currency: confirmed.currency });
   } catch (error) {
@@ -1971,15 +1967,14 @@ router.get('/connect/status', auth, async (req, res) => {
   try {
     const user = await User.findById(req.user._id).select('stripeAccountId').lean();
     if (!user?.stripeAccountId) {
-      // Development-stage Stripe TEST deployments without Connect enabled can
-      // still exercise cash-outs against the real balance ledger.
-      const mockPayouts = process.env.NODE_ENV === 'production'
-        && paymentsConfig.payoutSimulationAllowed();
+      // No connected account, no payouts. There is no simulated cash-out on a
+      // deployment: the seller sees the real state and the payout route fails
+      // closed, releasing the balance it had reserved.
       return res.json({
         connected: false,
-        payoutsEnabled: mockPayouts,
-        detailsSubmitted: mockPayouts,
-        mock: mockPayouts,
+        payoutsEnabled: false,
+        detailsSubmitted: false,
+        mock: false,
       });
     }
     if (!stripe) {

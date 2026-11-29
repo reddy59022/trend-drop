@@ -71,14 +71,15 @@ describe('live-stripe guardrails on /api/payments/test-confirm', () => {
     expect(res.body.message).toBe('Test confirmation is only available in Stripe TEST mode');
   });
 
-  test('stripe unreachable falls back to a mock intent and still works', async () => {
+  test('stripe unreachable fails the confirmation instead of faking an intent', async () => {
     config.__stripeMock.paymentIntents.retrieve.mockRejectedValueOnce(new Error('network down'));
     const res = await request(app)
       .post('/api/payments/test-confirm')
       .set(authHeader())
       .send({ paymentIntentId: 'pi_stripe_down', amount: 100 });
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('requires_capture');
+    // No fabricated confirmable intent: no authorization exists.
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/could not be verified/i);
   });
 
   test('owner mismatch against a real stripe intent', async () => {
@@ -110,7 +111,7 @@ describe('live-stripe guardrails on /api/payments/test-confirm', () => {
     expect(config.__stripeMock.paymentIntents.confirm).toHaveBeenCalled();
   });
 
-  test('stripe confirm failure falls back to the mock-approval shape', async () => {
+  test('a refused confirmation surfaces as an error, never as success', async () => {
     config.__stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({
       id: 'pi_confirm_fail', status: 'requires_payment_method', amount: 25000,
       currency: 'usd', metadata: { buyerId: buyer.user._id.toString() },
@@ -120,8 +121,8 @@ describe('live-stripe guardrails on /api/payments/test-confirm', () => {
       .post('/api/payments/test-confirm')
       .set(authHeader())
       .send({ paymentIntentId: 'pi_confirm_fail' });
-    expect(res.status).toBe(200);
-    expect(res.body.status).toBe('succeeded');
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/confirm failed/i);
   });
 
   test('already-confirmable stripe intent is returned without confirmation', async () => {

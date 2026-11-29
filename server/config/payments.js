@@ -24,16 +24,17 @@ let stripe = null;
 // authorizations/captures/refunds, which means free orders and payouts that
 // were marked paid without any money moving.
 const mockPaymentsAllowed = () => process.env.NODE_ENV === 'test' || Boolean(process.env.E2E_IN_MEMORY);
-const stripeTestMode = () => String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_test_');
-// Development-stage deployments run Stripe TEST keys. Without Stripe Connect
-// enabled there is no connected account to receive a transfer, so cash-outs
-// are simulated against the real balance ledger. This is impossible with live
-// keys and is disabled by PAYOUTS_MOCK_MODE=0.
-const payoutSimulationAllowed = () => (
-  mockPaymentsAllowed()
-  || process.env.PAYOUTS_MOCK_MODE === '1'
-  || (process.env.PAYOUTS_MOCK_MODE !== '0' && process.env.NODE_ENV === 'production' && stripeTestMode())
-);
+// A payout moves money into a seller's connected account; no deployment
+// simulates one. Without a connected account the call fails closed
+// (PAYOUT_PROVIDER_UNAVAILABLE) and the caller releases the reserved
+// balance, so a test-key deployment exercises the real Connect rail or
+// reports the gap. The old PAYOUTS_MOCK_MODE escape hatch and the automatic
+// test-key simulation are gone: both wrote payout_sim rows for money that
+// never moved.
+const payoutSimulationAllowed = () => mockPaymentsAllowed();
+// Fabricated intents live in test-support/mockStripe.js and are required
+// lazily, so a real process never loads them.
+const mockStripe = () => require('../test-support/mockStripe');
 const paymentsNotConfigured = () => {
   const error = new Error('Payment processing is not configured');
   error.code = 'PAYMENTS_NOT_CONFIGURED';
@@ -46,12 +47,13 @@ const paymentsNotConfigured = () => {
 // mock payment-intent registry (global.__mockPaymentIntents) so they never
 // hit the live Stripe API.
 // Also skip in E2E in-memory mode: the e2eServer uses a placeholder key
-// that cannot authenticate againstapi.stripe.com. The mock payment intents
-// below handle checkout/confirm/payout flows without real Stripe.
+// that cannot authenticate against api.stripe.com. The test-only harness in
+// test-support/mockStripe.js handles checkout/confirm/refund there; no
+// deployment loads it.
 if (process.env.STRIPE_SECRET_KEY && process.env.NODE_ENV !== 'test' && !process.env.E2E_IN_MEMORY) {
   stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 } else {
-  console.warn('Stripe disabled (test/E2E mode) — using mock payment intents.');
+      console.warn('Stripe disabled (test/E2E mode) — using the test-only payment harness.');
 }
 
 // ALL countries use 8% platform fee. Buyer protection is 5% (separate).
@@ -184,24 +186,10 @@ const authorizePaymentIntent = async (amount, currency, metadata = {}) => {
   const idempotencyKey = generateIdempotencyKey({ amount, currency, metadata });
   if (!stripe) {
     if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-    // Test/dev mode: return mock payment intent. Start it UNCONFIRMED
-    // (requires_payment_method) exactly like a freshly created Stripe intent,
-    // so the payment authorization semantics are preserved: a consumer must
-    // call test-confirm (or the browser's Stripe.js) before confirm-batch
-    // will accept it. This is the same contract the real Stripe API enforces.
-    const mockId = `pi_mock_${idempotencyKey.replace('idemp_', '')}`;
-    const mockIntent = {
-      id: mockId,
-      status: 'requires_payment_method',
-      amount: Math.round(amount * 100),
-      currency: currency.toLowerCase(),
-      client_secret: 'cs_test_mock',
-      metadata,
-    };
-    // Register in global mock store so retrievePaymentIntent can find it
-    if (!global.__mockPaymentIntents) global.__mockPaymentIntents = {};
-    global.__mockPaymentIntents[mockId] = mockIntent;
-    return mockIntent;
+    // Test/harness mode only. The fabricated intent still starts unconfirmed
+    // (requires_payment_method), so the same confirmation step is mandatory
+    // as with real Stripe.
+    return mockStripe().authorize(amount, currency, metadata, idempotencyKey);
   }
   return stripe.paymentIntents.create({
     amount: Math.round(amount * 100),
@@ -223,35 +211,9 @@ const authorizePaymentIntent = async (amount, currency, metadata = {}) => {
 const capturePaymentIntent = async (paymentIntentId, amountToCapture = null) => {
   if (!stripe) {
     if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-    // Test/dev mode: mirror STRIPE's real capture contract.
-    // Stripe REJECTS a capture above the authorized amount
-    // (invalid_request_error / amount_too_large). The mock used to silently
-    // clamp the request to `stored.amount`, which made an over-capture request
-    // invisible to every suite: a promo/bundle-discounted order validated,
-    // "captured" and committed locally while live Stripe would have failed
-    // the capture, leaving the buyer authorized with no order. Failing here
-    // exactly as the provider does is what keeps the suites honest.
-    // The captured amount is recorded on the stored intent the way Stripe
-    // reports it (`amount_captured`) so tests can assert what was charged.
-    const stored = global.__mockPaymentIntents?.[paymentIntentId];
-    if (amountToCapture !== null && amountToCapture !== undefined && amountToCapture > 0) {
-      if (stored && Number(stored.amount) > 0 && amountToCapture > Number(stored.amount)) {
-        const err = new Error('Amount to capture cannot be greater than the amount authorized.');
-        err.type = 'invalid_request_error';
-        err.code = 'amount_too_large';
-        throw err;
-      }
-      const capturedAmount = Math.round(amountToCapture);
-      if (stored) stored.amount_captured = capturedAmount;
-      return {
-        id: paymentIntentId,
-        status: 'succeeded',
-        amount: capturedAmount,
-      };
-    }
-    // Full capture (no amount_to_capture): the whole authorized amount.
-    if (stored) stored.amount_captured = Number(stored.amount) || 0;
-    return { id: paymentIntentId, status: 'succeeded' };
+    // Test/harness mode: the harness mirrors Stripe's capture contract,
+    // including rejecting an over-capture, so a bad capture stays visible.
+    return mockStripe().capture(paymentIntentId, amountToCapture);
   }
   const captureParams = {};
   if (amountToCapture !== null && amountToCapture !== undefined && amountToCapture > 0) {
@@ -270,8 +232,7 @@ const retrievePaymentIntent = async (paymentIntentId) => {
   }
   if (!stripe) {
     if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-    // Test/dev mode: default to succeeded (simulates automatic capture already done)
-    return { id: paymentIntentId, status: 'succeeded', amount: 0 };
+    return mockStripe().retrieve(paymentIntentId);
   }
   return stripe.paymentIntents.retrieve(paymentIntentId);
 };
@@ -285,7 +246,9 @@ const findPaymentIntent = async (paymentIntentId) => {
   if (global.__mockPaymentIntents && global.__mockPaymentIntents[paymentIntentId]) {
     return global.__mockPaymentIntents[paymentIntentId];
   }
-  if (!stripe) return null; // mock mode: unknown id -> not found
+  if (!stripe) {
+    return mockPaymentsAllowed() ? mockStripe().find(paymentIntentId) : null;
+  }
   try {
     return await stripe.paymentIntents.retrieve(paymentIntentId);
   } catch (e) {
@@ -378,23 +341,9 @@ const releaseAuthorization = async (paymentIntentId) => {
   try {
     if (!stripe) {
       if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-      // E2E / hermetic mode: reflect the release in the mock store (parity with
-      // issueRefund) so a released authorization can never be replayed into an
-      // order and the stranded-hold behaviour is observable in tests.
-      if (!global.__mockPaymentIntents) global.__mockPaymentIntents = {};
-      const stored = global.__mockPaymentIntents[paymentIntentId];
-      if (stored) {
-        if (stored.status === 'canceled') {
-          // Already released — idempotent, no-op
-          return { id: paymentIntentId, status: 'canceled', amount: stored.amount, released: false };
-        }
-        stored.status = 'canceled';
-        return { id: paymentIntentId, status: 'canceled', amount: stored.amount, released: true };
-      }
-      // Unknown intent — return idempotent "not found" shape (never throw).
-      // The cancel-payment route uses `released` to signal whether a real
-      // release happened, so callers can distinguish "released" from "n/a".
-      return { id: paymentIntentId, status: 'canceled', released: false };
+      // Test/harness mode: record the release so the authorization cannot be
+      // replayed and the stranded-hold behaviour stays observable.
+      return mockStripe().release(paymentIntentId);
     }
     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
     if (pi.status === 'requires_capture') {
@@ -471,13 +420,11 @@ const verifyStripeWebhookEvent = (stripeClient, payload, signature) => {
 // through the hardened fail-closed logic above.
 const verifyStripeWebhook = (payload, signature) => {
   if (!stripe) {
-    // In E2E / test mode Stripe is not initialized. Return a harmless
-    // mock event so callers (e.g. order lifecycle) can proceed with
-    // local state changes without crashing.
-    return {
-      type: 'mock.events.simulated',
-      data: { object: { payment_intent: 'pi_mock_dummy' } },
-    };
+    // Fail closed. This used to return a fabricated `mock.events.simulated`
+    // event, which let an unconfigured deployment treat unsigned webhooks as
+    // paid. Callers that need the harness use verifyStripeWebhookEvent in
+    // tests; a deployment without a Stripe client has nothing to verify.
+    throw new Error('Stripe is not configured; refusing to verify a webhook without a client.');
   }
   const result = verifyStripeWebhookEvent(stripe, payload, signature);
   if (!result.verified) {
@@ -495,25 +442,7 @@ const verifyStripeWebhook = (payload, signature) => {
 const issueRefund = async (paymentIntentId, amount) => {
   if (!stripe) {
     if (!mockPaymentsAllowed()) throw paymentsNotConfigured();
-    // E2E / test mode: record refund in mock store and return simulated result.
-    if (!global.__mockPaymentIntents) global.__mockPaymentIntents = {};
-    if (global.__mockPaymentIntents[paymentIntentId]) {
-      global.__mockPaymentIntents[paymentIntentId].status = 'refunded';
-    }
-    if (!global.__mockRefunds) global.__mockRefunds = {};
-    increment('trenddrop_refunds_total', { source: 'payment_config', status: 'succeeded' });
-    global.__mockRefunds[paymentIntentId] = {
-      id: 're_mock_' + Date.now(),
-      amount: amount !== undefined ? Math.round(amount * 100) : undefined,
-      status: 'succeeded',
-      refundedAt: new Date().toISOString(),
-    };
-    return {
-      id: 're_mock_' + Date.now(),
-      payment_intent: paymentIntentId,
-      amount: amount ? Math.round(amount * 100) : undefined,
-      status: 'succeeded',
-    };
+    return mockStripe().refund(paymentIntentId, amount);
   }
   const refundParams = { payment_intent: paymentIntentId };
   if (amount) refundParams.amount = Math.round(amount * 100);
@@ -614,13 +543,13 @@ module.exports = {
   // /test-confirm exists only for automated test/E2E runs. Keeping this rule
   // here (rather than inline in the route) makes the production guard
   // independently unit-testable without booting production middleware.
+  // Automated test/E2E runs only. A deployed test-key environment used to be
+  // allowed too, which meant a signed-in buyer could authorize a payment
+  // server-side with pm_card_visa and skip the card form entirely. Real test
+  // orders now go through Stripe.js with a test card, like production.
   isTestConfirmationAllowed: () => (
     process.env.NODE_ENV === 'test'
-    || Boolean(process.env.E2E_IN_MEMORY)
-    // A production deployment using Stripe TEST keys is still a development
-    // environment. The endpoint remains impossible with live keys and still
-    // enforces buyer ownership and the $500 automation cap.
-    || (process.env.NODE_ENV === 'production' && stripeTestMode())
+    || process.env.E2E_IN_MEMORY === '1'
   ),
   payoutSimulationAllowed,
 };

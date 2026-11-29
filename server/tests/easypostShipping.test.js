@@ -258,20 +258,21 @@ describe('EP.1 provider client', () => {
     }
   });
 
-  test('production on Stripe TEST keys uses mock labels until EasyPost is configured', async () => {
+  test('production on Stripe TEST keys fails closed instead of printing mock labels', async () => {
     delete process.env.EASYPOST_API_KEY;
     const previous = process.env.NODE_ENV;
     const previousStripe = process.env.STRIPE_SECRET_KEY;
     process.env.NODE_ENV = 'production';
     process.env.STRIPE_SECRET_KEY = 'sk_test_easypost_mock_probe';
     try {
-      const label = await createShippingLabel({
+      // A deployed test-key environment used to fabricate easypost.test PDFs
+      // and zero-cost postage. It must now refuse the order; the sandbox key
+      // is the supported way to place real test orders.
+      await expect(createShippingLabel({
         fromAddress: { name: 'Seller', street1: '1 St', city: 'Austin', state: 'TX', zip: '78702', country: 'US' },
         toAddress: US_ADDRESS,
         weightKg: 1,
-      });
-      expect(label.provider).toBe('mock');
-      expect(label.trackingNumber).toMatch(/^EZ/);
+      })).rejects.toMatchObject({ code: 'EASYPOST_NOT_CONFIGURED' });
       expect(global.fetch).not.toHaveBeenCalled();
     } finally {
       process.env.NODE_ENV = previous;

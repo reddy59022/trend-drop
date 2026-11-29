@@ -5,10 +5,11 @@
  * label with its own EasyPost account before the buyer's card is captured.
  * Sellers never supply tracking numbers and never receive the shipping fee.
  *
- * Production behavior is fail-closed: without EASYPOST_API_KEY every label
+ * Production behavior is fail-closed: without an EasyPost key every label
  * request throws EASYPOST_NOT_CONFIGURED, so the purchase endpoints abort
- * before an order is written or a card is charged. Tests and local
- * development use a deterministic mock provider (never in production).
+ * before an order is written or a card is charged. The deterministic fake
+ * label used by the in-memory E2E harness lives in test-support/mockShipping
+ * and is unreachable from any deployment.
  */
 const crypto = require('crypto');
 
@@ -63,24 +64,27 @@ const assertSandboxAllowed = () => {
 };
 
 /**
- * Development/demo shipping provider.
+ * Harness shipping provider.
  *
- * EasyPost does not publish a shared test key: every test key belongs to one
- * account. Until a real key is installed, a deployment running Stripe TEST
- * keys may use deterministic mock labels so the full purchase -> ship ->
- * deliver -> return -> payout flow is exercisable. A configured EasyPost key
- * ALWAYS wins; live Stripe keys never fall back to mock labels.
+ * A fake label is produced ONLY for the in-memory Playwright harness
+ * (E2E_IN_MEMORY=1) or a non-production process with no key and no sandbox
+ * selection (jest, local dev). A deployment never fabricates a label:
+ *   - EASYPOST_API_KEY set          -> real production label
+ *   - EASYPOST_MODE=sandbox + key   -> real EasyPost Test label
+ *   - anything else                 -> EASYPOST_NOT_CONFIGURED (fail closed)
+ *
+ * The former `SHIPPING_MOCK_MODE=1` escape hatch and the automatic fallback
+ * for a Stripe TEST-key deployment are removed: both let a live URL issue
+ * `easypost.test` PDFs and zero-cost postage for real orders. An explicit
+ * sandbox selection with a missing test key still fails closed rather than
+ * quietly switching to fake labels.
  */
 const isMockMode = () => (
   // The in-memory Playwright harness boots with NODE_ENV=production to test
   // production middleware without any external services; it sets this flag
   // explicitly. Real deployments never set it.
   process.env.E2E_IN_MEMORY === '1'
-  || process.env.SHIPPING_MOCK_MODE === '1'
-  // An explicit sandbox selection must fail closed when its test key is
-  // missing; silently falling back to fake labels would hide a bad sandbox
-  // configuration during acceptance testing.
-  || (!isSandboxRequested() && !apiKey() && (!isProduction() || stripeTestMode()))
+  || (!isSandboxRequested() && !apiKey() && !isProduction())
 );
 
 const shippingMode = () => {
@@ -225,35 +229,6 @@ const estimatedDelivery = (rate, now = Date.now()) => {
   return new Date(now + (rate?.deliveryDays || 5) * 24 * 60 * 60 * 1000);
 };
 
-const mockLabel = ({ reference, carrier, service } = {}) => {
-  const seed = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.createHash('sha256').update(`${reference || ''}:${seed}`).digest('hex');
-  const shipmentId = `shp_mock_${hash.slice(0, 20)}`;
-  const trackingNumber = `EZ${hash.slice(0, 18).toUpperCase()}`;
-  const rate = {
-    carrier: clean(carrier) || 'USPS',
-    service: clean(service) || 'Ground Advantage',
-    deliveryDays: 5,
-  };
-  return {
-    trackingNumber,
-    carrier: rate.carrier,
-    carrierCode: rate.carrier.toUpperCase(),
-    service: rate.service,
-    trackingUrl: `https://www.easypost.com/track?tracking_code=${encodeURIComponent(trackingNumber)}`,
-    labelUrl: `https://easypost.test/labels/${shipmentId}.pdf`,
-    labelPdfUrl: `https://easypost.test/labels/${shipmentId}.pdf`,
-    cost: 0,
-    provider: 'mock',
-    shipmentId,
-    rateId: `rate_mock_${hash.slice(0, 12)}`,
-    trackerId: `trk_mock_${hash.slice(0, 12)}`,
-    estimatedDelivery: estimatedDelivery(rate),
-    status: 'label_created',
-    statusHistory: [{ status: 'label_created', description: 'Test label created', timestamp: new Date() }],
-  };
-};
-
 const requestJson = async (path, { method = 'POST', body, idempotencyKey } = {}) => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -319,7 +294,9 @@ const createShippingLabel = async ({
 
   const referenceValue = clean(reference).slice(0, 100) || `td_${Date.now()}`;
   if (isMockMode()) {
-    return mockLabel({ reference: referenceValue, carrier, service });
+    // Harness-only fake label. Loaded lazily so a real deployment never even
+    // pulls the fabricating module into memory.
+    return require('../test-support/mockShipping').mockLabel({ reference: referenceValue, carrier, service });
   }
   assertSandboxAllowed();
   if (!apiKey()) {
