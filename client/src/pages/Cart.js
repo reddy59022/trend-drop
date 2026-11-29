@@ -527,7 +527,7 @@ const Cart = () => {
                       <div style={{ fontWeight: 700, color: 'var(--td-primary)', fontSize: 14 }}>{formatPrice(item.price * item.quantity, item.currency)}</div>
                     </div>
                     <button className="btn btn-icon btn-ghost cart-item-remove" onClick={() => removeFromCart(item.listingId)}
-                      style={{ color: 'var(--td-error)', width: 44, height: 44 }} title="Remove" aria-label={`Remove ${item.title || 'item'} from cart`}><FaTrash size={13} /></button>
+                      style={{ color: 'var(--td-error)', width: 44, height: 44 }} title="Remove" aria-label={`Remove ${item.title || 'item'} from cart`}><FaTrash size={16} /></button>
                   </div>
                 ))}
               </div>

@@ -19,6 +19,8 @@
     "test:e2e": "E2E_RUN_ID=$(date +%Y%m%d%H%M%S) npx playwright test --config=e2e/playwright.inmem.config.js",
     "test:e2e:ui": "npx playwright test --config=e2e/playwright.config.js",
     "test:e2e:prod": "E2E_RUN_ID=$(date +%Y%m%d%H%M%S) npx playwright test --config=e2e/playwright.prod.config.js",
+    "qa:responsive": "node scripts/ui-responsive-audit.js --base http://localhost:5001",
+    "qa:axe-extremes": "node scripts/ui-axe-extremes.js --base http://localhost:5001",
     "test:all": "npm run test:server && npm run test:e2e",
     "test:security": "node scripts/verify-test-hermetic.js",
     "test:ci": "npm run test:security && npm run test:server && npm run test:e2e"

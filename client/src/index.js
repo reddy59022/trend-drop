@@ -12,6 +12,7 @@ import './styles/append-to-app.css';
 import './styles/responsive.css';
 import './styles/design-haul.css';
 import './styles/dashboard-bespoke.css';
+import './styles/fit-and-touch.css';
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

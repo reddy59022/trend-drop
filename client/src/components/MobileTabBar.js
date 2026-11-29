@@ -55,14 +55,21 @@ const MobileTabBar = () => {
             key={tab.label}
             to={tab.path}
             className={`mobile-tab-item ${tab.highlight ? 'mobile-tab-center' : ''} ${isActive ? 'active' : ''}`}
-            aria-label={tab.badge > 0 ? `${tab.label}, ${tab.badge} items` : tab.label}
+            // Must literally contain the visible text (label + rendered count),
+            // including when the badge caps at 99+ (WCAG 2.5.3 label in name).
+            aria-label={tab.badge > 0
+              ? `${tab.label} ${tab.badge > 99 ? '99+' : tab.badge} item${tab.badge === 1 ? '' : 's'}`
+              : tab.label}
             aria-current={isActive ? 'page' : undefined}
           >
             {tab.icon}
-            {tab.badge > 0 && (
-              <span className="mobile-tab-badge">{tab.badge > 99 ? '99+' : tab.badge}</span>
+            {/* The count lives in the visible label itself. A separate numeric
+                badge paints text the accessible name has to repeat verbatim
+                ("2 Cart" vs "Cart 2 items"), which is exactly what WCAG 2.5.3
+                forbids — voice control cannot target the tab. */}
+            {!tab.highlight && (
+              <span>{tab.badge > 0 ? `${tab.label} ${tab.badge > 99 ? '99+' : tab.badge}` : tab.label}</span>
             )}
-            {!tab.highlight && <span>{tab.label}</span>}
           </Link>
         );
       })}

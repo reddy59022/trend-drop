@@ -41,9 +41,13 @@ describe('MobileTabBar', () => {
   test('Cart is reachable from the persistent navigation and carries the item count', () => {
     globalThis.__tdCart = { cart: [{ quantity: 2 }, { quantity: 1 }] };
     renderAt('/search');
-    const cart = screen.getByLabelText('Cart, 3 items');
+    const cart = screen.getByLabelText('Cart 3 items');
     expect(cart).toHaveAttribute('href', '/cart');
-    expect(cart).toHaveTextContent('3');
+    // The count is part of the visible label, and the accessible name repeats
+    // it verbatim: a badge painting "3" beside the word made the two disagree,
+    // which breaks label-in-name (WCAG 2.5.3).
+    expect(cart).toHaveTextContent('Cart 3');
+    expect(cart.getAttribute('aria-label')).toContain('Cart 3');
   });
 
   test('the active destination is announced with aria-current', () => {

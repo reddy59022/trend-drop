@@ -343,7 +343,7 @@ function Transactions() {
                   <img src={txn.listing?.images?.[0] || ''} alt="" style={{ width: 64, height: 64, borderRadius: 'var(--td-radius-sm)', objectFit: 'cover' }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <Link to={`/listing/${txn.listing?._id}`} onClick={e => e.stopPropagation()}
-                      style={{ fontWeight: 600, textDecoration: 'none', color: 'var(--td-text)', fontSize: 15 }}>
+                      style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, textDecoration: 'none', color: 'var(--td-text)', fontSize: 15 }}>
                       {txn.listing?.title}
                     </Link>
                     <div style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginTop: 2 }}>
@@ -364,7 +364,7 @@ function Transactions() {
                       aria-expanded={isExpanded}
                       aria-controls={`txn-detail-${txn._id}`}
                       aria-label={`${isExpanded ? 'Hide' : 'Show'} payment breakdown for ${txn.listing?.title || 'this order'}`}
-                      style={{ background: 'none', border: 'none', padding: 6, cursor: 'pointer', color: 'var(--td-text-secondary)', display: 'inline-flex', alignItems: 'center' }}
+                      style={{ background: 'none', border: 'none', padding: 6, minWidth: 44, minHeight: 44, justifyContent: 'center', cursor: 'pointer', color: 'var(--td-text-secondary)', display: 'inline-flex', alignItems: 'center' }}
                     >
                       {isExpanded ? <FaChevronUp size={14} aria-hidden="true" /> : <FaChevronDown size={14} aria-hidden="true" />}
                     </button>

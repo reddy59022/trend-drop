@@ -1,0 +1,284 @@
+/* STACK LAYER 7/7 — fit, legibility and touch.
+   Imported last in index.js, so it wins the cascade over the earlier layers.
+   Everything here exists to hold two device extremes to the same standard:
+   a 320px phone (thumb-sized targets, nothing clipped) and a 2560px desktop
+   (content still reads as one composed layout). */
+
+/* ============================================================
+   1. LEGIBILITY FLOOR
+   No user-facing text renders below 12px. 10-11px labels are unreadable on
+   a phone in daylight and fail the "text can be enlarged" reading goal for
+   low-vision shoppers. Small caps/letter-spacing labels keep their weight,
+   so the visual hierarchy is unchanged.
+   ============================================================ */
+.hero-badge,
+.prefs-codes,
+.discount-badge,
+.sold-badge,
+.video-badge,
+.boost-badge,
+.listing-brand,
+.listing-condition,
+.comment-time,
+.badge.badge-outline,
+.mobile-tab-item,
+.mobile-tab-item .tab-badge,
+.nav-icon-badge,
+.status-dropdown-group,
+.footer-section a,
+.footer-bottom,
+.footer-bottom a,
+.footer-legal a,
+.auth-hint,
+.field-hint {
+  font-size: 12px;
+}
+
+/* React serialises inline fontSize: 11 / 10 as `font-size: 11px`, and inline
+   styles outrank every stylesheet. These are the remaining micro-labels
+   (badges, captions, timestamps) authored inline across ~70 components. */
+[style*="font-size: 11px"],
+[style*="font-size: 10px"] {
+  font-size: 12px !important;
+}
+
+/* ============================================================
+   2. POINTER TARGETS
+   24x24 CSS px is the WCAG 2.5.8 floor; 44x44 is what a thumb actually
+   hits. Phones get 44, desktops keep the denser 24 floor so toolbar
+   rhythm does not change. Inline links inside sentences stay untouched
+   (WCAG 2.5.8 inline exception).
+   ============================================================ */
+.navbar-logo {
+  min-height: 44px;
+  align-items: center;
+}
+
+/* The 360px breakpoint forces `padding: 10px 18px` on every .btn with
+   !important. On a 44px icon button that leaves an 8px content box, so every
+   icon (stepper +/-, trash, close) was squeezed to half size exactly where
+   the screen is smallest. Icon buttons never carry a text label, so their
+   padding must stay zero. */
+.btn-icon,
+.btn.btn-icon,
+.btn-icon.btn-ghost {
+  padding: 0 !important;
+}
+
+.btn-icon svg,
+.btn-icon > svg {
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+/* 12px is too fine for a -/+ control read at arm's length. */
+.cart-qty-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.footer-section a {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  margin-bottom: 0;
+}
+
+.footer-section li + li {
+  margin-top: 2px;
+}
+
+.footer-bottom a,
+.footer-legal a,
+.page-container td a,
+.page-container .glass-card a[href^="mailto:"] {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+/* The dock label has its own rule one layer up (0,1,1); match it here. */
+.mobile-tab-item span {
+  font-size: 12px;
+}
+
+@media (max-width: 768px), (pointer: coarse) {
+  .btn,
+  .btn-sm,
+  .btn-md,
+  .btn-lg {
+    min-height: 44px;
+  }
+
+  .btn-icon,
+  .modal-close,
+  .md-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .like-btn,
+  .quick-cart-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .star-btn,
+  .comment-delete {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Segmented filters (Orders tabs, Settings tabs, Offers, Auctions) and any
+     bare <button> (bid, expand-row) are thumb targets too. */
+  button,
+  .tab,
+  [role="tab"],
+  .tabs .tab {
+    min-height: 44px;
+  }
+
+  .back-btn {
+    min-height: 44px;
+  }
+
+  .navbar-logo {
+    min-height: 44px;
+  }
+
+  .footer-section a {
+    min-height: 40px;
+  }
+
+  /* A checkbox's label is the real target; the box itself only needs to be
+     large enough to see and tick. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 20px;
+    height: 20px;
+  }
+
+  .form-check,
+  .terms-check {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+
+/* ============================================================
+   2b. CART ROW ON PHONES
+   The row is image | details | stepper | price | remove. On a phone that
+   flex row wrapped and left the remove button stranded on its own line at
+   the far left, detached from the item it deletes. A two-row grid keeps the
+   remove control beside the title it belongs to and the money on one line.
+   ============================================================ */
+@media (max-width: 480px) {
+  .cart-item-row {
+    display: grid !important;
+    grid-template-columns: 72px minmax(0, 1fr) auto !important;
+    grid-template-areas:
+      "img info remove"
+      "img qty qty"
+      "img price price";
+    column-gap: 12px !important;
+    row-gap: 10px !important;
+  }
+
+  .cart-item-row > img {
+    grid-area: img;
+    align-self: start;
+  }
+
+  .cart-item-info {
+    grid-area: info;
+  }
+
+  /* The generic "flex row with gap 8" mobile rule wraps this stepper, which
+     dropped the + button onto its own line. Match its specificity so the
+     stepper stays one line and its 44px buttons keep their size. */
+  [style*="display: flex"][style*="gap: 8px"].cart-item-qty {
+    grid-area: qty;
+    flex-wrap: nowrap !important;
+  }
+
+  .cart-qty-btn {
+    flex: 0 0 44px;
+  }
+
+  .cart-item-price {
+    grid-area: price;
+    text-align: right;
+    min-width: 0 !important;
+  }
+
+  .cart-item-remove {
+    grid-area: remove;
+    align-self: start;
+  }
+}
+
+/* ============================================================
+   3. TINY PHONES (320px) — nothing may be wider than the screen
+   ============================================================ */
+@media (max-width: 360px) {
+  .hero-badge {
+    letter-spacing: 1px;
+    padding: 10px 16px;
+  }
+
+  /* Pills and chips wrap instead of forcing a horizontal scroll. */
+  .hero-trust,
+  .trust-badges,
+  .hero-badges {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .prefs-codes {
+    letter-spacing: 0;
+  }
+}
+
+/* ============================================================
+   4. LARGE DESKTOPS (>=1920px)
+   The layout is capped and centred, but a 1280px column on a 2560px screen
+   leaves the page looking like a phone screenshot. Widen the reading
+   column, keep the hero text measure, and let card grids breathe.
+   ============================================================ */
+@media (min-width: 1920px) {
+  .container,
+  .page-container,
+  .footer-container,
+  .navbar-container {
+    max-width: 1600px;
+  }
+
+  .hero-content {
+    max-width: 860px;
+  }
+
+  .hero p {
+    max-width: 620px;
+  }
+
+  .listings-grid {
+    gap: 28px;
+  }
+
+  /* Body copy should not stretch to a 1600px line length. */
+  .page-container p,
+  .section p {
+    max-width: 78ch;
+  }
+}
+
+@media (min-width: 2400px) {
+  .container,
+  .page-container,
+  .footer-container,
+  .navbar-container {
+    max-width: 1760px;
+  }
+}
