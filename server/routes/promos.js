@@ -4,7 +4,9 @@ const Promo = require('../models/Promo');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const { auth } = require('../middleware/auth');
-const adminAuth = require('../middleware/admin');
+// Middleware modules export named handlers; destructure if a promo route ever
+// needs an admin gate (the bare object is not a middleware function).
+const { adminAuth } = require('../middleware/admin');
 const { isValidObjectId } = require('../utils/validators');
 
 // POST /api/promos - Create promo code

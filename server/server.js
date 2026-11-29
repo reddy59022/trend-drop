@@ -257,7 +257,11 @@ app.use('/api', (req, res, next) => {
     req.path.startsWith('/auth') ||
     req.path.startsWith('/marketplace') ||
     req.path.startsWith('/config') ||
-    req.path.startsWith('/legal')
+    req.path.startsWith('/legal') ||
+    // Admin tooling must stay reachable when the operator is travelling or
+    // resolving a market incident from a region we have not launched in. The
+    // routes themselves still require a valid admin token.
+    req.path.startsWith('/admin')
   ) {
     return next();
   }
