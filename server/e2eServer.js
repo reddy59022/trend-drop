@@ -31,7 +31,7 @@ async function main() {
   process.env.SKIP_STRIPE_INIT = 'true';
   // The SPA shell then carries a stub Stripe.js, so the checkout card form can
   // mount in this harness. Inert for every page that does not ask for it with
-  // ?e2eStripe=1 (or =success for a stubbed completing charge).
+  // ?e2eStripe=1.
   process.env.E2E_STRIPE_STUB = '1';
   // Placeholder keys — E2E never touches real external services UNLESS the
   // caller explicitly provides real keys (e.g. Stripe test-mode live checkout

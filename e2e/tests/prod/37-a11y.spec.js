@@ -11,8 +11,7 @@
  * wizard and checkout) *after* a failed submit, so the error summary, the
  * aria-invalid attributes and the described-by links are covered too, plus the
  * dialogs buyers act in (offer, report, message seller, preferences, the
- * destructive confirm) and the two success surfaces: the completed payment
- * state and the order receipt it leads to.
+ * destructive confirm) and the order receipt a completed purchase lands on.
  */
 const { test } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
@@ -257,22 +256,23 @@ test.describe('37 · Accessibility (axe-core)', () => {
     await expect(confirm).toBeHidden();
   });
 
-  test('a completed checkout and its order receipt are clean', async ({ page, context }) => {
-    test.setTimeout(240_000);
-    test.skip(IS_PROD, 'the harness Stripe stub exists only in the in-memory server');
+  test('the order receipt of a completed purchase is clean', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    test.skip(IS_PROD, 'the fixture listing would be created on production');
     await signIn(context, 'alex');
 
-    // alex buys, so the cart holds exactly one item (jordan's seeded cart is
-    // shared with other specs). The item comes from a second seller: most of
-    // the seeded catalogue is alex's own stock and the cart refuses a seller's
-    // own listing.
+    // The purchase is placed through the same three calls the browser makes —
+    // create-intent, authorize (test-confirm stands in for the card), then
+    // confirm-batch — and the audit starts on the receipt that produces. The
+    // cart unmounts its payment form on success, so /orders/:id is the success
+    // surface a buyer actually sees; no browser-side Stripe is involved.
     const api = await makeApi();
     const token = await api.login('alex');
     const sellerToken = await api.login('seller2');
     const made = await api.req('post', '/api/listings', {
       token: sellerToken,
       body: {
-        title: `A11y checkout ${Date.now()}`, description: 'Accessibility checkout fixture',
+        title: `A11y receipt ${Date.now()}`, description: 'Accessibility receipt fixture',
         price: 60, category: 'Men', brand: 'E2E', size: 'M', condition: 'New with tags',
         color: 'Black', quantity: 2, shipsFrom: 'US', currency: 'USD',
       },
@@ -280,32 +280,30 @@ test.describe('37 · Accessibility (axe-core)', () => {
     expect([200, 201], JSON.stringify(made.data)).toContain(made.status);
     const listing = made.data?.listing || made.data;
     expect(listing?._id, 'the fixture listing must be created').toBeTruthy();
-    const added = await api.req('post', '/api/cart/items', { token, body: { listingId: listing._id } });
-    expect(added.status, JSON.stringify(added.data)).toBe(200);
+
+    const items = [{ listingId: listing._id, quantity: 1 }];
+    const shippingAddress = {
+      fullName: 'E2E Buyer', street1: '37 Receipt Rd', city: 'Austin', state: 'TX',
+      postalCode: '78701', country: 'US', phone: '+15555550037',
+    };
+    const created = await api.req('post', '/api/payments/create-intent', {
+      token, body: { items, shippingAddress, buyerCountry: 'US' },
+    });
+    expect(created.status, JSON.stringify(created.data)).toBe(200);
+    const authorized = await api.req('post', '/api/payments/test-confirm', {
+      token, body: { paymentIntentId: created.data.paymentIntentId },
+    });
+    expect(authorized.status, JSON.stringify(authorized.data)).toBe(200);
+    const placed = await api.req('post', '/api/payments/confirm-batch', {
+      token, body: { paymentIntentId: created.data.paymentIntentId, items, shippingAddress },
+    });
+    expect(placed.status, JSON.stringify(placed.data)).toBe(201);
     await api.dispose();
 
-    await page.goto('/cart?e2eStripe=success');
-    await page.getByRole('button', { name: /Proceed to Checkout/i }).click();
-
-    await page.locator('#ship-fullName').fill('E2E Buyer');
-    await page.locator('#ship-street1').fill('37 Success Rd');
-    await page.locator('#ship-city').fill('Austin');
-    await page.locator('#ship-state').fill('TX');
-    await page.locator('#ship-postalCode').fill('78701');
-
-    // confirm-batch is the slowest call in the suite (postage label, capture,
-    // order) and this runs on a slower CI runner than the dev machine.
-    const placed = page.waitForResponse((res) => res.url().includes('/api/payments/confirm-batch')
-      && res.request().method() === 'POST', { timeout: 90_000 });
-    await page.getByRole('button', { name: /^Pay / }).first().click();
-    const placedBody = await (await placed).json();
-
-    // The cart replaces the payment form with the placed order, so the success
-    // state a buyer actually lands on is the order receipt at /orders/:id.
-    const orderId = placedBody.orderId || placedBody.orders?.[0]?._id
-      || placedBody.transactions?.[0]?._id;
-    expect(orderId, 'a completed checkout must create an order or transaction').toBeTruthy();
-    await page.waitForURL(new RegExp(`/orders/${orderId}`), { timeout: 60_000 });
+    const orderId = placed.data.orderId || placed.data.orders?.[0]?._id
+      || placed.data.transactions?.[0]?._id;
+    expect(orderId, 'a completed purchase must produce an order').toBeTruthy();
+    await page.goto(`/orders/${orderId}`);
     await page.waitForLoadState('networkidle');
     await audit(page, 'order receipt');
   });
