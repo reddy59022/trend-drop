@@ -14,6 +14,7 @@ const app = require('../server');
 const {
   GUEST_INTENT_MAX,
   GUEST_INTENT_WINDOW_MS,
+  clientKey,
 } = require('../middleware/guestIntentRateLimit');
 
 const BURST_IP = '198.51.100.7';
@@ -59,5 +60,29 @@ describe('guest intent rate limit', () => {
   test('another visitor is not affected by that burst', async () => {
     const res = await post(OTHER_IP);
     expect(res.status).toBe(400);
+  });
+
+  test('the budget follows the Cloudflare client address, not the rotating edge IP', () => {
+    // Production sits behind Cloudflare in front of Render: req.ip resolves to
+    // an edge address that changes per node, which made every request look like
+    // a new visitor. CF-Connecting-IP is written by the edge and is the client.
+    expect(clientKey({ headers: { 'cf-connecting-ip': '203.0.113.44' }, ip: '10.0.0.1' })).toBe('203.0.113.44');
+    expect(clientKey({ headers: {}, ip: '10.0.0.1' })).toBe('10.0.0.1');
+    expect(clientKey({ headers: { 'cf-connecting-ip': '   ' }, ip: '10.0.0.2' })).toBe('10.0.0.2');
+  });
+
+  test('a burst carrying one Cloudflare client address is refused on the sixth call', async () => {
+    const cfIp = '203.0.113.90';
+    const burst = (ip) => request(app)
+      .post('/api/payments/guest-intent')
+      .set('CF-Connecting-IP', ip)
+      .send({});
+
+    for (let attempt = 1; attempt <= GUEST_INTENT_MAX; attempt += 1) {
+      expect((await burst(cfIp)).status).toBe(400);
+    }
+    expect((await burst(cfIp)).status).toBe(429);
+    // A different real client behind the same edge is still served.
+    expect((await burst('203.0.113.91')).status).toBe(400);
   });
 });

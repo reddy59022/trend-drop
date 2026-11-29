@@ -16,9 +16,25 @@ const rateLimit = require('express-rate-limit');
 const GUEST_INTENT_WINDOW_MS = 10 * 60 * 1000;
 const GUEST_INTENT_MAX = 5;
 
+/**
+ * Who to charge this authorization to.
+ *
+ * The deployed app sits behind Cloudflare in front of Render, so `req.ip`
+ * (trust proxy 1) resolves to a Cloudflare edge address that changes with the
+ * edge node — every request looked like a new visitor and the budget never
+ * ran out. Cloudflare overwrites `CF-Connecting-IP` on the way in, so it is
+ * the real client and cannot be rotated from the browser.
+ */
+const clientKey = (req) => {
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) return cf.trim();
+  return req.ip;
+};
+
 const createGuestIntentLimiter = () => rateLimit({
   windowMs: GUEST_INTENT_WINDOW_MS,
   max: GUEST_INTENT_MAX,
+  keyGenerator: clientKey,
   standardHeaders: true,
   legacyHeaders: false,
   handler: (req, res, next, options) => {
@@ -36,4 +52,4 @@ const createGuestIntentLimiter = () => rateLimit({
   skip: () => process.env.NODE_ENV === 'test' && process.env.FORCE_GUEST_INTENT_LIMIT !== '1',
 });
 
-module.exports = { createGuestIntentLimiter, GUEST_INTENT_MAX, GUEST_INTENT_WINDOW_MS };
+module.exports = { createGuestIntentLimiter, clientKey, GUEST_INTENT_MAX, GUEST_INTENT_WINDOW_MS };
