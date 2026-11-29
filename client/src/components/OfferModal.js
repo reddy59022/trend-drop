@@ -223,14 +223,17 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
 
   // Render status badge
   const renderStatus = () => {
+    // Tone tokens carry a foreground/background pair that meets AA contrast in
+    // both themes. The old markup interpolated `22` alpha onto a CSS variable
+    // (invalid CSS), so the badge sat on the card background instead — 1.82:1.
     const statusConfig = {
-      pending: { color: 'var(--td-warning)', text: 'Waiting for Seller', icon: FaSpinner },
-      countered: { color: 'var(--td-primary)', text: 'Seller Countered - Your Turn', icon: FaArrowRight },
-      buyer_countered: { color: 'var(--td-info)', text: 'Waiting for Seller', icon: FaSpinner },
-      accepted: { color: 'var(--td-success)', text: 'Accepted - Ready to Purchase', icon: FaCheck },
-      completed: { color: 'var(--td-success)', text: 'Completed', icon: FaCheck },
-      declined: { color: 'var(--td-danger)', text: 'Declined', icon: FaTimes },
-      expired: { color: 'var(--td-text-tertiary)', text: 'Expired', icon: FaTimes },
+      pending: { tone: 'warning', text: 'Waiting for Seller', icon: FaSpinner },
+      countered: { tone: 'info', text: 'Seller Countered - Your Turn', icon: FaArrowRight },
+      buyer_countered: { tone: 'info', text: 'Waiting for Seller', icon: FaSpinner },
+      accepted: { tone: 'success', text: 'Accepted - Ready to Purchase', icon: FaCheck },
+      completed: { tone: 'success', text: 'Completed', icon: FaCheck },
+      declined: { tone: 'danger', text: 'Declined', icon: FaTimes },
+      expired: { tone: 'neutral', text: 'Expired', icon: FaTimes },
     };
     const config = statusConfig[offer?.status] || statusConfig.pending;
     const Icon = config.icon;
@@ -239,7 +242,8 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
       <div style={{
         display: 'inline-flex', alignItems: 'center', gap: 6,
         padding: '6px 12px', borderRadius: 20,
-        background: `${config.color}22`, color: config.color,
+        background: `var(--td-tone-${config.tone}-bg)`,
+        color: `var(--td-tone-${config.tone}-fg)`,
         fontSize: 12, fontWeight: 600,
       }}>
         <Icon size={12} className={offer?.status === 'pending' || offer?.status === 'buyer_countered' ? 'spinner-sm' : ''} />

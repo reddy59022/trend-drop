@@ -154,7 +154,7 @@ describe('Navbar preferences panel — one place for every locale control', () =
     expect(screen.getByLabelText('Select country')).toBeInTheDocument();
     expect(screen.getByLabelText('Select currency')).toBeInTheDocument();
     expect(screen.getByLabelText('Select language')).toBeInTheDocument();
-    expect(screen.getByLabelText('Toggle theme')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Switch to (light|dark) mode/)).toBeInTheDocument();
   });
 
   test('C3 the panel is keyboard-dismissable and the language select flows through', async () => {
@@ -170,7 +170,7 @@ describe('Navbar preferences panel — one place for every locale control', () =
   test('C4 the theme toggle inside the panel calls toggleTheme', async () => {
     renderNavbar();
     await openPrefs();
-    fireEvent.click(screen.getByLabelText('Toggle theme'));
+    fireEvent.click(screen.getByLabelText(/Switch to (light|dark) mode/));
     expect(globalThis.__tdThemeMock.toggleTheme).toHaveBeenCalled();
   });
 });

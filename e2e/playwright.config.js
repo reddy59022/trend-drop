@@ -46,7 +46,9 @@ module.exports = defineConfig({
       DISABLE_RATE_LIMIT: 'true',
       JWT_SECRET: 'e2e-test-secret-do-not-use-in-prod',
       STRIPE_SECRET_KEY: 'sk_test_placeholder',
-      STRIPE_PUBLISHABLE_KEY: 'pk_test_placeholder',
+      // Same harness-only TEST key as server/e2eServer.js, so the unchanged
+      // /api/payments/publishable-key reports configured and checkout mounts.
+      STRIPE_PUBLISHABLE_KEY: 'pk_test_51TrendDropE2EHarnessOnlyKey00000000',
       STRIPE_WEBHOOK_SECRET: 'whsec_placeholder',
       CLOUDINARY_CLOUD_NAME: 'placeholder',
       CLOUDINARY_API_KEY: 'placeholder',

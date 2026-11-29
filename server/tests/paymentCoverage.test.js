@@ -124,7 +124,7 @@ beforeAll(async () => {
 });
 
 describe('public payment endpoints', () => {
-  const envKeys = ['STRIPE_PUBLISHABLE_KEY', 'STRIPE_SECRET_KEY', 'NODE_ENV', 'E2E_STRIPE_STUB'];
+  const envKeys = ['STRIPE_PUBLISHABLE_KEY', 'STRIPE_SECRET_KEY', 'NODE_ENV'];
   let saved;
   beforeEach(() => { saved = envKeys.map((k) => [k, process.env[k]]); });
   afterEach(() => envKeys.forEach(([k, v]) => {
@@ -158,30 +158,6 @@ describe('public payment endpoints', () => {
     const sandbox = await request(app).get('/api/payments/publishable-key');
     expect(sandbox.body.configured).toBe(true);
     expect(sandbox.body.testMode).toBe(true);
-  });
-
-  test('publishable-key treats the E2E harness stub as configured, and only there', async () => {
-    // The in-memory Playwright harness serves a stub Stripe.js to the browser,
-    // so it needs the placeholder key reported as configured — otherwise the
-    // client never boots Elements and the checkout form cannot be audited.
-    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_placeholder';
-    process.env.E2E_STRIPE_STUB = '1';
-    const stubbed = await request(app).get('/api/payments/publishable-key');
-    expect(stubbed.status).toBe(200);
-    expect(stubbed.body.configured).toBe(true);
-    expect(stubbed.body.testMode).toBe(true);
-
-    // Still only for a real pk_ key: a missing key never becomes configured.
-    delete process.env.STRIPE_PUBLISHABLE_KEY;
-    const noKey = await request(app).get('/api/payments/publishable-key');
-    expect(noKey.body.configured).toBe(false);
-
-    // Without the harness flag the placeholder filter applies as before.
-    delete process.env.E2E_STRIPE_STUB;
-    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_placeholder';
-    const real = await request(app).get('/api/payments/publishable-key');
-    expect(real.body.configured).toBe(false);
-    expect(real.body.testMode).toBe(false);
   });
 
   test('status reports mock mode with and without configured keys', async () => {

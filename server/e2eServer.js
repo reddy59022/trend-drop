@@ -30,8 +30,8 @@ async function main() {
   // hermetic mock path (no outbound calls to api.stripe.com).
   process.env.SKIP_STRIPE_INIT = 'true';
   // The SPA shell then carries a stub Stripe.js, so the checkout card form can
-  // mount in this harness (placeholder keys make real Stripe.js refuse). Inert
-  // for every page that does not ask for it with ?e2eStripe=1.
+  // mount in this harness. Inert for every page that does not ask for it with
+  // ?e2eStripe=1 (or =success for a stubbed completing charge).
   process.env.E2E_STRIPE_STUB = '1';
   // Placeholder keys — E2E never touches real external services UNLESS the
   // caller explicitly provides real keys (e.g. Stripe test-mode live checkout
@@ -44,7 +44,11 @@ async function main() {
   if (!process.env.CLOUDINARY_API_KEY) process.env.CLOUDINARY_API_KEY = 'placeholder';
   if (!process.env.CLOUDINARY_API_SECRET) process.env.CLOUDINARY_API_SECRET = 'placeholder';
   if (!process.env.STRIPE_SECRET_KEY) process.env.STRIPE_SECRET_KEY = 'sk_test_placeholder';
-  if (!process.env.STRIPE_PUBLISHABLE_KEY) process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_placeholder';
+  // A syntactically valid TEST publishable key, so the unchanged
+  // /api/payments/publishable-key reports configured:true and the checkout form
+  // mounts against the stub Stripe.js. It is not a Stripe account key: this
+  // harness never calls api.stripe.com (SKIP_STRIPE_INIT above).
+  if (!process.env.STRIPE_PUBLISHABLE_KEY) process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_51TrendDropE2EHarnessOnlyKey00000000';
   if (!process.env.STRIPE_WEBHOOK_SECRET) process.env.STRIPE_WEBHOOK_SECRET = 'placeholder';
   // The carrier webhook (POST /api/shipping/tracking-event) is how the E2E
   // specs advance a shipment to 'delivered' so return/dispute flows are

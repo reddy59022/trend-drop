@@ -9,7 +9,10 @@
  *
  * It also audits the two flows whose errors were wired to their fields (sell
  * wizard and checkout) *after* a failed submit, so the error summary, the
- * aria-invalid attributes and the described-by links are covered too.
+ * aria-invalid attributes and the described-by links are covered too, plus the
+ * dialogs buyers act in (offer, report, message seller, preferences, the
+ * destructive confirm) and the two success surfaces: the completed payment
+ * state and the order receipt it leads to.
  */
 const { test } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
@@ -176,6 +179,133 @@ test.describe('37 · Accessibility (axe-core)', () => {
       await page.waitForLoadState('networkidle');
       await audit(page, `${label} (${path})`);
     }
+  });
+
+  test('the buyer-side dialogs are clean', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await signIn(context, 'jordan');
+
+    // A listing created for this test keeps every buyer-side action visible:
+    // jordan has no offer on it and does not own it, so Make Offer, Report and
+    // Message Seller all render.
+    const api = await makeApi();
+    const sellerToken = await api.login('alex');
+    const made = await api.req('post', '/api/listings', {
+      token: sellerToken,
+      body: {
+        title: `A11y dialogs ${Date.now()}`, description: 'Accessibility dialog fixture',
+        price: 40, category: 'Men', brand: 'E2E', size: 'M', condition: 'New with tags',
+        color: 'Black', quantity: 1, shipsFrom: 'US', currency: 'USD',
+      },
+    });
+    expect([200, 201], JSON.stringify(made.data)).toContain(made.status);
+    const listing = made.data?.listing || made.data;
+    expect(listing?._id, 'the fixture listing must be created').toBeTruthy();
+    await api.dispose();
+
+    await page.goto(`/listing/${listing._id}`);
+    await page.waitForLoadState('networkidle');
+
+    await page.getByRole('button', { name: /Make Offer/i }).click();
+    await expect(page.locator('#offer-modal-title')).toBeVisible();
+    await audit(page, 'make-offer dialog');
+
+    // Sending an offer re-renders the same dialog as the pending-offer state
+    // (status, history, waiting message) — its own success surface.
+    await page.locator('#offer-modal-your-offer').fill('30');
+    await page.getByRole('button', { name: /^Send Offer$/ }).click();
+    await expect(page.locator('#offer-modal-title')).toHaveText(/Offer Details/i);
+    await audit(page, 'offer sent state');
+    await page.getByRole('button', { name: 'Close offer dialog' }).click();
+    await expect(page.locator('#offer-modal-title')).toBeHidden();
+
+    await page.getByRole('button', { name: /^Report / }).click();
+    await expect(page.locator('#report-modal-title')).toBeVisible();
+    await audit(page, 'report dialog');
+    await page.getByRole('button', { name: 'Close report dialog' }).click();
+    await expect(page.locator('#report-modal-title')).toBeHidden();
+
+    await page.getByRole('button', { name: /Message Seller/i }).first().click();
+    await expect(page.locator('#chat-modal-title')).toBeVisible();
+    await audit(page, 'message-seller dialog');
+    await page.getByRole('button', { name: 'Close chat' }).click();
+  });
+
+  test('the preferences popover and the destructive confirm are clean', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await signIn(context, 'jordan');
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    await page.getByRole('button', { name: /Region & language preferences/i }).click();
+    const prefs = page.getByRole('dialog', { name: 'Region & preferences' });
+    await expect(prefs).toBeVisible();
+    await audit(page, 'region & preferences popover');
+    await page.getByRole('button', { name: 'Close preferences' }).click();
+    await expect(prefs).toBeHidden();
+
+    // The confirmation dialog owns focus and inerts the page behind it; the
+    // destructive action is opened but never confirmed.
+    await page.goto('/settings');
+    await page.waitForLoadState('networkidle');
+    await page.locator('.tab', { hasText: 'Account' }).click();
+    await page.getByRole('button', { name: /Delete Account/i }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await audit(page, 'delete-account confirmation');
+    await confirm.getByRole('button', { name: /^Cancel$/ }).click();
+    await expect(confirm).toBeHidden();
+  });
+
+  test('a completed checkout and its order receipt are clean', async ({ page, context }) => {
+    test.setTimeout(240_000);
+    test.skip(IS_PROD, 'the harness Stripe stub exists only in the in-memory server');
+    await signIn(context, 'alex');
+
+    // alex buys, so the cart holds exactly one item (jordan's seeded cart is
+    // shared with other specs). The item comes from a second seller: most of
+    // the seeded catalogue is alex's own stock and the cart refuses a seller's
+    // own listing.
+    const api = await makeApi();
+    const token = await api.login('alex');
+    const sellerToken = await api.login('seller2');
+    const made = await api.req('post', '/api/listings', {
+      token: sellerToken,
+      body: {
+        title: `A11y checkout ${Date.now()}`, description: 'Accessibility checkout fixture',
+        price: 60, category: 'Men', brand: 'E2E', size: 'M', condition: 'New with tags',
+        color: 'Black', quantity: 2, shipsFrom: 'US', currency: 'USD',
+      },
+    });
+    expect([200, 201], JSON.stringify(made.data)).toContain(made.status);
+    const listing = made.data?.listing || made.data;
+    expect(listing?._id, 'the fixture listing must be created').toBeTruthy();
+    const added = await api.req('post', '/api/cart/items', { token, body: { listingId: listing._id } });
+    expect(added.status, JSON.stringify(added.data)).toBe(200);
+    await api.dispose();
+
+    await page.goto('/cart?e2eStripe=success');
+    await page.getByRole('button', { name: /Proceed to Checkout/i }).click();
+
+    await page.locator('#ship-fullName').fill('E2E Buyer');
+    await page.locator('#ship-street1').fill('37 Success Rd');
+    await page.locator('#ship-city').fill('Austin');
+    await page.locator('#ship-state').fill('TX');
+    await page.locator('#ship-postalCode').fill('78701');
+
+    const placed = page.waitForResponse((res) => res.url().includes('/api/payments/confirm-batch')
+      && res.request().method() === 'POST');
+    await page.getByRole('button', { name: /^Pay / }).first().click();
+    const placedBody = await (await placed).json();
+
+    // The cart replaces the payment form with the placed order, so the success
+    // state a buyer actually lands on is the order receipt at /orders/:id.
+    const orderId = placedBody.orderId || placedBody.orders?.[0]?._id
+      || placedBody.transactions?.[0]?._id;
+    expect(orderId, 'a completed checkout must create an order or transaction').toBeTruthy();
+    await page.waitForURL(new RegExp(`/orders/${orderId}`), { timeout: 60_000 });
+    await page.waitForLoadState('networkidle');
+    await audit(page, 'order receipt');
   });
 
   test('admin routes are free of WCAG A/AA violations', async ({ page, context }) => {

@@ -568,7 +568,7 @@ const Navbar = () => {
                   className="prefs-theme-row"
                   onClick={toggleTheme}
                   title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-                  aria-label="Toggle theme"
+                  aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
                 >
                   {theme === 'dark' ? <FaSun size={14} /> : <FaMoon size={14} />}
                   <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
