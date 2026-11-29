@@ -88,6 +88,17 @@
   margin-top: 2px;
 }
 
+/* Guest header: "Login" / "Sign up" sit at 17px tall between icon buttons,
+   which is below the 24px pointer floor and out of line with the 44px icons
+   beside them. */
+.navbar .nav-link,
+.auth-links .nav-link,
+.auth-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+}
+
 .footer-bottom a,
 .footer-legal a,
 .page-container td a,
@@ -95,6 +106,24 @@
   display: inline-flex;
   align-items: center;
   min-height: 24px;
+}
+
+/* "Login to leave a comment" style prompts: inline anchors whose hit area is
+   only the glyph height. Padding grows the target to 24px and, because the
+   anchor stays inline, the sentence still reflows exactly as before. */
+.page-container a[href="/login"]:not(.btn),
+.page-container a[href^="/login?"]:not(.btn) {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Prose links on the auth screens (terms, privacy, switch-to-login) stay
+   inline so the sentence still reflows, but padding grows the hit area to
+   the 24px floor without changing the line height. */
+.auth-container a:not(.btn),
+.legal-check a {
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 
 /* The dock label has its own rule one layer up (0,1,1); match it here. */
@@ -127,6 +156,13 @@
   .comment-delete {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* Password reveal buttons are authored inline at 32x32 inside the input;
+     inline styles need !important to grow. */
+  button[aria-label*="password" i] {
+    min-width: 44px !important;
+    min-height: 44px !important;
   }
 
   /* Segmented filters (Orders tabs, Settings tabs, Offers, Auctions) and any

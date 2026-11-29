@@ -286,7 +286,7 @@ const ReturnsCenter = () => {
                       <img src={r.listing.images[0]} alt="" style={{ width: 56, height: 56, borderRadius: 'var(--td-radius-sm)', objectFit: 'cover' }} />
                     )}
                     <div>
-                      <Link to={`/listing/${r.listing?._id || ''}`} style={{ fontWeight: 600, fontSize: 14 }} onClick={(e) => e.stopPropagation()}>{r.listing?.title || 'Item'}</Link>
+                      <Link to={`/listing/${r.listing?._id || ''}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, fontSize: 14 }} onClick={(e) => e.stopPropagation()}>{r.listing?.title || 'Item'}</Link>
                       <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>
                         {buyerSide ? `Seller: ${r.seller?.name || ''}` : `Buyer: ${r.buyer?.name || ''}`} • {timeAgo(r.createdAt)}
                       </div>
@@ -307,7 +307,7 @@ const ReturnsCenter = () => {
                           aria-expanded={expanded}
                           aria-controls={`return-detail-${r._id}`}
                           aria-label={`${expanded ? 'Hide' : 'Show'} details for the return of ${r.listing?.title || 'this item'}`}
-                          style={{ background: 'none', border: 'none', padding: 6, cursor: 'pointer', color: 'var(--td-text-secondary)', display: 'inline-flex', alignItems: 'center' }}
+                          style={{ background: 'none', border: 'none', padding: 6, minWidth: 44, minHeight: 44, justifyContent: 'center', cursor: 'pointer', color: 'var(--td-text-secondary)', display: 'inline-flex', alignItems: 'center' }}
                         >
                           {expanded ? <FaChevronUp size={12} aria-hidden="true" /> : <FaChevronDown size={12} aria-hidden="true" />}
                         </button>

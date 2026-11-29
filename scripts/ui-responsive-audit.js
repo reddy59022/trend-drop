@@ -39,6 +39,10 @@ const WIDTHS = flag('widths', '320,360,390,414,768,1024,1440,1920,2560')
   .filter(Boolean);
 const SHOT_WIDTHS = (flag('shots', '320,2560') || '').split(',').map(Number).filter(Boolean);
 const USER = { email: 'e2e-buyer@trenddrop.test', password: 'E2ePass123!' };
+// --no-login sweeps the guest experience: auth pages, marketing pages and the
+// logged-out header. A signed-in sweep never sees those (visiting /login while
+// authenticated redirects away), so both states are audited.
+const NO_LOGIN = argv.includes('--no-login');
 
 const ROUTES = [
   ['home', '/'],
@@ -113,6 +117,9 @@ function probe({ maxTap = 40 } = {}) {
 
   for (const el of all) {
     if (!isVisible(el)) continue;
+    // SVG child geometry is in user units and is clipped by the <svg> viewport;
+    // a <path> bbox is not a layout defect.
+    const insideSvg = el.ownerSVGElement != null;
     if (el.closest('[aria-hidden="true"]') && !el.matches('button,a,input,select,textarea')) continue;
     // A closed <details> keeps a layout box for its answer in Chromium even
     // though the browser does not paint it: intentional, not clipped text.
@@ -122,7 +129,7 @@ function probe({ maxTap = 40 } = {}) {
 
     // 2. Painted outside the viewport (ignoring intentional scroll tracks).
     const isFixedFullBleed = st.position === 'fixed' && (r.width >= vw - 1);
-    if (!inScrollableX(el) && !isFixedFullBleed) {
+    if (!insideSvg && !inScrollableX(el) && !isFixedFullBleed) {
       const overRight = Math.round(r.right - vw);
       const overLeft = Math.round(-r.left);
       if (overRight > 2 || overLeft > 2) {
@@ -191,7 +198,9 @@ function probe({ maxTap = 40 } = {}) {
           'button,[role="button"],.btn,.btn-icon,.like-btn,.quick-cart-btn,.star-btn,.back-btn,.navbar-logo,.mobile-tab-item',
         );
         const min = vw <= 768 ? (isControl ? 44 : 24) : 24;
-        if (r.width < min || r.height < min) {
+        // Chromium reports fractional rects; 43.6px is a 44px control.
+        const TOLERANCE = 0.75;
+        if (r.width < min - TOLERANCE || r.height < min - TOLERANCE) {
           issues.push({
             type: 'small-tap-target',
             selector: describe(el),
@@ -290,9 +299,12 @@ async function apiIds(request) {
   page.on('pageerror', (e) => pageErrors.push(String(e.message || e).slice(0, 200)));
 
   const ids = await apiIds(ctx.request);
-  let signedIn = await login(page);
-  if (!signedIn) signedIn = await login(page);
-  if (!signedIn) console.log('!! could not sign in — protected routes will show the login page');
+  let signedIn = false;
+  if (!NO_LOGIN) {
+    signedIn = await login(page);
+    if (!signedIn) signedIn = await login(page);
+    if (!signedIn) console.log('!! could not sign in — protected routes will show the login page');
+  }
 
   const routes = ROUTES
     .filter(([name]) => !ONLY || ONLY.split(',').map((s) => s.trim()).includes(name))
@@ -313,7 +325,7 @@ async function apiIds(request) {
       page.on('response', onFail);
       let probeResult = { issues: [] };
       try {
-        if (!(await hasSession(page))) await login(page);
+        if (!NO_LOGIN && !(await hasSession(page))) await login(page);
         await page.goto(`${BASE}${route}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
         await dismissOverlays(page);
         await page.waitForTimeout(1400);
