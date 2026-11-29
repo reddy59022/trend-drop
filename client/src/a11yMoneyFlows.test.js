@@ -29,8 +29,14 @@ describe('money-flow accessibility contract', () => {
     });
 
     test('conversation rows announce unread counts and the listing', () => {
-      expect(src).toMatch(/aria-label=\{`\$\{conv\.otherUser\?\.name \|\| 'Unknown'\}/);
-      expect(src).toMatch(/\$\{conv\.unreadCount\} unread`/);
+      // The row is named by its own text. An aria-label here used to omit the
+      // visible preview and timestamp, which fails WCAG 2.5.3 Label in Name
+      // (axe caught it on /messages as soon as a thread existed).
+      const start = src.indexOf('<button key={conv');
+      const rowMarkup = src.slice(start, src.indexOf('</button>', start));
+      expect(rowMarkup).not.toMatch(/aria-label=/);
+      expect(rowMarkup).toMatch(/Re: \{conv\.listing\.title\}/);
+      expect(src).toMatch(/<span className="sr-only">\{conv\.unreadCount\} unread<\/span>/);
     });
 
     test('the message list is a focusable live log', () => {

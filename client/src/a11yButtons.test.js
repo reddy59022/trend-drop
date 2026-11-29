@@ -69,6 +69,44 @@ function findMatchingClose(src, openEnd) {
   return j;
 }
 
+/**
+ * Strip nested JSX tags from a button's inner content, keeping rendered text
+ * (including {expressions} that evaluate to labels). Tag ends are found with
+ * the same brace awareness as findOpenTagEnd, so a comparison inside a style
+ * expression (e.g. `count > 0 ? 1 : 0`) cannot end a tag early.
+ */
+function innerText(inner) {
+  let out = '';
+  let i = 0;
+  while (i < inner.length) {
+    if (inner[i] !== '<') {
+      out += inner[i];
+      i += 1;
+      continue;
+    }
+    let braceDepth = 0;
+    let quote = null;
+    i += 1;
+    while (i < inner.length) {
+      const c = inner[i];
+      if (quote) {
+        if (c === quote && inner[i - 1] !== '\\') quote = null;
+      } else if (c === '"' || c === "'") {
+        quote = c;
+      } else if (c === '{') {
+        braceDepth += 1;
+      } else if (c === '}') {
+        braceDepth -= 1;
+      } else if (c === '>' && braceDepth <= 0) {
+        i += 1;
+        break;
+      }
+      i += 1;
+    }
+  }
+  return out.trim();
+}
+
 const SRC_ROOT = path.join(__dirname);
 
 describe('accessibility: every button has an accessible name', () => {
@@ -100,7 +138,7 @@ describe('accessibility: every button has an accessible name', () => {
             const inner = closeEnd === -1 ? '' : src.slice(openEnd + 1, closeEnd - '</button>'.length);
             // Strip nested JSX tags; what remains is rendered text
             // (including {expressions} that evaluate to labels).
-            const text = inner.replace(/<[^>]*>/g, '').trim();
+            const text = innerText(inner);
             if (!/[A-Za-z0-9]/.test(text)) {
               offenders.push(`${relPath}:${line} ${openTag.replace(/\s+/g, ' ').slice(0, 70)}`);
             }

@@ -335,7 +335,7 @@ const Messages = () => {
                   name, preview and time stay inside the accessible name
                   (WCAG 2.5.3 Label in Name). */}
               <img src={conv.otherUser?.avatar || defaultAvatar} alt="" style={{ width: 48, height: 48, borderRadius: 'var(--td-radius-full)', objectFit: 'cover', flexShrink: 0, border: '2px solid var(--td-border)' }} />
-              {/* Phrasing content only: a <button> must not contain divs. */}
+              {/* Phrasing content only: a button element must not contain divs. */}
               <span style={{ display: 'block', flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontWeight: conv.unreadCount > 0 ? 700 : 500, fontSize: 15 }}>{conv.otherUser?.name || 'Unknown'}</span>
