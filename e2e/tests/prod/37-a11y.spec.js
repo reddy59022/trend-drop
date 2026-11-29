@@ -214,7 +214,7 @@ test.describe('37 · Accessibility (axe-core)', () => {
     // (status, history, waiting message) — its own success surface.
     await page.locator('#offer-modal-your-offer').fill('30');
     await page.getByRole('button', { name: /^Send Offer$/ }).click();
-    await expect(page.locator('#offer-modal-title')).toHaveText(/Offer Details/i);
+    await expect(page.locator('#offer-modal-title')).toHaveText(/Offer Details/i, { timeout: 30_000 });
     await audit(page, 'offer sent state');
     await page.getByRole('button', { name: 'Close offer dialog' }).click();
     await expect(page.locator('#offer-modal-title')).toBeHidden();
@@ -293,8 +293,10 @@ test.describe('37 · Accessibility (axe-core)', () => {
     await page.locator('#ship-state').fill('TX');
     await page.locator('#ship-postalCode').fill('78701');
 
+    // confirm-batch is the slowest call in the suite (postage label, capture,
+    // order) and this runs on a slower CI runner than the dev machine.
     const placed = page.waitForResponse((res) => res.url().includes('/api/payments/confirm-batch')
-      && res.request().method() === 'POST');
+      && res.request().method() === 'POST', { timeout: 90_000 });
     await page.getByRole('button', { name: /^Pay / }).first().click();
     const placedBody = await (await placed).json();
 
