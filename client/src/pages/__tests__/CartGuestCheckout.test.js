@@ -15,7 +15,9 @@ jest.mock('@stripe/stripe-js', () => ({ __esModule: true, loadStripe: jest.fn(()
 jest.mock('@stripe/react-stripe-js', () => ({
   __esModule: true,
   Elements: ({ children }) => <div>{children}</div>,
-  CardElement: () => <div data-testid="card-element" />,
+  CardNumberElement: () => <div data-testid="card-number" />,
+  CardExpiryElement: () => <div data-testid="card-expiry" />,
+  CardCvcElement: () => <div data-testid="card-cvc" />,
   useStripe: () => globalThis.__tdStripe,
   useElements: () => globalThis.__tdStripeElements,
 }));
