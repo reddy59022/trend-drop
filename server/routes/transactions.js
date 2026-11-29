@@ -49,6 +49,8 @@ async function gateLegacyPayment(req, res, context = {}) {
   const binding = verifyIntentBinding(pi, {
     buyerId: req.user ? req.user._id : undefined, // guests have no identity to compare
     listingIds: context.listingIds,
+    // A guest intent is bound to the email it was authorized for.
+    buyerEmail: req.body?.buyerEmail,
   });
   if (!binding.ok) {
     res.status(400).json({ message: binding.reason });

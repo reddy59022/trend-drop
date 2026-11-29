@@ -275,12 +275,23 @@ const findPaymentIntent = async (paymentIntentId) => {
 // single-use separately so such an intent cannot be replayed.
 //
 // Returns { ok, reason }.
-const verifyIntentBinding = (intent, { buyerId, listingIds } = {}) => {
+const verifyIntentBinding = (intent, { buyerId, listingIds, buyerEmail } = {}) => {
   if (!intent) return { ok: false, reason: 'Payment intent could not be verified' };
   const md = intent.metadata || {};
 
   if (md.buyerId && buyerId && String(md.buyerId) !== String(buyerId)) {
     return { ok: false, reason: 'This payment was authorized by a different account.' };
+  }
+
+  // Guests have no account id, so the authorization is bound to the email the
+  // hold was created for. Without this, one guest's authorized card hold could
+  // be redeemed by a different guest typing their own email.
+  if (
+    md.guestEmail &&
+    buyerEmail &&
+    String(md.guestEmail).toLowerCase() !== String(buyerEmail).trim().toLowerCase()
+  ) {
+    return { ok: false, reason: 'This payment was authorized by a different buyer.' };
   }
 
   if (md.itemIds) {

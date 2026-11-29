@@ -499,6 +499,87 @@ router.post('/create-intent', auth, async (req, res) => {
   }
 });
 
+// STEP 1 (Guest): authorize a single listing for an unregistered buyer.
+//
+// WHY: `POST /api/transactions/guest` requires a confirmed paymentIntentId,
+// but the only endpoint that minted one (/create-intent) requires an account.
+// A real guest therefore had no way to start a purchase at all — the flow
+// only worked in tests, which fabricated authorized intents. This mints the
+// hold for a guest, pricing it server-side exactly as /api/transactions/guest
+// charges it, and binds it to the buyer email so one guest cannot redeem
+// another guest's authorization.
+router.post('/guest-intent', async (req, res) => {
+  try {
+    const { listingId, buyerEmail, buyerCountry, shippingAddress } = req.body || {};
+    const email = typeof buyerEmail === 'string' ? buyerEmail.trim().toLowerCase() : '';
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ message: 'A valid buyerEmail is required' });
+    }
+    if (!isValidObjectId(listingId)) {
+      return res.status(400).json({ message: 'A valid listingId is required' });
+    }
+
+    const listing = await Listing.findById(listingId);
+    if (!listing) return res.status(404).json({ message: 'Listing not found' });
+    if (listing.status !== 'active' || !listing.available || listing.sold || listing.quantity <= 0) {
+      return res.status(400).json({ message: 'Listing is no longer available' });
+    }
+
+    const seller = await User.findById(listing.seller);
+    if (seller?.email && seller.email.toLowerCase() === email) {
+      return res.status(400).json({ message: 'Cannot purchase your own listing' });
+    }
+
+    const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+    const toCountry = (shippingAddress && shippingAddress.country) || buyerCountry || 'US';
+    if (!isInternationalAllowed(sellerCountry, toCountry)) {
+      return res.status(400).json({
+        supported: false,
+        message: "International shipping is currently disabled. Items can only be shipped within the seller's country.",
+      });
+    }
+
+    // Same formula and rate as POST /api/transactions/guest: one unit, weight
+    // of one unit, buyer totals in the listing currency converted to the USD
+    // charge. The gate in /guest compares intent.amount with exactly this.
+    const breakdown = calculatePaymentBreakdown(
+      listing.price, sellerCountry, toCountry, listing.weight || 0.5, 1,
+      { freeShipping: !!listing.shipping?.freeShipping },
+    );
+    const amountCents = toUsdCents(breakdown.buyer.totalPaid, listing.currency || 'USD');
+    if (!Number.isFinite(amountCents) || amountCents <= 0) {
+      return res.status(400).json({ message: 'This order cannot be paid online.' });
+    }
+
+    const paymentIntent = await authorizePaymentIntent(amountCents / 100, 'USD', {
+      guestEmail: email,
+      itemIds: String(listing._id),
+      sellerIds: String(listing.seller),
+      totalUnits: '1',
+      attemptNonce: crypto.randomUUID(),
+    });
+
+    res.json({
+      clientSecret: paymentIntent.client_secret,
+      paymentIntentId: paymentIntent.id,
+      amount: amountCents / 100,
+      currency: 'USD',
+      breakdown,
+      status: paymentIntent.status,
+      listing: {
+        listingId: listing._id,
+        title: listing.title,
+        price: listing.price,
+        currency: listing.currency || 'USD',
+        thumbnail: listing.images?.[0] || '',
+      },
+    });
+  } catch (error) {
+    console.error('Guest intent error:', error);
+    res.status(500).json({ message: error.message || 'Error creating payment intent' });
+  }
+});
+
 // STEP 2 (Batch): Fulfill batch orders then capture payment  
 // ALL-OR-NOTHING transactional checkout
 // Phase 1: Validate all items + generate all labels (no DB writes)
@@ -1923,7 +2004,16 @@ router.post('/test-confirm', auth, async (req, res) => {
       }
     }
 
-    if (String(pi?.metadata?.buyerId || '') !== String(req.user._id)) {
+    // Ownership: the account the hold was minted for, or — for a guest hold —
+    // the account that owns the email the guest typed. Without the second arm a
+    // guest intent can never be confirmed in a hermetic E2E run (Stripe.js is
+    // not available there), so guest checkout would be untestable end to end.
+    const intentBuyerId = String(pi?.metadata?.buyerId || '');
+    const intentGuestEmail = String(pi?.metadata?.guestEmail || '').toLowerCase();
+    const callerEmail = String(req.user?.email || '').toLowerCase();
+    const ownsIntent = intentBuyerId === String(req.user._id)
+      || Boolean(intentGuestEmail && callerEmail && intentGuestEmail === callerEmail);
+    if (!ownsIntent) {
       return res.status(403).json({ message: 'Not authorized for this payment intent' });
     }
     if (typeof pi.amount === 'number' && pi.amount > 50000) {
