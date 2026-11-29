@@ -118,19 +118,21 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
   const sellerName = seller?.name || seller?.username || 'Seller';
   const isSeller = (user?.id || user?._id) === (seller._id || seller.id);
 
+  // Tone tokens pair an AA foreground with its own tint in both themes; the
+  // raw accent colours used here read 1.6:1 on the offer banner tint.
   const getStatusBadge = (status) => {
     const configs = {
-      pending: { color: 'var(--td-warning)', bg: 'rgba(255,176,32,0.1)', icon: <FaClock size={11} />, label: 'Offer Pending' },
-      countered: { color: 'var(--td-info)', bg: 'rgba(61,155,255,0.1)', icon: <FaExchangeAlt size={11} />, label: 'Counter Offer' },
-      buyer_countered: { color: 'var(--td-info)', bg: 'rgba(61,155,255,0.1)', icon: <FaExchangeAlt size={11} />, label: 'Counter Sent' },
-      accepted: { color: 'var(--td-success)', bg: 'rgba(16,217,142,0.1)', icon: <FaCheck size={11} />, label: 'Offer Accepted' },
-      declined: { color: 'var(--td-error)', bg: 'rgba(255,77,109,0.1)', icon: <FaTimesCircle size={11} />, label: 'Offer Declined' },
-      expired: { color: 'var(--td-text-tertiary)', bg: 'rgba(148,148,184,0.1)', icon: <FaClock size={11} />, label: 'Expired' },
-      completed: { color: 'var(--td-success)', bg: 'rgba(16,217,142,0.1)', icon: <FaShoppingBag size={11} />, label: 'Purchased' },
+      pending: { tone: 'warning', icon: <FaClock size={11} />, label: 'Offer Pending' },
+      countered: { tone: 'info', icon: <FaExchangeAlt size={11} />, label: 'Counter Offer' },
+      buyer_countered: { tone: 'info', icon: <FaExchangeAlt size={11} />, label: 'Counter Sent' },
+      accepted: { tone: 'success', icon: <FaCheck size={11} />, label: 'Offer Accepted' },
+      declined: { tone: 'danger', icon: <FaTimesCircle size={11} />, label: 'Offer Declined' },
+      expired: { tone: 'neutral', icon: <FaClock size={11} />, label: 'Expired' },
+      completed: { tone: 'success', icon: <FaShoppingBag size={11} />, label: 'Purchased' },
     };
     const c = configs[status] || configs.pending;
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 'var(--td-radius-full)', fontSize: 11, fontWeight: 600, color: c.color, background: c.bg }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', borderRadius: 'var(--td-radius-full)', fontSize: 11, fontWeight: 600, color: `var(--td-tone-${c.tone}-fg)`, background: `var(--td-tone-${c.tone}-bg)` }}>
         {c.icon} {c.label}
       </span>
     );
@@ -190,8 +192,9 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
           </div>
         )}
 
-        {/* Messages */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '20px', background: 'var(--td-surface-secondary)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* Messages — a scrollable log needs its own tab stop (WCAG 2.1.1) and
+            announces new messages, matching the /messages thread. */}
+        <div role="log" aria-live="polite" aria-label={`Conversation with ${sellerName}`} tabIndex={0} style={{ flex: 1, overflowY: 'auto', padding: '20px', background: 'var(--td-surface-secondary)', display: 'flex', flexDirection: 'column', gap: 8 }}>
           {loading ? (
             <div style={{ textAlign: 'center', padding: 40, color: 'var(--td-text-tertiary)' }}><FaSpinner className="spinner" /></div>
           ) : messages.length === 0 ? (
@@ -217,7 +220,7 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
                         </div>
                       )}
                       <div style={{ fontSize: 14, lineHeight: 1.5, wordBreak: 'break-word' }}>{msg.text}</div>
-                      <div style={{ fontSize: 11, marginTop: 4, opacity: isOwn ? 0.8 : 0.5, textAlign: isOwn ? 'right' : 'left' }}>
+                      <div style={{ fontSize: 11, marginTop: 4, opacity: isOwn ? 0.8 : 1, color: isOwn ? undefined : 'var(--td-text-tertiary)', textAlign: isOwn ? 'right' : 'left' }}>
                         {timeAgo(msg.createdAt)}
                         {isOwn && msg.read && <span style={{ marginLeft: 4, fontSize: 11 }}>✓✓</span>}
                       </div>
