@@ -45,6 +45,8 @@ const ACCOUNTS = IS_PROD
       alex:    { email: 'e2e-seller@trenddrop.test',  password: 'E2ePass123!', name: 'E2E Seller' },
       jordan:  { email: 'e2e-buyer@trenddrop.test',   password: 'E2ePass123!', name: 'E2E Buyer' },
       seller2: { email: 'e2e-seller2@trenddrop.test', password: 'E2ePass123!', name: 'E2E Seller Two' },
+      // Seeded by server/e2eServer.js so admin surfaces are reachable in-memory.
+      admin:   { email: 'e2e-admin@trenddrop.test',   password: 'E2ePass123!', name: 'E2E Admin' },
     };
 
 const STATE_FILE = path.join(os.tmpdir(), `trenddrop-e2e-state-${IS_PROD ? 'prod' : 'memory'}-${RUN_ID}.json`);

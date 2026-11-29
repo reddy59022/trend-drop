@@ -110,13 +110,20 @@ router.get('/publishable-key', (req, res) => {
   // configured must be FALSE for placeholder/dev keys: the client only boots
   // Stripe.js (and enables checkout) when a REAL key is present. Placeholder
   // keys start with 'pk_' too, so filter them explicitly.
-  const configured = !!(key && key.startsWith('pk_') && !/placeholder|CHANGE_ME|xxxx/i.test(key));
+  // E2E harness exception: E2E_STRIPE_STUB serves a stub Stripe.js to the
+  // browser (server/e2e/stripeStub.js), so the placeholder key is deliberately
+  // usable there. Nothing else changes: real deployments never set that flag,
+  // and the placeholder filter still applies to them.
+  const e2eStub = process.env.E2E_STRIPE_STUB === '1';
+  const configured = e2eStub
+    ? !!(key && key.startsWith('pk_'))
+    : !!(key && key.startsWith('pk_') && !/placeholder|CHANGE_ME|xxxx/i.test(key));
   // Sandbox (Stripe TEST) mode: this deployment moves NO real money. The
   // client shows a test-card hint so the deployed URL is genuinely testable
   // instead of looking like a live checkout. Only key PREFIXES are inspected;
   // no secret material is ever serialised.
-  const testMode = configured
-    && (key.startsWith('pk_test_') || String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_test_'));
+  const testMode = configured && (e2eStub
+    || key.startsWith('pk_test_') || String(process.env.STRIPE_SECRET_KEY || '').startsWith('sk_test_'));
   res.json({
     publishableKey: key || 'pk_test_placeholder',
     configured,

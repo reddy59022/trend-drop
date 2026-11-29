@@ -169,9 +169,33 @@ const staticOptions = {
   },
 };
 // Serve the SPA shell for a client-route: always revalidated HTML.
-const sendSpa = (res) => res.sendFile(path.join(CLIENT_BUILD_DIR, 'index.html'), {
-  headers: { 'Cache-Control': 'no-cache' },
-});
+//
+// E2E harness only: when E2E_STRIPE_STUB=1 the shell also loads a stub
+// Stripe.js (server/e2e/stripeStub.js) so the checkout card form can mount in
+// the in-memory suite, which runs on placeholder keys. The stub is inert unless
+// a page asks for it with ?e2eStripe=1, and this whole branch is off in
+// production deployments.
+const E2E_STRIPE_STUB = process.env.E2E_STRIPE_STUB === '1';
+const E2E_STRIPE_STUB_PATH = '/__e2e/stripe-stub.js';
+const sendSpa = (res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  if (!E2E_STRIPE_STUB) {
+    res.sendFile(path.join(CLIENT_BUILD_DIR, 'index.html'));
+    return;
+  }
+  const html = fs.readFileSync(path.join(CLIENT_BUILD_DIR, 'index.html'), 'utf8')
+    .replace('</body>', `<script src="${E2E_STRIPE_STUB_PATH}"></script></body>`);
+  res.type('html').send(html);
+};
+
+if (E2E_STRIPE_STUB) {
+  // Shell requests must also carry the stub script, so register these before
+  // the static middleware that would otherwise serve index.html untouched.
+  app.get(E2E_STRIPE_STUB_PATH, (req, res) => {
+    res.type('application/javascript').sendFile(path.join(__dirname, 'e2e', 'stripeStub.js'));
+  });
+  app.get(['/', '/index.html'], (req, res) => sendSpa(res));
+}
 
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(CLIENT_BUILD_DIR, staticOptions));

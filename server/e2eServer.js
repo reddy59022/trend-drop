@@ -29,6 +29,10 @@ async function main() {
   // Skip Stripe SDK init in in-memory E2E so test-confirm uses the
   // hermetic mock path (no outbound calls to api.stripe.com).
   process.env.SKIP_STRIPE_INIT = 'true';
+  // The SPA shell then carries a stub Stripe.js, so the checkout card form can
+  // mount in this harness (placeholder keys make real Stripe.js refuse). Inert
+  // for every page that does not ask for it with ?e2eStripe=1.
+  process.env.E2E_STRIPE_STUB = '1';
   // Placeholder keys — E2E never touches real external services UNLESS the
   // caller explicitly provides real keys (e.g. Stripe test-mode live checkout
   // in stripe-checkout.spec.js). Only set placeholders when the env var is
@@ -101,7 +105,7 @@ async function main() {
   const PushDevice = require('./models/PushDevice');
 
   // Seed users — backdated createdAt so the 14-day new-seller payout hold is bypassed
-  const [buyer, seller, seller2] = await User.create([
+  const [buyer, seller, seller2, admin] = await User.create([
     {
       name: 'E2E Buyer',
       email: 'e2e-buyer@trenddrop.test',
@@ -151,6 +155,23 @@ async function main() {
       stats: { totalSales: 0, totalPurchases: 0, strikes: 0 },
       createdAt: thirtyDaysAgo,
       payoutMethod: { type: 'bank', details: { accountNumber: '555666777', routingNumber: '111222333', accountHolderName: 'E2E Seller Two' } },
+    },
+    {
+      // Admin exists so the admin surfaces can be exercised (and audited) by
+      // the E2E suite; production has its own admin accounts.
+      name: 'E2E Admin',
+      email: 'e2e-admin@trenddrop.test',
+      password: passwordHash,
+      emailVerified: true,
+      legalConsent: { termsVersion: CURRENT_VERSIONS.terms, privacyVersion: CURRENT_VERSIONS.privacy, buyerVersion: CURRENT_VERSIONS.buyer, sellerVersion: CURRENT_VERSIONS.seller, acceptedAt: thirtyDaysAgo, country: 'US' },
+      ageConfirmed: true,
+      authProvider: 'email',
+      role: 'admin',
+      country: 'US',
+      currency: 'USD',
+      balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+      stats: { totalSales: 0, totalPurchases: 0, strikes: 0 },
+      createdAt: thirtyDaysAgo,
     },
   ]);
 

@@ -13,7 +13,7 @@
  */
 const { test } = require('@playwright/test');
 const AxeBuilder = require('@axe-core/playwright').default;
-const { makeApi, expect } = require('./helpers');
+const { makeApi, expect, IS_PROD } = require('./helpers');
 
 // WCAG 2.2 AA is the target the audit measured against.
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -112,9 +112,86 @@ test.describe('37 · Accessibility (axe-core)', () => {
     await expect(page.locator('#list-title-error')).toHaveText(/Enter a title/i);
   });
 
-  // The checkout form's own error state is covered in the client unit tests
-  // (CartCheckoutPayment): the Stripe Elements provider cannot render against
-  // the placeholder key the in-memory server uses, so the payment form never
-  // mounts here. The shipping markup itself is audited with the /cart route
-  // above, and the error wiring in a real browser during local QA.
+  test('checkout reports missing shipping details once and marks the fields', async ({ page, context }) => {
+    test.setTimeout(180_000);
+    await signIn(context, 'jordan');
+
+    const api = await makeApi();
+    const token = await api.login('jordan');
+    const listings = await api.req('get', '/api/listings?status=active&limit=5');
+    const listing = (listings.data?.listings || []).find((l) => l.seller?.email !== 'e2e-buyer@trenddrop.test')
+      || listings.data?.listings?.[0];
+    expect(listing?._id, 'the seeded catalogue must expose an active listing').toBeTruthy();
+    const added = await api.req('post', '/api/cart/items', { token, body: { listingId: listing._id } });
+    expect(added.status, JSON.stringify(added.data)).toBe(200);
+    await api.dispose();
+
+    // ?e2eStripe=1 asks the in-memory harness for its stub Stripe.js. Real
+    // Stripe.js refuses to initialise Elements on the harness placeholder key,
+    // so without the stub the card form (and its Pay button) never mounts.
+    await page.goto('/cart?e2eStripe=1');
+    await page.getByRole('button', { name: /Proceed to Checkout/i }).click();
+
+    const pay = page.getByRole('button', { name: /^Pay / }).first();
+    await expect(pay, 'the card form must mount on the stubbed Elements provider').toBeVisible();
+    await pay.click();
+
+    const summary = page.locator('#checkout-error-summary');
+    await expect(summary).toBeVisible();
+    await expect(summary).toHaveAttribute('role', 'alert');
+    await expect(summary).toContainText(/Enter your full name/i);
+    await expect(summary).toContainText(/Enter your ZIP or postal code/i);
+    await expect(page.locator('#ship-fullName')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#ship-fullName')).toHaveAttribute('aria-describedby', 'ship-fullName-error');
+    await expect(page.locator('#ship-fullName-error')).toHaveText(/Enter your full name/i);
+
+    await audit(page, 'checkout with validation errors');
+
+    // Typing clears that field's error, and only that one.
+    await page.locator('#ship-fullName').fill('E2E Buyer');
+    await expect(page.locator('#ship-fullName')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(summary).not.toContainText(/Enter your full name/i);
+    await expect(summary).toContainText(/Enter your street address/i);
+
+    // A summary link focuses the field it names.
+    await summary.getByRole('link', { name: /ZIP/i }).click();
+    await expect(page.locator('#ship-postalCode')).toBeFocused();
+  });
+
+  test('seller routes are free of WCAG A/AA violations', async ({ page, context }) => {
+    test.setTimeout(240_000);
+    test.skip(IS_PROD, 'seller seed data exists only in the in-memory harness');
+    await signIn(context, 'alex');
+
+    const routes = [
+      ['/seller-dashboard', 'seller dashboard'],
+      ['/seller/analytics', 'seller analytics'],
+      ['/seller/listings/bulk', 'bulk listing manager'],
+      ['/seller-badges', 'seller badges'],
+      ['/inventory', 'inventory'],
+    ];
+
+    for (const [path, label] of routes) {
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+      await audit(page, `${label} (${path})`);
+    }
+  });
+
+  test('admin routes are free of WCAG A/AA violations', async ({ page, context }) => {
+    test.setTimeout(240_000);
+    test.skip(IS_PROD, 'the admin seed account exists only in the in-memory harness');
+    await signIn(context, 'admin');
+
+    const routes = [
+      ['/admin', 'admin dashboard'],
+      ['/admin/legal', 'legal admin'],
+    ];
+
+    for (const [path, label] of routes) {
+      await page.goto(path);
+      await page.waitForLoadState('networkidle');
+      await audit(page, `${label} (${path})`);
+    }
+  });
 });
