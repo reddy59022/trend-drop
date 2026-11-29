@@ -103,7 +103,17 @@ beforeEach(() => {
   mockStripe('requires_capture');
 });
 
-const renderCheckout = async () => {
+// A real buyer has to fill the address before any card details are collected,
+// so every payment test starts from a complete shipping form.
+const fillShipping = () => {
+  fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'E2E Buyer' } });
+  fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '1 Test Way' } });
+  fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Austin' } });
+  fireEvent.change(screen.getByLabelText('State or region'), { target: { value: 'TX' } });
+  fireEvent.change(screen.getByLabelText('ZIP or postal code'), { target: { value: '78701' } });
+};
+
+const renderCheckout = async ({ fill = true } = {}) => {
   render(
     <MemoryRouter future={routerFuture}>
       <Cart />
@@ -111,8 +121,43 @@ const renderCheckout = async () => {
   );
   const cta = await screen.findByRole('button', { name: /Proceed to Checkout/i });
   fireEvent.click(cta);
-  return screen.findByRole('button', { name: /Pay|Place Order/i });
+  const pay = await screen.findByRole('button', { name: /Pay|Place Order/i });
+  if (fill) fillShipping();
+  return pay;
 };
+describe('Cart checkout — shipping errors (WCAG 3.3.1/3.3.3)', () => {
+  test('paying with an empty address is blocked and summarised, not sent to Stripe', async () => {
+    prepareCheckout();
+    const pay = await renderCheckout({ fill: false });
+    fireEvent.click(pay);
+
+    const summary = document.getElementById('checkout-error-summary');
+    expect(summary).toHaveAttribute('role', 'alert');
+    expect(summary).toHaveTextContent(/Enter your full name/i);
+    expect(summary).toHaveTextContent(/Enter your ZIP or postal code/i);
+    expect(summary).toHaveFocus();
+
+    // The field itself is marked and points at its message.
+    const name = screen.getByLabelText('Full name');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name).toHaveAttribute('aria-describedby', 'ship-fullName-error');
+
+    // No intent is created for an address that cannot ship.
+    expect(api.post).not.toHaveBeenCalledWith('/payments/create-intent', expect.anything());
+  });
+
+  test('typing into a field clears only that field error', async () => {
+    prepareCheckout();
+    const pay = await renderCheckout({ fill: false });
+    fireEvent.click(pay);
+
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'E2E Buyer' } });
+    expect(screen.getByLabelText('Full name')).not.toHaveAttribute('aria-invalid');
+    expect(document.getElementById('checkout-error-summary')).not.toHaveTextContent(/Enter your full name/i);
+    expect(document.getElementById('checkout-error-summary')).toHaveTextContent(/Enter your street address/i);
+  });
+});
+
 describe('Cart checkout — payment confirmation status (R32)', () => {
   test('creates the payment intent from the final shipping country', async () => {
     prepareCheckout();

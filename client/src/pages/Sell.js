@@ -10,6 +10,7 @@ import { parseVideoUrl, getVideoPlatformLabel, getVideoPlatformColor } from '../
 import { countries, formatPrice } from '../utils/helpers';
 import { useTheme } from '../context/ThemeContext';
 import { getFeatureFlags } from '../services/features';
+import FormErrorSummary from '../components/FormErrorSummary';
 
 const steps = [
   { id: 'photos', label: 'Photos', icon: FaCamera },
@@ -17,6 +18,16 @@ const steps = [
   { id: 'shipping', label: 'Shipping', icon: FaTruck },
   { id: 'pricing', label: 'Pricing', icon: FaDollarSign },
   { id: 'boost', label: 'Boost', icon: FaRocket },
+];
+
+// Fields that can block Publish, in the order a seller meets them. `step` is the
+// panel each one lives on, so a failed submit can open the right one instead of
+// leaving the seller on the review step with no idea what is missing.
+const SELL_FIELDS = [
+  { id: 'sell-media', step: 0 },
+  { id: 'list-title', step: 1 },
+  { id: 'list-description', step: 1 },
+  { id: 'list-price', step: 3 },
 ];
 
 // Boost tier configuration
@@ -72,6 +83,45 @@ const Sell = () => {
   const [selectedBoostTier, setSelectedBoostTier] = useState('premium');
   const [boostDuration, setBoostDuration] = useState(14);
   const [enableBoost, setEnableBoost] = useState(true);
+
+  // Validation state for the whole wizard. Missing fields used to surface as a
+  // fleeting toast with no field marked, and a disabled Next button with no
+  // explanation; now every problem is attached to its field and listed once in
+  // an announced summary (WCAG 3.3.1/3.3.3).
+  const [errors, setErrors] = useState({});
+  const [submitAttempt, setSubmitAttempt] = useState(0);
+  const summaryRef = useRef(null);
+  const focusedAttempt = useRef(0);
+
+  useEffect(() => {
+    if (submitAttempt > focusedAttempt.current) {
+      focusedAttempt.current = submitAttempt;
+      summaryRef.current?.focus();
+    }
+  }, [submitAttempt]);
+
+  const clearError = (id) => setErrors((prev) => {
+    if (!prev[id]) return prev;
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
+
+  const validateListing = () => {
+    const next = {};
+    if (images.length === 0 && !videoUrl.trim()) next['sell-media'] = 'Add at least one photo or a video URL';
+    if (!formData.title.trim()) next['list-title'] = 'Enter a title';
+    if (!formData.description.trim()) next['list-description'] = 'Enter a description';
+    const price = parseFloat(formData.price);
+    if (!formData.price || Number.isNaN(price) || price <= 0) {
+      next['list-price'] = 'Enter a listing price greater than zero';
+    }
+    return next;
+  };
+
+  const errorList = SELL_FIELDS
+    .filter((field) => errors[field.id])
+    .map((field) => ({ id: field.id, message: errors[field.id] }));
   
   // Country-specific default shipping fees (in USD)
   const defaultShippingFees = {
@@ -129,7 +179,11 @@ const Sell = () => {
   useEffect(() => { if (!user) navigate('/login'); }, [user, navigate]);
   if (!user) return null;
 
-  const handleChange = (e) => { setFormData({ ...formData, [e.target.name]: e.target.value }); };
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData({ ...formData, [name]: value });
+    clearError(`list-${name}`);
+  };
 
   // Calculate boost fee for display
   const calculateBoostFee = (price, tier) => {
@@ -182,6 +236,7 @@ const Sell = () => {
     }
     setImages(prev => [...prev, ...compressedFiles]);
     setPreviews(prev => [...prev, ...newPreviews]);
+    clearError('sell-media');
   };
 
   const removeImage = (index) => {
@@ -191,8 +246,16 @@ const Sell = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (images.length === 0 && !videoUrl.trim()) { toast.error('Add at least one image or a video URL'); return; }
-    if (!formData.title || !formData.description || !formData.price) { toast.error('Fill required fields'); return; }
+    const found = validateListing();
+    setErrors(found);
+    setSubmitAttempt((attempt) => attempt + 1);
+    const firstInvalid = SELL_FIELDS.find((field) => found[field.id]);
+    if (firstInvalid) {
+      // Open the panel that holds the first problem; the summary above it lists
+      // the rest and links straight to each field.
+      setCurrentStep(firstInvalid.step);
+      return;
+    }
     setLoading(true);
     try {
       const data = new FormData();
@@ -258,7 +321,19 @@ const Sell = () => {
         })}
       </div>
 
-      <form className="sell-form" onSubmit={handleSubmit}>
+      <form className="sell-form" onSubmit={handleSubmit} noValidate>
+        <FormErrorSummary
+          id="sell-error-summary"
+          title="Check the highlighted fields"
+          errors={errorList}
+          summaryRef={summaryRef}
+          onSelect={(id) => {
+            const field = SELL_FIELDS.find((entry) => entry.id === id);
+            if (field) setCurrentStep(field.step);
+            // The target mounts with its step, so focus after that render.
+            window.setTimeout(() => document.getElementById(id)?.focus(), 0);
+          }}
+        />
         {/* Step 0: Photos */}
         {currentStep === 0 && (
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', animation: 'fadeInUp 0.3s ease-out' }}>
@@ -266,7 +341,14 @@ const Sell = () => {
               <span className="sr-only">Step {currentStep + 1} of {steps.length}: </span>Photos
             </h2>
             <p className="form-hint">Add up to 10 photos. First photo is your cover image.</p>
-            <div className="image-upload-area">
+            <div
+              className="image-upload-area"
+              id="sell-media"
+              tabIndex={-1}
+              aria-describedby={errors['sell-media'] ? 'sell-media-error' : undefined}
+              style={{ outline: 'none' }}
+            >
+              {errors['sell-media'] && <p id="sell-media-error" className="form-error">{errors['sell-media']}</p>}
               <div className="image-previews">
                 {previews.map((preview, index) => (
                   <div key={index} className="image-preview">
@@ -301,6 +383,7 @@ const Sell = () => {
                   onChange={(e) => {
                     const url = e.target.value;
                     setVideoUrl(url);
+                    if (url.trim()) clearError('sell-media');
                     if (url.trim()) {
                       const parsed = parseVideoUrl(url);
                       // Only known platforms count as a linked video: parseVideoUrl
@@ -383,8 +466,16 @@ const Sell = () => {
               <span className="sr-only">Step {currentStep + 1} of {steps.length}: </span>Item Details
             </h2>
             <div className="form-grid">
-              <div className="form-group full-width"><label className="form-label" htmlFor="list-title">Title *</label><input id="list-title" type="text" name="title" value={formData.title} onChange={handleChange} placeholder="e.g. Nike Air Max 90" required className="form-input" /></div>
-              <div className="form-group full-width"><label className="form-label" htmlFor="list-description">Description *</label><textarea id="list-description" name="description" value={formData.description} onChange={handleChange} placeholder="Describe your item..." required rows={4} className="form-input" /></div>
+              <div className="form-group full-width">
+                <label className="form-label" htmlFor="list-title">Title *</label>
+                <input id="list-title" type="text" name="title" value={formData.title} onChange={handleChange} placeholder="e.g. Nike Air Max 90" required className="form-input" aria-invalid={errors['list-title'] ? 'true' : undefined} aria-describedby={errors['list-title'] ? 'list-title-error' : undefined} />
+                {errors['list-title'] && <p id="list-title-error" className="form-error">{errors['list-title']}</p>}
+              </div>
+              <div className="form-group full-width">
+                <label className="form-label" htmlFor="list-description">Description *</label>
+                <textarea id="list-description" name="description" value={formData.description} onChange={handleChange} placeholder="Describe your item..." required rows={4} className="form-input" aria-invalid={errors['list-description'] ? 'true' : undefined} aria-describedby={errors['list-description'] ? 'list-description-error' : undefined} />
+                {errors['list-description'] && <p id="list-description-error" className="form-error">{errors['list-description']}</p>}
+              </div>
               <div className="form-group"><label className="form-label" htmlFor="list-category">Category *</label><select id="list-category" name="category" value={formData.category} onChange={handleChange} className="form-input"><option>Women</option><option>Men</option><option>Kids</option><option>Electronics</option><option>Home</option><option>Beauty</option><option>Accessories</option></select></div>
               <div className="form-group"><label className="form-label" htmlFor="list-brand">Brand</label><input id="list-brand" type="text" name="brand" value={formData.brand} onChange={handleChange} placeholder="e.g. Nike" className="form-input" /></div>
               <div className="form-group"><label className="form-label" htmlFor="list-size">Size</label><input id="list-size" type="text" name="size" value={formData.size} onChange={handleChange} placeholder="e.g. M, 10" className="form-input" /></div>
@@ -447,7 +538,12 @@ const Sell = () => {
               <span className="sr-only">Step {currentStep + 1} of {steps.length}: </span>Pricing
             </h2>
             <div className="form-grid">
-              <div className="form-group"><label className="form-label" htmlFor="list-price">Listing Price * ({currency || 'USD'})</label><input id="list-price" type="number" name="price" value={formData.price} onChange={handleChange} placeholder="0.00" min="0" step="0.01" required className="form-input" />{formData.price > 0 && <p className="form-hint">You'll earn ~{formatPrice(formData.price * 0.92, currency || 'USD')} after 8% fee</p>}</div>
+              <div className="form-group">
+                <label className="form-label" htmlFor="list-price">Listing Price * ({currency || 'USD'})</label>
+                <input id="list-price" type="number" name="price" value={formData.price} onChange={handleChange} placeholder="0.00" min="0" step="0.01" required className="form-input" aria-invalid={errors['list-price'] ? 'true' : undefined} aria-describedby={errors['list-price'] ? 'list-price-error' : undefined} />
+                {errors['list-price'] && <p id="list-price-error" className="form-error">{errors['list-price']}</p>}
+                {formData.price > 0 && <p className="form-hint">You'll earn ~{formatPrice(formData.price * 0.92, currency || 'USD')} after 8% fee</p>}
+              </div>
               <div className="form-group"><label className="form-label" htmlFor="list-originalPrice">Original Price</label><input id="list-originalPrice" type="number" name="originalPrice" value={formData.originalPrice} onChange={handleChange} placeholder="0.00" min="0" step="0.01" className="form-input" /></div>
             </div>
 

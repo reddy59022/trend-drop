@@ -84,8 +84,7 @@ describe('Sell page', () => {
     expect(screen.queryByText(/linked/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Next: Add Details/ })).toBeDisabled();
   });
-  test('submit without media is blocked with a toast', async () => {
-    const { toast } = require('react-toastify');
+  test('submit without media is blocked by the announced summary, not a toast', async () => {
     prime();
     renderPage(<Sell />);
     goToDetails();
@@ -93,7 +92,33 @@ describe('Sell page', () => {
     fireEvent.change(screen.getByPlaceholderText('Describe your item...'), { target: { value: 'Great jacket' } });
     const form = document.querySelector('form.sell-form');
     fireEvent.submit(form);
-    expect(toast.error).toHaveBeenCalledWith('Add at least one image or a video URL');
+
+    const summary = document.getElementById('sell-error-summary');
+    expect(summary).toBeInTheDocument();
+    expect(summary).toHaveAttribute('role', 'alert');
+    expect(summary).toHaveTextContent(/Add at least one photo or a video URL/i);
+    expect(summary).toHaveFocus();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('a missing title is marked on its field and opens the step that holds it', async () => {
+    prime();
+    renderPage(<Sell />);
+    fireEvent.change(
+      screen.getByPlaceholderText('https://youtube.com/watch?v=... or Instagram/Facebook reel URL'),
+      { target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } }
+    );
+
+    // Straight to the last step, then publish with no title: the seller must
+    // land on the step that owns the problem, with the field marked.
+    fireEvent.click(screen.getByRole('button', { name: /Step 5 of 5: Boost/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Publish Listing/i }));
+
+    expect(screen.getByRole('heading', { name: 'Step 2 of 5: Item Details' })).toBeInTheDocument();
+    const title = screen.getByPlaceholderText('e.g. Nike Air Max 90');
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    expect(title).toHaveAttribute('aria-describedby', 'list-title-error');
+    expect(document.getElementById('list-title-error')).toHaveTextContent(/Enter a title/i);
     expect(api.post).not.toHaveBeenCalled();
   });
 });

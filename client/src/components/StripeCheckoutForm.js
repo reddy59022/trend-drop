@@ -4,7 +4,7 @@ import { FaSpinner, FaCheckCircle, FaCreditCard, FaLock } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import { formatPrice } from '../utils/helpers';
 
-const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError, buttonText, items, shippingInfo }) => {
+const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError, buttonText, items, shippingInfo, validateBeforeSubmit }) => {
   const stripe = useStripe();
   const elements = useElements();
   const [processing, setProcessing] = useState(false);
@@ -35,6 +35,10 @@ const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError,
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    // The shipping details live outside this form, so the owner of that state
+    // checks them first: no card details are collected for an address that
+    // cannot ship, and the buyer is sent to the error summary instead.
+    if (validateBeforeSubmit && !validateBeforeSubmit()) return;
     if (!stripe || !elements) return;
 
     setProcessing(true);
@@ -97,7 +101,7 @@ const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError,
   }
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={handleSubmit} noValidate>
       <div style={{
         background: 'var(--td-surface)',
         border: '2px solid var(--td-border)',

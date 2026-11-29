@@ -453,10 +453,12 @@ const Navbar = () => {
 
               {/* Profile Dropdown */}
               <div className="nav-dropdown" ref={dropdownRef}>
+                {/* The visible first name must be part of the accessible name
+                    (WCAG 2.5.3 Label in Name), so voice control can say it. */}
                 <button
                   className="nav-dropdown-trigger user-menu-trigger"
                   onClick={() => setDropdownOpen(!dropdownOpen)}
-                  aria-label="Profile menu"
+                  aria-label={`Profile menu, ${user.name?.split(' ')[0] || 'account'}`}
                   aria-haspopup="menu"
                   aria-expanded={dropdownOpen}
                 >
@@ -541,7 +543,7 @@ const Navbar = () => {
               className="nav-icon-link global-btn prefs-trigger"
               onClick={() => setPrefsOpen(!prefsOpen)}
               title="Region, currency & language"
-              aria-label="Region & language preferences"
+              aria-label={`Region & language preferences: ${country || '—'} ${currency || 'USD'}`}
               aria-haspopup="dialog"
               aria-expanded={prefsOpen}
             >

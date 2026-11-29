@@ -9,12 +9,26 @@ import api, { validatePromo, applyBundleDiscount } from '../services/api';
 import { formatPrice, convertAmount, listingImage } from '../utils/helpers';
 import { calculateBuyerLine } from '../services/revenueRules';
 import StripeCheckoutForm from '../components/StripeCheckoutForm';
+import FormErrorSummary from '../components/FormErrorSummary';
 import { FaTrash, FaMinus, FaPlus, FaShoppingBag, FaArrowLeft, FaShieldAlt, FaTruck, FaCreditCard, FaSpinner, FaTag, FaBoxes } from 'react-icons/fa';
 
 // Keep the client summary aligned with create-intent/confirm-batch: item and
 // protection fees scale with quantity, but shipping is one combined-weight
 // charge per listing line. The server remains authoritative at capture time.
 export const calculateCartDisplayLine = calculateBuyerLine;
+
+// Required shipping fields in visual order. The error summary lists them in the
+// same order, so the item a buyer picks matches their tab order down the form.
+const SHIPPING_FIELDS = [
+  { name: 'fullName', message: 'Enter your full name' },
+  { name: 'street1', message: 'Enter your street address' },
+  { name: 'city', message: 'Enter your city' },
+  { name: 'state', message: 'Enter your state or region' },
+  { name: 'postalCode', message: 'Enter your ZIP or postal code' },
+  { name: 'country', message: 'Select your country' },
+];
+const shippingFieldId = (name) => `ship-${name}`;
+const shippingErrorId = (name) => `ship-${name}-error`;
 
 const Cart = () => {
   const navigate = useNavigate();
@@ -51,6 +65,55 @@ const Cart = () => {
   // Bundle discount state
   const [bundleDiscounts, setBundleDiscounts] = useState([]);
   const [bundleDiscount, setBundleDiscount] = useState(0);
+
+  // Checkout form errors. Every required field is validated on submit and
+  // linked to its message with aria-describedby, and one announced summary
+  // sits above the form (WCAG 3.3.1/3.3.3). Before this an empty field was
+  // only caught by a transient browser bubble that vanished on first keystroke.
+  const [shippingErrors, setShippingErrors] = useState({});
+  const [shippingSubmitAttempt, setShippingSubmitAttempt] = useState(0);
+  const shippingSummaryRef = useRef(null);
+
+  const validateShipping = () => {
+    const next = {};
+    SHIPPING_FIELDS.forEach(({ name, message }) => {
+      if (!String(shippingInfo[name] || '').trim()) next[shippingFieldId(name)] = message;
+    });
+    setShippingErrors(next);
+    setShippingSubmitAttempt((attempt) => attempt + 1);
+    return Object.keys(next).length === 0;
+  };
+
+  const updateShipping = (name) => (event) => {
+    const { value } = event.target;
+    setShippingInfo((prev) => ({ ...prev, [name]: value }));
+    setShippingErrors((prev) => {
+      const key = shippingFieldId(name);
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  // Spread onto the matching input: only reported while that field is invalid.
+  const shippingAria = (name) => (shippingErrors[shippingFieldId(name)]
+    ? { 'aria-invalid': 'true', 'aria-describedby': shippingErrorId(name) }
+    : {});
+
+  const shippingErrorList = SHIPPING_FIELDS
+    .filter(({ name }) => shippingErrors[shippingFieldId(name)])
+    .map(({ name }) => ({ id: shippingFieldId(name), message: shippingErrors[shippingFieldId(name)] }));
+
+  useEffect(() => {
+    if (shippingSubmitAttempt > 0) shippingSummaryRef.current?.focus();
+  }, [shippingSubmitAttempt]);
+
+  // Stale errors must not greet a buyer who backs out and re-opens checkout.
+  useEffect(() => {
+    if (showForm) return;
+    setShippingErrors((prev) => (Object.keys(prev).length ? {} : prev));
+  }, [showForm]);
 
   useEffect(() => {
     const initStripe = async () => {
@@ -598,21 +661,43 @@ const Cart = () => {
                   </div>
                 )}
                 <h4 ref={shippingHeadingRef} tabIndex={-1} id="shipping-details" style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Shipping Details</h4>
+                <FormErrorSummary
+                  id="checkout-error-summary"
+                  title="Check your shipping details"
+                  errors={shippingErrorList}
+                  summaryRef={shippingSummaryRef}
+                />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 'var(--td-space-md)' }}>
-                  <input id="ship-fullName" name="fullName" type="text" className="form-input" placeholder="Full Name *" aria-label="Full name" autoComplete="name" value={shippingInfo.fullName}
-                    onChange={e => setShippingInfo({...shippingInfo, fullName: e.target.value})} required />
-                  <input id="ship-street1" name="street1" type="text" className="form-input" placeholder="Street Address *" aria-label="Street address" autoComplete="address-line1" value={shippingInfo.street1}
-                    onChange={e => setShippingInfo({...shippingInfo, street1: e.target.value})} required />
-                  <input id="ship-city" name="city" type="text" className="form-input" placeholder="City *" aria-label="City" autoComplete="address-level2" value={shippingInfo.city}
-                    onChange={e => setShippingInfo({...shippingInfo, city: e.target.value})} required />
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <input id="ship-state" name="state" type="text" className="form-input" placeholder="State *" aria-label="State or region" autoComplete="address-level1" value={shippingInfo.state}
-                      onChange={e => setShippingInfo({...shippingInfo, state: e.target.value})} required />
-                    <input id="ship-postalCode" name="postalCode" type="text" className="form-input" placeholder="ZIP Code *" aria-label="ZIP or postal code" autoComplete="postal-code" value={shippingInfo.postalCode}
-                      onChange={e => setShippingInfo({...shippingInfo, postalCode: e.target.value})} required />
+                  <div>
+                    <input id="ship-fullName" name="fullName" type="text" className="form-input" placeholder="Full Name *" aria-label="Full name" autoComplete="name" value={shippingInfo.fullName}
+                      onChange={updateShipping('fullName')} {...shippingAria('fullName')} required />
+                    {shippingErrors['ship-fullName'] && <p id="ship-fullName-error" className="form-error">{shippingErrors['ship-fullName']}</p>}
                   </div>
+                  <div>
+                    <input id="ship-street1" name="street1" type="text" className="form-input" placeholder="Street Address *" aria-label="Street address" autoComplete="address-line1" value={shippingInfo.street1}
+                      onChange={updateShipping('street1')} {...shippingAria('street1')} required />
+                    {shippingErrors['ship-street1'] && <p id="ship-street1-error" className="form-error">{shippingErrors['ship-street1']}</p>}
+                  </div>
+                  <div>
+                    <input id="ship-city" name="city" type="text" className="form-input" placeholder="City *" aria-label="City" autoComplete="address-level2" value={shippingInfo.city}
+                      onChange={updateShipping('city')} {...shippingAria('city')} required />
+                    {shippingErrors['ship-city'] && <p id="ship-city-error" className="form-error">{shippingErrors['ship-city']}</p>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ flex: 1 }}>
+                      <input id="ship-state" name="state" type="text" className="form-input" placeholder="State *" aria-label="State or region" autoComplete="address-level1" value={shippingInfo.state}
+                        onChange={updateShipping('state')} {...shippingAria('state')} required />
+                      {shippingErrors['ship-state'] && <p id="ship-state-error" className="form-error">{shippingErrors['ship-state']}</p>}
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <input id="ship-postalCode" name="postalCode" type="text" className="form-input" placeholder="ZIP Code *" aria-label="ZIP or postal code" autoComplete="postal-code" value={shippingInfo.postalCode}
+                        onChange={updateShipping('postalCode')} {...shippingAria('postalCode')} required />
+                      {shippingErrors['ship-postalCode'] && <p id="ship-postalCode-error" className="form-error">{shippingErrors['ship-postalCode']}</p>}
+                    </div>
+                  </div>
+                  <div>
                   <select id="ship-country" name="country" className="form-input" aria-label="Country" autoComplete="country" value={shippingInfo.country}
-                    onChange={e => setShippingInfo({...shippingInfo, country: e.target.value})} required>
+                    onChange={updateShipping('country')} {...shippingAria('country')} required>
                     <option value="US">United States</option>
                     <option value="CA">Canada</option>
                     <option value="GB">United Kingdom</option>
@@ -625,8 +710,12 @@ const Cart = () => {
                     <option value="SG">Singapore</option>
                     <option value="BR">Brazil</option>
                   </select>
-                  <input id="ship-phone" name="phone" type="tel" className="form-input" placeholder="Phone" aria-label="Phone number" autoComplete="tel" value={shippingInfo.phone}
-                    onChange={e => setShippingInfo({...shippingInfo, phone: e.target.value})} />
+                    {shippingErrors['ship-country'] && <p id="ship-country-error" className="form-error">{shippingErrors['ship-country']}</p>}
+                  </div>
+                  <div>
+                    <input id="ship-phone" name="phone" type="tel" className="form-input" placeholder="Phone" aria-label="Phone number" autoComplete="tel" value={shippingInfo.phone}
+                      onChange={updateShipping('phone')} />
+                  </div>
                 </div>
 
                 <div className="glass-card" style={{ padding: 12, marginBottom: 'var(--td-space-md)' }}>
@@ -651,6 +740,7 @@ const Cart = () => {
                     <StripeCheckoutForm
                       items={cart}
                       shippingInfo={shippingInfo}
+                      validateBeforeSubmit={validateShipping}
                       totalAmount={serverTotalAmount != null ? formatPrice(serverTotalAmount, 'USD') : formatPrice(displayTotal, currency || 'USD')}
                       onSuccess={handleSuccess}
                       onCancel={() => setShowForm(false)}

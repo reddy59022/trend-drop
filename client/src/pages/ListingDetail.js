@@ -692,7 +692,6 @@ const ListingDetail = () => {
                 <button
                   className="btn btn-outline"
                   data-testid="try-on-button"
-                  aria-label="Try it on"
                   onClick={() => navigate('/virtual-try-on/' + id, { state: { from: '/listing/' + id } })}
                 >
                   <FaRulerCombined /> Try On

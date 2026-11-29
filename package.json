@@ -30,6 +30,7 @@
     "concurrently": "^10.0.4"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.49.1",
     "mongodb-memory-server": "^11.2.0"
   }

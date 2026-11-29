@@ -60,7 +60,7 @@ const renderNavbar = (theme) => {
 };
 
 const openPrefs = async () => {
-  fireEvent.click(screen.getByLabelText('Region & language preferences'));
+  fireEvent.click(screen.getByLabelText(/Region & language preferences/));
   await screen.findByText('Region & preferences');
 };
 
@@ -82,8 +82,8 @@ afterEach(() => {
 describe('Navbar top-right — auto-selected country + currency (IP geo)', () => {
   test('N1 displays the auto-detected country and currency in the top-right control', async () => {
     renderNavbar();
-    await waitFor(() => expect(screen.getByLabelText('Region & language preferences')).toHaveTextContent('GB'));
-    expect(screen.getByLabelText('Region & language preferences')).toHaveTextContent('GBP');
+    await waitFor(() => expect(screen.getByLabelText(/Region & language preferences/)).toHaveTextContent('GB'));
+    expect(screen.getByLabelText(/Region & language preferences/)).toHaveTextContent('GBP');
   });
 
   test('N2 the preferences panel shows the auto-selected currency as the active choice', async () => {
@@ -133,8 +133,8 @@ describe('Navbar top-right — auto-selected country + currency (IP geo)', () =>
     // ThemeContext falls back to USD exactly when the country is undetected
     // (savedPrefs.currency || 'USD'), so this models the real failed state.
     renderNavbar({ country: null, currency: 'USD' });
-    await waitFor(() => expect(screen.getByLabelText('Region & language preferences')).toHaveTextContent('—'));
-    expect(screen.getByLabelText('Region & language preferences')).toHaveTextContent('USD');
+    await waitFor(() => expect(screen.getByLabelText(/Region & language preferences/)).toHaveTextContent('—'));
+    expect(screen.getByLabelText(/Region & language preferences/)).toHaveTextContent('USD');
   });
 });
 
@@ -145,7 +145,7 @@ describe('Navbar preferences panel — one place for every locale control', () =
     // account menu. The consolidated design has exactly one preferences
     // trigger; the "Select …" labels belong to the fields inside the panel.
     expect(screen.queryAllByRole('button', { name: /select (country|currency|language)/i })).toHaveLength(0);
-    expect(screen.getAllByLabelText('Region & language preferences')).toHaveLength(1);
+    expect(screen.getAllByLabelText(/Region & language preferences/)).toHaveLength(1);
   });
 
   test('C2 one click reveals country, currency, language and theme in a single panel', async () => {
