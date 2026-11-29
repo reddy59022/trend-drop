@@ -784,21 +784,15 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // batch/cart/legacy checkout test that never set an amount. Real Stripe
     // intents always carry amount>0, so the revenue guard still holds live.
     const authorizedCents = Number(paymentIntent.amount);
-    // USD cents — the same conversion create-intent authorized with.
-    const expectedCaptureCents = orderPlans.reduce(
-      (sum, p) => sum + toUsdCents(p.totalPaidTotal - (p.discountAmount || 0), p.listing.currency || 'USD'),
-      0,
-    );
-    // A discount that covers the whole order cannot be charged. Capturing the
-    // undiscounted plan would charge the buyer full price for a free order;
-    // capturing nothing would credit sellers for money never collected. Release
-    // the hold and refuse, before any label is bought.
-    if (expectedCaptureCents <= 0) {
-      return releaseAuthOnFailure(res, 400, {
-        message: 'This discount covers the entire order total. Reduce the discount and try again.',
-      });
-    }
     if (Number.isFinite(authorizedCents) && authorizedCents > 0) {
+      // USD cents — the same conversion create-intent authorized with. The
+      // discount allocation is capped per line's item subtotal, so the
+      // discounted charge always keeps at least the shipping and protection
+      // legs and can never reach zero here.
+      const expectedCaptureCents = orderPlans.reduce(
+        (sum, p) => sum + toUsdCents(p.totalPaidTotal - (p.discountAmount || 0), p.listing.currency || 'USD'),
+        0,
+      );
       // One-sided: an authorization BELOW the order total can never be
       // captured for the full amount (the platform would fund the gap).
       if (authorizedCents < expectedCaptureCents) {

@@ -66,6 +66,18 @@ describe('line ledger — no leg can leave the line', () => {
     }
   });
 
+  test('caps every leg at the line and tolerates empty or negative input', () => {
+    expect(allocateLineLedger({ discountedSubtotal: 1, platformFee: 0.5, boostFee: 0.9 }))
+      .toEqual({ platformFee: 0.5, boostFee: 0.5, sellerEarnings: 0 });
+    expect(allocateLineLedger({ discountedSubtotal: 0.5, platformFee: 5, boostFee: 5 }))
+      .toEqual({ platformFee: 0.5, boostFee: 0, sellerEarnings: 0 });
+    expect(allocateLineLedger({})).toEqual({ platformFee: 0, boostFee: 0, sellerEarnings: 0 });
+    expect(allocateLineLedger({ discountedSubtotal: 10, platformFee: -1, boostFee: -1 }))
+      .toEqual({ platformFee: 0, boostFee: 0, sellerEarnings: 10 });
+    expect(allocateLineLedger({ discountedSubtotal: NaN, platformFee: NaN, boostFee: NaN }))
+      .toEqual({ platformFee: 0, boostFee: 0, sellerEarnings: 0 });
+  });
+
   test('the minimum platform fee never exceeds the item being sold', () => {
     // US minimum fee is 0.50; a 0.40 line used to record a 0.50 fee.
     const breakdown = calculatePaymentBreakdown(0.4, 'US', 'US', 0.5, 1);
