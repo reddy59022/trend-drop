@@ -8,11 +8,17 @@ const { auth, optionalAuth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 const { paginate } = require('../utils/pagination');
 const { isInternationalShippingEnabled } = require('../config/features');
+const {
+  normalizeCountry,
+  visibilityCountry,
+  withCountryVisibility,
+  marketScope,
+} = require('../utils/listingVisibility');
 const { hasActiveShopBoost, applyShopBoostToSeller } = require('../services/shopBoostService');
 const { parseAutoRespondBody, buildAutoRespondForCreate } = require('../services/autoRespondService');
 const { getWishlistUserIds, notifyWishlisters } = require('../services/wishlistAlerts');
 
-const LISTING_LIST_FIELDS = 'title price originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost';
+const LISTING_LIST_FIELDS = 'title price originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost shipsFrom';
 const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards
@@ -102,12 +108,17 @@ router.get('/', optionalAuth, async (req, res) => {
     else if (sort === 'popular') sortOption = { likesCount: -1 };
     else if (sort === 'newest') sortOption = { createdAt: -1 };
 
+    // Domestic-only market: the catalog is the viewer's own origin country.
+    // Applied to the FILTER (not post-fetch) so pagination totals/counts match
+    // exactly what is visible — every own-country listing, nothing foreign.
+    const country = await visibilityCountry(req);
+
     const result = await paginate(Listing, {
       page: pageNum,
       limit: limitNum,
       maxLimit: 50,
       sort: sortOption,
-      filter: query,
+      filter: withCountryVisibility(query, country),
       select: LISTING_LIST_FIELDS,
       populate: { path: 'seller', select: USER_PUBLIC_FIELDS },
       lean: true,
@@ -115,7 +126,7 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (Array.isArray(result.docs)) result.docs.forEach(markBoosted);
 
-    res.json({ listings: result.docs, ...result.pagination });
+    res.json({ listings: result.docs, ...result.pagination, marketScope: marketScope(country) });
   } catch (error) {
     console.error(error);
     if (error.name === 'ValidationError') {
@@ -194,19 +205,21 @@ router.get('/search', optionalAuth, async (req, res) => {
       ];
     }
 
+    const country = await visibilityCountry(req);
+
     const result = await paginate(Listing, {
       page: pageNum,
       limit: limitNum,
       maxLimit: 50,
       sort: { 'boost.priorityScore': -1, createdAt: -1 },
-      filter: query,
+      filter: withCountryVisibility(query, country),
       select: LISTING_LIST_FIELDS,
       populate: { path: 'seller', select: USER_PUBLIC_FIELDS },
       lean: true,
     });
 
     if (Array.isArray(result.docs)) result.docs.forEach(markBoosted);
-    res.json({ listings: result.docs, ...result.pagination });
+    res.json({ listings: result.docs, ...result.pagination, marketScope: marketScope(country) });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });
@@ -230,11 +243,14 @@ router.get('/user/:userId', optionalAuth, async (req, res) => {
     // admin) may see unpublished/paused listings.
     const isOwner = req.user && String(req.user._id) === String(req.params.userId);
     const isAdmin = req.user && req.user.role === 'admin';
-    const filter = { seller: req.params.userId, sold: false };
+    let filter = { seller: req.params.userId, sold: false };
     if (!isOwner && !isAdmin) {
       filter.status = 'active';
       filter.available = true;
       filter.quantity = { $gt: 0 };
+      // A domestic-only market also scopes public closets: a foreign seller's
+      // items are not discoverable from here.
+      filter = withCountryVisibility(filter, await visibilityCountry(req));
     }
 
     const listings = await Listing.find(filter)
@@ -412,21 +428,31 @@ router.get('/:id', optionalAuth, async (req, res) => {
     // by account deletion) must never be served again — they were previously
     // still publicly readable by id.
     const isOwner = req.user && listing.seller._id.toString() === req.user._id.toString();
+    const isAdmin = req.user && req.user.role === 'admin';
     if (listing.status === 'deleted' || (listing.status === 'draft' && !isOwner)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    const similar = await Listing.find({
+    // Domestic-only market: a foreign item is not viewable even by direct
+    // link, so a search result never exposes what checkout would refuse. The
+    // owner (their own closet) and admins keep full access.
+    const country = await visibilityCountry(req);
+    if (country && !isOwner && !isAdmin
+      && normalizeCountry(listing.shipsFrom) !== country) {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+
+    const similar = await Listing.find(withCountryVisibility({
       _id: { $ne: listing._id },
       category: listing.category,
       available: true,
       sold: false,
       status: 'active',
-    })
+    }, country))
       .populate('seller', 'name avatar')
       .limit(6);
 
-    res.json({ listing, similar });
+    res.json({ listing, similar, marketScope: marketScope(country) });
   } catch (error) {
     console.error(error);
     if (error.name === 'ValidationError') {

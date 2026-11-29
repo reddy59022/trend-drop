@@ -3,6 +3,7 @@ const router = express.Router();
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const { auth, optionalAuth } = require('../middleware/auth');
+const { visibilityCountry, withCountryVisibility } = require('../utils/listingVisibility');
 
 // GET /api/users/search - Search users
 router.get('/search', async (req, res) => {
@@ -74,13 +75,13 @@ router.get('/feed', auth, async (req, res) => {
 
     // Match the public closet: drafts and out-of-stock items are not catalog
     // content and must never appear in a followed-seller feed.
-    const feedFilter = {
+    const feedFilter = withCountryVisibility({
       seller: { $in: user.following },
       status: 'active',
       available: true,
       sold: false,
       quantity: { $gt: 0 },
-    };
+    }, await visibilityCountry(req));
 
     const listings = await Listing.find(feedFilter)
       .populate('seller', 'name avatar')
@@ -268,13 +269,13 @@ router.get('/:id/closet', async (req, res) => {
 
     // The public closet must show exactly what the profile count counts:
     // active, unsold, in-stock listings. Drafts previously leaked here.
-    const closetFilter = {
+    const closetFilter = withCountryVisibility({
       seller: req.params.id,
       status: 'active',
       sold: false,
       available: true,
       quantity: { $gt: 0 },
-    };
+    }, await visibilityCountry(req));
 
     const listings = await Listing.find(closetFilter)
       .populate('seller', 'name avatar')

@@ -3,12 +3,16 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
 const Offer = require('../models/Offer');
+const { visibilityCountry, withCountryMatch } = require('../utils/listingVisibility');
 
 // GET /api/search/brands - Get popular brands autocomplete
 router.get('/brands', async (req, res) => {
   try {
+    // Facets are counts of the catalog the viewer can actually see, so they
+    // take the same domestic-only scope as the listing endpoints.
+    const country = await visibilityCountry(req);
     const brands = await Listing.aggregate([
-      { $match: { available: true, sold: false, status: 'active' } },
+      { $match: withCountryMatch({ available: true, sold: false, status: 'active' }, country) },
       { $group: { _id: '$brand', count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 50 },
@@ -25,7 +29,10 @@ router.get('/brands', async (req, res) => {
 router.get('/colors', async (req, res) => {
   try {
     const { category } = req.query;
-    const match = { available: true, sold: false, status: 'active' };
+    const match = withCountryMatch(
+      { available: true, sold: false, status: 'active' },
+      await visibilityCountry(req),
+    );
     if (category) match.category = category;
     
     const colors = await Listing.aggregate([
@@ -46,7 +53,10 @@ router.get('/colors', async (req, res) => {
 router.get('/sizes', async (req, res) => {
   try {
     const { category } = req.query;
-    const match = { available: true, sold: false, status: 'active' };
+    const match = withCountryMatch(
+      { available: true, sold: false, status: 'active' },
+      await visibilityCountry(req),
+    );
     if (category) match.category = category;
     
     const sizes = await Listing.aggregate([

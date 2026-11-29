@@ -255,7 +255,12 @@ function detectCountry(req, opts = {}) {
     const ip = getRequestIp(req);
     const fromHeaders = getCountryFromHeaders(req);
     if (fromHeaders) {
-      if (ip) cacheIp(ip, fromHeaders.country);
+      // Cache only against a REAL public client IP. When the socket peer is the
+      // proxy itself (loopback/private) the IP is shared by every caller behind
+      // it, so caching header evidence under it would hand one visitor's
+      // country to all the others — and, in tests, leak a header country into
+      // later header-less requests.
+      if (ip && isPublicIp(ip)) cacheIp(ip, fromHeaders.country);
       return withHintAudit(req, { country: fromHeaders.country, source: fromHeaders.source, ip: ip || null }, opts);
     }
     const cached = ip ? getCachedIp(ip) : undefined;

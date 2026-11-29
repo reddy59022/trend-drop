@@ -83,10 +83,14 @@ const listingSchema = new mongoose.Schema({
     estimatedDays: { type: String, default: '3-5' },
     carrier: { type: String, default: '' },
   },
-  // Origin country (where item ships from)
+  // Origin country (where item ships from). Normalised so the domestic-only
+  // catalog filter compares one canonical form ('us' and 'US' are the same
+  // market) instead of silently hiding a seller's own-country listing.
   shipsFrom: {
     type: String,
     default: 'US',
+    uppercase: true,
+    trim: true,
   },
   // Payment breakdown (calculated on purchase)
   paymentBreakdown: {

@@ -185,5 +185,44 @@ describe('PG · Payment flow enforces the international-shipping flag', () => {
     const res = await createIntent(buyerToken, [{ listingId: l._id }], GB_ADDRESS);
     expect(res.status).toBe(200);
   });
+
+  test('PG.11 flag OFF: a photo-less listing still confirms with an empty order image', async () => {
+    // Order assembly must not assume every listing has a photo; a missing
+    // image is an empty string, never an undefined that breaks the receipt.
+    const l = await mkListing(sellerUS._id, 40, 'US', 'USD');
+    testListingIds.push(l._id);
+    await Listing.updateOne({ _id: l._id }, { $set: { images: [] } });
+    const pi = mockPi('succeeded');
+    const res = await confirmBatch(buyerToken, [{ listingId: l._id }], pi, US_ADDRESS);
+    expect(res.status).toBe(201);
+    expect(res.body.transactions).toHaveLength(1);
+  });
+
+  test('PG.10 flag OFF: a legacy row with no origin or profile country falls back to US', async () => {
+    // Listings written before shipsFrom existed, and sellers who never supplied
+    // a country, must not become unbuyable: both fall back to the platform
+    // default (US) that the schema and the UI already assume.
+    const legacySeller = await User.create({
+      name: 'PG Legacy Seller', email: mkEmail('legacy'), password: 'password123',
+      emailVerified: true, authProvider: 'email',
+      balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+      stats: { totalSales: 5, totalPurchases: 0, strikes: 0 },
+      createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),
+    });
+    testUserIds.push(legacySeller._id);
+    const l = await Listing.create({
+      seller: legacySeller._id, title: `PG legacy ${RUN}`, description: 'd',
+      price: 25, originalPrice: 30, category: 'Men', condition: 'New with tags',
+      size: 'M', brand: 'PG', color: 'Black', quantity: 2,
+      available: true, sold: false, status: 'active', shipsFrom: '',
+      currency: 'USD', shipping: { domestic: true, international: false },
+      weight: 0.5, weightUnit: 'kg',
+    });
+    testListingIds.push(l._id);
+
+    const res = await createIntent(buyerToken, [{ listingId: l._id }], US_ADDRESS);
+    expect(res.status).toBe(200);
+    expect(res.body.paymentIntentId).toBeTruthy();
+  });
 });
 

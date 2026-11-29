@@ -249,7 +249,7 @@ router.post('/create-intent', auth, async (req, res) => {
       }
 
       const seller = await User.findById(listing.seller);
-      const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+      const sellerCountry = listing.shipsFrom || seller?.country || 'US';
       const toCountry = buyerCountry || shippingAddress?.country || req.user.country || 'US';
 
       // Feature 2 — international-shipping gate: when the flag is disabled,
@@ -606,7 +606,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
       }
 
       const seller = await User.findById(listing.seller);
-      const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+      const sellerCountry = listing.shipsFrom || seller?.country || 'US';
       const toCountry = shippingAddress?.country || req.user.country || 'US';
 
       // Feature 2 — international-shipping gate (defense-in-depth parity with
@@ -1448,7 +1448,7 @@ router.post('/confirm', auth, async (req, res) => {
     }
 
     const seller = await User.findById(listing.seller);
-    const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+    const sellerCountry = listing.shipsFrom || seller?.country || 'US';
     const toCountry = shippingAddress?.country || req.user.country || 'US';
 
     // Feature 2 — international-shipping gate (parity with create-intent and

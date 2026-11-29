@@ -4,6 +4,7 @@ const SavedSearch = require('../models/SavedSearch');
 const Listing = require('../models/Listing');
 const { auth } = require('../middleware/auth');
 const { escapeRegex } = require('../utils/validators');
+const { visibilityCountry, withCountryVisibility } = require('../utils/listingVisibility');
 
 const NOTIFY_FREQUENCIES = ['instant', 'daily', 'weekly', 'never'];
 
@@ -146,7 +147,8 @@ router.get('/:id/results', auth, async (req, res) => {
     // likesCount (what the catalog and closet sort on).
     else if (filters.sort === 'popular') sortOption = { likesCount: -1 };
 
-    const listings = await Listing.find(query)
+    // Saved-search results obey the same domestic-only scope as live search.
+    const listings = await Listing.find(withCountryVisibility(query, await visibilityCountry(req)))
       .populate('seller', 'name avatar')
       .sort(sortOption)
       .limit(50)

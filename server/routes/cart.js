@@ -354,7 +354,9 @@ router.post('/checkout', auth, async (req, res) => {
       const l = await Listing.findById(item.listing._id || item.listing);
       if (!l) continue;
       const s = await User.findById(l.seller).select('country');
-      const sellerCountry = s?.country || l.shipsFrom || 'US';
+      // Origin country first, matching catalog visibility and the other
+      // checkout gates; profile country is the legacy fallback.
+      const sellerCountry = l.shipsFrom || s?.country || 'US';
       if (!isInternationalAllowed(sellerCountry, toCountry)) {
         return res.status(400).json({
           supported: false,

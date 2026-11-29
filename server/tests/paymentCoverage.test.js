@@ -142,6 +142,23 @@ describe('public payment endpoints', () => {
     expect(res.body.testMode).toBe(false);
   });
 
+  test('test mode is detected from the secret key when the public key is live', async () => {
+    // The sandbox hint must not depend on which key prefix is inspected: a
+    // deployment whose secret key is a TEST key never moves real money.
+    const previousSecret = process.env.STRIPE_SECRET_KEY;
+    process.env.STRIPE_PUBLISHABLE_KEY = ['pk', 'live', 'probe_mode_key'].join('_');
+    process.env.STRIPE_SECRET_KEY = 'sk_test_probe_mode_key';
+    try {
+      const res = await request(app).get('/api/payments/publishable-key');
+      expect(res.status).toBe(200);
+      expect(res.body.configured).toBe(true);
+      expect(res.body.testMode).toBe(true);
+    } finally {
+      if (previousSecret === undefined) delete process.env.STRIPE_SECRET_KEY;
+      else process.env.STRIPE_SECRET_KEY = previousSecret;
+    }
+  });
+
   test('publishable-key rejects placeholder keys and accepts real keys', async () => {
     process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_CHANGE_ME_123';
     const placeholder = await request(app).get('/api/payments/publishable-key');
@@ -159,6 +176,21 @@ describe('public payment endpoints', () => {
     const sandbox = await request(app).get('/api/payments/publishable-key');
     expect(sandbox.body.configured).toBe(true);
     expect(sandbox.body.testMode).toBe(true);
+  });
+
+  test('breakdown falls back to the US commission table for blank or missing countries', async () => {
+    // A quote must never crash on an omitted or whitespace-only country: the
+    // platform default (US) is used, which is also what the UI assumes.
+    const missing = await request(app).post('/api/payments/breakdown').send({ itemPrice: 25 });
+    expect(missing.status).toBe(200);
+    expect(missing.body.toCountry).toBe('US');
+    expect(missing.body.fromCountry).toBe('US');
+    expect(missing.body.buyerCurrency).toBe('USD');
+
+    const blank = await request(app).post('/api/payments/breakdown')
+      .send({ itemPrice: 25, fromCountry: '   ', toCountry: '' });
+    expect(blank.status).toBe(200);
+    expect(blank.body).toEqual(missing.body);
   });
 
   test('status reports mock mode with and without configured keys', async () => {
@@ -353,6 +385,21 @@ describe('create-intent validation branches', () => {
       global.__mockPaymentIntents[res.body.paymentIntentId] &&
         delete global.__mockPaymentIntents[res.body.paymentIntentId];
       void offer;
+    });
+
+    test('a legacy accepted offer without acceptedPrice falls back to its amount', async () => {
+      // Offers accepted before acceptedPrice existed carry only `amount`; the
+      // contract must stay honoured instead of authorizing a null price.
+      const offer = await acceptedOffer(buyer.user, seller.user, listing, 80, {
+        acceptedPrice: undefined, counterAmount: undefined,
+      });
+      const res = await runCreateIntent(buyer, validBuy(listing, 1, {
+        offerId: offer._id.toString(), negotiatedPrice: 80,
+      }));
+      expect(res.status).toBe(200);
+      expect(res.body.items[0].isNegotiated).toBe(true);
+      global.__mockPaymentIntents[res.body.paymentIntentId] &&
+        delete global.__mockPaymentIntents[res.body.paymentIntentId];
     });
   });
 

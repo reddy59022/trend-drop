@@ -125,6 +125,22 @@ describe('live-stripe guardrails on /api/payments/test-confirm', () => {
     expect(res.body.message).toMatch(/confirm failed/i);
   });
 
+  test('test-confirm refuses an intent above the $500 automation cap', async () => {
+    // The endpoint exists for automation, not for large-value purchases: the
+    // cap must fail closed even for the owner of the intent.
+    config.__stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({
+      id: 'pi_cap_probe', status: 'requires_payment_method', amount: 60000,
+      currency: 'usd', metadata: { buyerId: buyer.user._id.toString() },
+    });
+    const res = await request(app)
+      .post('/api/payments/test-confirm')
+      .set(authHeader())
+      .send({ paymentIntentId: 'pi_cap_probe' });
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/cap exceeded/i);
+    expect(config.__stripeMock.paymentIntents.confirm).not.toHaveBeenCalled();
+  });
+
   test('already-confirmable stripe intent is returned without confirmation', async () => {
     config.__stripeMock.paymentIntents.retrieve.mockResolvedValueOnce({
       id: 'pi_already', status: 'requires_capture', amount: 25000,
