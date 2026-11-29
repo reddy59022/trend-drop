@@ -246,6 +246,11 @@
     --td-text-tertiary: #8C8AB8;
     --td-text-tertiary-rgb: 140, 138, 184;
     --td-text-inverse: #08081A;
+    /* Brand violet is a fill colour: as text on #08081A it measures 3.49:1,
+       so brand-coloured text uses the lighter tint in dark (6.0:1 on the
+       surface, 4.9:1 on the tertiary card). Filled controls keep
+       --td-primary so their ink/white labels stay legible. */
+    --td-text-link: #9D74FF;
 
     --td-border: #24244A;
     --td-border-light: #14142B;
@@ -294,6 +299,9 @@
   --td-text-tertiary: #8C8AB8;
   --td-text-tertiary-rgb: 140, 138, 184;
   --td-text-inverse: #08081A;
+  /* See the media-query block: brand-coloured text needs the lighter tint
+     in dark, because #6C3BFF is 3.49:1 on the dark surface. */
+  --td-text-link: #9D74FF;
   --td-border: #24244A;
   --td-border-light: #14142B;
   --td-shadow-sm: 0 1px 3px rgba(0,0,0,0.35);
@@ -339,6 +347,9 @@
      failed AA. #62628A is 5.77:1 on white and 4.84:1 on #EDE9FA. */
   --td-text-tertiary: #62628A;
   --td-text-inverse: #FFFFFF;
+  /* Re-declared so a dark OS theme cannot hand an explicitly light app the
+     lightened dark-tint link colour, which is too faint on white. */
+  --td-text-link: #6C3BFF;
   --td-border: #E3DEF6;
   --td-border-light: #F1EEFC;
   --td-shadow-sm: 0 1px 3px rgba(13,13,36,0.06);

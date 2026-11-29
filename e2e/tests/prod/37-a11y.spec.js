@@ -21,6 +21,13 @@ const { makeApi, expect, IS_PROD } = require('./helpers');
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 
 async function audit(page, label) {
+  // The gate runs in both themes (projects `inmem-e2e` and `a11y-dark`), and a
+  // failure is only meaningful if the page really rendered in the project's
+  // theme — so assert that first, then name the theme in the message.
+  const theme = test.info().project.use.colorScheme === 'dark' ? 'dark' : 'light';
+  const rendered = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+  expect(rendered, `${label} must render in the ${theme} theme`).toBe(theme);
+
   const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   const detail = violations
     .map((v) => [
@@ -28,7 +35,7 @@ async function audit(page, label) {
       ...v.nodes.slice(0, 4).map((n) => `    ${n.target.join(' ')} :: ${(n.failureSummary || '').split('\n').slice(0, 2).join(' ')}`),
     ].join('\n'))
     .join('\n');
-  expect(violations, `Accessibility violations on ${label}:\n${detail}`).toEqual([]);
+  expect(violations, `Accessibility violations on ${label} [${theme}]:\n${detail}`).toEqual([]);
 }
 
 // The client reads the JWT from localStorage at boot, so seeding it before the

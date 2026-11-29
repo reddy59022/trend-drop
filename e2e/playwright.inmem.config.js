@@ -49,5 +49,17 @@ module.exports = defineConfig({
     navigationTimeout: 30_000,
   },
 
-  projects: [{ name: 'inmem-e2e', use: { browserName: 'chromium' } }],
+  projects: [
+    { name: 'inmem-e2e', use: { browserName: 'chromium' } },
+    // The accessibility gate runs a second time in the dark theme. The theme
+    // has its own token values, so a colour that passes on white can still
+    // fail on #08081A; the app picks dark from prefers-color-scheme when no
+    // theme is saved, so colorScheme alone switches it. Only the axe spec runs
+    // here — the rest of the suite is theme-independent.
+    {
+      name: 'a11y-dark',
+      testMatch: /37-a11y\.spec\.js/,
+      use: { browserName: 'chromium', colorScheme: 'dark' },
+    },
+  ],
 });

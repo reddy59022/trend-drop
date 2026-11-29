@@ -1049,8 +1049,10 @@
   object-fit: cover;
 }
 
+/* Brand-coloured text, not a filled control: --td-text-link carries the
+   theme's text-safe violet (dark needs the lighter tint to clear AA). */
 .offer-listing-price {
-  color: var(--td-primary);
+  color: var(--td-text-link);
   font-weight: 700;
   margin-top: var(--td-space-xs);
   font-size: var(--td-text-lg);

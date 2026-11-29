@@ -73,3 +73,40 @@ describe('--td-text-tertiary meets WCAG AA for small text', () => {
     expect(rgb[1]).toEqual(hexToRgb(darkTertiary));
   });
 });
+
+/**
+ * Contrast regression for --td-text-link.
+ *
+ * Brand text used to paint --td-primary (#6C3BFF) directly, which is 3.49:1
+ * on the dark surface — the dark-theme axe gate caught the offer dialog's
+ * price that way. --td-text-link carries the theme's text-safe violet; fills
+ * still use --td-primary. Declarations appear in order: :root (light),
+ * prefers-color-scheme dark, [data-theme="dark"], [data-theme="light"].
+ */
+const linkValues = [...css.matchAll(/--td-text-link:\s*(#[0-9A-Fa-f]{6})/g)].map((m) => m[1].toUpperCase());
+
+const meetsAA = (fg, surface) => contrast(fg, surface) >= 4.5;
+
+describe('--td-text-link meets WCAG AA in both themes', () => {
+  test('is declared for the base theme and both forced themes', () => {
+    expect(linkValues).toHaveLength(4);
+    expect(linkValues[2]).toBe(linkValues[1]); // forced dark matches the media query
+    expect(linkValues[3]).toBe(linkValues[0]); // forced light restores the light value
+  });
+
+  test('light value is at least 4.5:1 on every light surface', () => {
+    Object.entries(LIGHT_SURFACES).forEach(([name, surface]) => {
+      expect({ name, ratio: contrast(linkValues[0], surface) })
+        .toEqual({ name, ratio: expect.any(Number) });
+      expect(meetsAA(linkValues[0], surface)).toBe(true);
+    });
+  });
+
+  test('dark value is at least 4.5:1 on every dark surface', () => {
+    Object.entries(DARK_SURFACES).forEach(([name, surface]) => {
+      expect({ name, ratio: contrast(linkValues[1], surface) })
+        .toEqual({ name, ratio: expect.any(Number) });
+      expect(meetsAA(linkValues[1], surface)).toBe(true);
+    });
+  });
+});
