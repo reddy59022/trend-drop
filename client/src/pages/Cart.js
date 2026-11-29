@@ -3,14 +3,15 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Elements } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
 import { useCart } from '../context/CartContext';
+import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { toast } from 'react-toastify';
-import api, { validatePromo, applyBundleDiscount } from '../services/api';
+import api, { validatePromo, applyBundleDiscount, createGuestIntent, createGuestOrder } from '../services/api';
 import { formatPrice, convertAmount, listingImage } from '../utils/helpers';
 import { calculateBuyerLine } from '../services/revenueRules';
 import StripeCheckoutForm from '../components/StripeCheckoutForm';
 import FormErrorSummary from '../components/FormErrorSummary';
-import { FaTrash, FaMinus, FaPlus, FaShoppingBag, FaArrowLeft, FaShieldAlt, FaTruck, FaCreditCard, FaSpinner, FaTag, FaBoxes } from 'react-icons/fa';
+import { FaTrash, FaMinus, FaPlus, FaShoppingBag, FaArrowLeft, FaShieldAlt, FaTruck, FaCreditCard, FaSpinner, FaTag, FaBoxes, FaCheckCircle } from 'react-icons/fa';
 
 // Keep the client summary aligned with create-intent/confirm-batch: item and
 // protection fees scale with quantity, but shipping is one combined-weight
@@ -33,6 +34,7 @@ const shippingErrorId = (name) => `ship-${name}-error`;
 const Cart = () => {
   const navigate = useNavigate();
   const { cart, removeFromCart, updateQuantity, clearCart } = useCart();
+  const { user } = useAuth();
   const { currency } = useTheme();
   const [stripePromise, setStripePromise] = useState(null);
   const stripePromiseRef = useRef(null);
@@ -65,6 +67,12 @@ const Cart = () => {
   // Bundle discount state
   const [bundleDiscounts, setBundleDiscounts] = useState([]);
   const [bundleDiscount, setBundleDiscount] = useState(0);
+  // Guest checkout (no account): the guest route buys one unit of one
+  // listing, so the form is only offered for a single-unit bag.
+  const [guestMode, setGuestMode] = useState(false);
+  const [guestEmail, setGuestEmail] = useState('');
+  const [guestEmailError, setGuestEmailError] = useState('');
+  const [guestOrder, setGuestOrder] = useState(null);
 
   // Checkout form errors. Every required field is validated on submit and
   // linked to its message with aria-describedby, and one announced summary
@@ -321,6 +329,120 @@ const Cart = () => {
     }
   };
 
+  // ===== Guest checkout =====
+  const guestEligible = cart.length === 1 && normalizeQuantity(cart[0].quantity) === 1;
+
+  const validateGuestShipping = () => {
+    const shippingOk = validateShipping();
+    const email = guestEmail.trim();
+    let message = '';
+    if (!email) message = 'Enter your email so we can send your receipt';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) message = 'Enter a valid email address';
+    setGuestEmailError(message);
+    if (message) {
+      // Same contract as the shipping summary: send the buyer to the field
+      // that needs them instead of leaving focus on the Pay button.
+      setTimeout(() => document.getElementById('guest-email')?.focus(), 0);
+    }
+    return shippingOk && !message;
+  };
+
+  const handleGuestStart = async () => {
+    if (!guestEligible || cart.length === 0) return;
+    setPaymentLoading(true);
+    try {
+      const res = await api.get(`/listings/${cart[0].listingId}`);
+      const listing = res.data.listing;
+      if (!listing || !listing.available || listing.sold || listing.quantity < 1) {
+        toast.error(`"${listing?.title || 'This item'}" is no longer available`);
+        setPaymentLoading(false);
+        return;
+      }
+    } catch (error) {
+      toast.error('Failed to verify item availability');
+      setPaymentLoading(false);
+      return;
+    }
+    const activeStripePromise = stripePromise || stripePromiseRef.current;
+    if (!activeStripePromise) {
+      toast.error('Payment system not loaded. Please refresh the page.');
+      setPaymentLoading(false);
+      return;
+    }
+    if (!stripePromise) {
+      try {
+        await activeStripePromise;
+        setStripePromise(activeStripePromise);
+      } catch {
+        toast.error('Payment system not loaded. Please refresh the page.');
+        setPaymentLoading(false);
+        return;
+      }
+    }
+    setPaymentLoading(false);
+    setGuestMode(true);
+    setShowForm(true);
+  };
+
+  const handleGuestSuccess = async (paymentMethod) => {
+    const item = cart[0];
+    if (!item) return false;
+    try {
+      const stripe = await stripePromise;
+      if (!stripe) throw new Error('Stripe not loaded');
+      const buyerEmail = guestEmail.trim().toLowerCase();
+
+      // Authorize from the FINAL address so the hold equals what the guest
+      // route charges; both amounts are computed by the server.
+      const intentRes = await createGuestIntent({
+        listingId: item.listingId,
+        buyerEmail,
+        shippingAddress: shippingInfo,
+        buyerCountry: shippingInfo.country || 'US',
+      });
+      const { clientSecret, paymentIntentId: intentId, amount } = intentRes.data;
+      if (amount != null) setServerTotalAmount(amount);
+
+      let { error: confirmError, paymentIntent } = await stripe.confirmCardPayment(clientSecret, {
+        payment_method: paymentMethod.id,
+      });
+      // Manual capture: a successful authorization resolves as
+      // requires_capture, and 3DS resolves as requires_action first.
+      let attempts = 0;
+      while (!confirmError && paymentIntent?.status === 'requires_action' && attempts < 5) {
+        const { error: actionError, paymentIntent: updatedPi } = await stripe.handleCardAction(clientSecret);
+        confirmError = actionError || null;
+        if (updatedPi) paymentIntent = updatedPi;
+        attempts += 1;
+      }
+      if (confirmError) throw new Error(confirmError.message);
+      if (!['succeeded', 'requires_capture'].includes(paymentIntent?.status)) {
+        throw new Error(`Payment status: ${paymentIntent?.status}`);
+      }
+
+      const orderRes = await createGuestOrder({
+        paymentIntentId: intentId,
+        listingId: item.listingId,
+        buyerEmail,
+        buyerName: shippingInfo.fullName,
+        buyerPhone: shippingInfo.phone,
+        shippingAddress: shippingInfo,
+        buyerCountry: shippingInfo.country || 'US',
+      });
+      const orderId = orderRes.data?._id || orderRes.data?.transaction?._id || '';
+      setGuestOrder({ email: buyerEmail, orderId });
+      setGuestMode(false);
+      setShowForm(false);
+      clearCart();
+      toast.success('Order placed. Your receipt is on its way.');
+      return true;
+    } catch (error) {
+      console.error('Guest checkout error:', error);
+      toast.error(error.response?.data?.message || error.message || 'Failed to place order');
+      return false;
+    }
+  };
+
   const [itemBreakdowns, setItemBreakdowns] = useState({});
 
   // Keyed to the cart contents, matching the effect that calls it below, so the
@@ -458,7 +580,22 @@ const Cart = () => {
         <FaShoppingBag /> Your Bag ({cart.length})
       </h1>
 
-      {cart.length === 0 ? (
+      {guestOrder ? (
+        <div className="glass-card" role="status" style={{ padding: 'var(--td-space-xl)', textAlign: 'center', maxWidth: 520, margin: '0 auto' }}>
+          <FaCheckCircle size={40} color="var(--td-success)" aria-hidden="true" />
+          <h2 style={{ marginTop: 12 }}>Order confirmed</h2>
+          <p style={{ color: 'var(--td-text-secondary)', marginTop: 8 }}>
+            Your receipt and tracking updates are on their way to <strong>{guestOrder.email}</strong>.
+          </p>
+          {guestOrder.orderId && (
+            <p style={{ fontSize: 13, color: 'var(--td-text-tertiary)', marginTop: 8 }}>
+              Order reference: <code>{guestOrder.orderId}</code>
+            </p>
+          )}
+          <Link to="/register" className="btn btn-primary btn-block" style={{ marginTop: 'var(--td-space-lg)' }}>Create an account to track this order</Link>
+          <Link to="/search" className="btn btn-outline btn-block" style={{ marginTop: 8 }}>Continue shopping</Link>
+        </div>
+      ) : cart.length === 0 ? (
         <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
           <div className="empty-state-icon"><FaShoppingBag aria-hidden="true" /></div>
           <h2>Your bag is empty</h2>
@@ -538,8 +675,10 @@ const Cart = () => {
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', position: 'sticky', top: 'calc(var(--td-nav-height) + var(--td-space-lg))' }}>
             <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Order Summary</h3>
             
-            {/* Promo Code Section */}
-            {!showForm && (
+            {/* Promo Code Section — account checkout only: the guest route
+                does not accept a promo code, so offering one here would
+                silently charge full price. */}
+            {!showForm && user && (
               <div style={{ marginBottom: 'var(--td-space-md)' }}>
                 {!appliedPromo ? (
                   <div style={{ display: 'flex', gap: 8 }}>
@@ -636,9 +775,26 @@ const Cart = () => {
             )}
 
             {!showForm ? (
-              <button className="btn btn-primary btn-block btn-lg" onClick={handleCheckout} disabled={cart.length === 0 || paymentLoading}>
-                {paymentLoading ? <><FaSpinner className="spinner-sm" /> Checking...</> : <><FaCreditCard /> Proceed to Checkout</>}
-              </button>
+              user ? (
+                <button className="btn btn-primary btn-block btn-lg" onClick={handleCheckout} disabled={cart.length === 0 || paymentLoading}>
+                  {paymentLoading ? <><FaSpinner className="spinner-sm" /> Checking...</> : <><FaCreditCard /> Proceed to Checkout</>}
+                </button>
+              ) : (
+                <div>
+                  {guestEligible ? (
+                    <button className="btn btn-primary btn-block btn-lg" onClick={handleGuestStart} disabled={paymentLoading}>
+                      {paymentLoading ? <><FaSpinner className="spinner-sm" /> Checking...</> : <><FaCreditCard /> Checkout as guest</>}
+                    </button>
+                  ) : (
+                    <p role="status" style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 10 }}>
+                      Guest checkout buys one item at a time. <Link to="/login" state={{ from: '/cart' }}>Sign in</Link> to buy your whole bag.
+                    </p>
+                  )}
+                  <p style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 10, textAlign: 'center' }}>
+                    <Link to="/login" state={{ from: '/cart' }}>Sign in</Link> or <Link to="/register">create an account</Link> for saved addresses and order history.
+                  </p>
+                </div>
+              )
             ) : (
               <div style={{ animation: 'fadeInUp 0.3s ease-out' }}>
                 {stripeTestMode && (
@@ -667,6 +823,32 @@ const Cart = () => {
                   errors={shippingErrorList}
                   summaryRef={shippingSummaryRef}
                 />
+                {guestMode && (
+                  <div style={{ marginBottom: 'var(--td-space-md)' }}>
+                    <label htmlFor="guest-email" style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Email address *</label>
+                    <input
+                      id="guest-email"
+                      name="email"
+                      type="email"
+                      inputMode="email"
+                      autoComplete="email"
+                      className="form-input"
+                      placeholder="you@example.com"
+                      value={guestEmail}
+                      onChange={(event) => {
+                        setGuestEmail(event.target.value);
+                        if (guestEmailError) setGuestEmailError('');
+                      }}
+                      aria-invalid={guestEmailError ? 'true' : undefined}
+                      aria-describedby={guestEmailError ? 'guest-email-error' : 'guest-email-hint'}
+                      required
+                    />
+                    <p id="guest-email-hint" style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 4 }}>
+                      We send your receipt and tracking updates here. No account needed.
+                    </p>
+                    {guestEmailError && <p id="guest-email-error" role="alert" className="form-error">{guestEmailError}</p>}
+                  </div>
+                )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 'var(--td-space-md)' }}>
                   <div>
                     <input id="ship-fullName" name="fullName" type="text" className="form-input" placeholder="Full Name *" aria-label="Full name" autoComplete="name" value={shippingInfo.fullName}
@@ -738,12 +920,17 @@ const Cart = () => {
                 {stripePromise ? (
                   <Elements stripe={stripePromise}>
                     <StripeCheckoutForm
+                      key={guestMode ? 'guest' : 'account'}
                       items={cart}
                       shippingInfo={shippingInfo}
-                      validateBeforeSubmit={validateShipping}
+                      validateBeforeSubmit={guestMode ? validateGuestShipping : validateShipping}
                       totalAmount={serverTotalAmount != null ? formatPrice(serverTotalAmount, 'USD') : formatPrice(displayTotal, currency || 'USD')}
-                      onSuccess={handleSuccess}
-                      onCancel={() => setShowForm(false)}
+                      onSuccess={guestMode ? handleGuestSuccess : handleSuccess}
+                      onCancel={() => {
+                        setShowForm(false);
+                        setGuestMode(false);
+                        setGuestEmailError('');
+                      }}
                     />
                   </Elements>
                 ) : (

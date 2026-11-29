@@ -258,7 +258,10 @@ function App() {
                 <Route path="/price-suggestion" element={<ProtectedRoute><PriceSuggestionPage /></ProtectedRoute>} />
                 <Route path="/wishlist" element={<ProtectedRoute><Wishlist /></ProtectedRoute>} />
                 <Route path="/messages" element={<ProtectedRoute><Messages /></ProtectedRoute>} />
-                <Route path="/cart" element={<ProtectedRoute><CartPage /></ProtectedRoute>} />
+                {/* The bag itself is local state, so a signed-out visitor must
+                    be able to open it and check out as a guest. The page
+                    gates its own account-only actions. */}
+                <Route path="/cart" element={<CartPage />} />
                 <Route path="/seller-dashboard" element={<ProtectedRoute><SellerDashboard /></ProtectedRoute>} />
                 <Route path="/seller/onboarding" element={<ProtectedRoute><SellerOnboarding /></ProtectedRoute>} />
                 <Route path="/seller/analytics" element={<ProtectedRoute><SellerAnalytics /></ProtectedRoute>} />

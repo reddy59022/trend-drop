@@ -10,6 +10,7 @@ const fs = require('fs');
 const mongoose = require('mongoose');
 const { render: renderMetrics } = require('./utils/metrics');
 const { assertProductionLegalConfig } = require('./config/legal');
+const { createGuestIntentLimiter } = require('./middleware/guestIntentRateLimit');
 assertProductionLegalConfig();
 // Load environment variables from .env ONLY in non-production, non-test environments.
 // This prevents the local development NODE_ENV=development setting from overriding
@@ -90,6 +91,11 @@ if (process.env.NODE_ENV !== 'test' && !process.env.DISABLE_RATE_LIMIT) {
   app.use('/api/auth/forgot-password', authLimiter);
   app.use('/api/auth/resend-verification', authLimiter);
 }
+
+// Public card-authorization endpoint: no account required and one provider
+// call per request. It gets its own small per-IP budget on top of the global
+// API cap, because a scripted burst would otherwise mint unlimited holds.
+app.use('/api/payments/guest-intent', createGuestIntentLimiter());
 
 // Performance: Gzip compression (reduces response size by ~70%)
 app.use(compression({

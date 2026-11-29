@@ -51,8 +51,16 @@ test.describe('Auth flows', () => {
   });
 
   test('Protected route redirects anonymous user to login', async ({ page }) => {
-    await page.goto('/cart');
+    await page.goto('/wishlist');
     await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
+  });
+
+  test('The bag is reachable while signed out and offers guest checkout', async ({ page }) => {
+    // The bag is local state; a guest must be able to open it and buy without
+    // creating an account, so /cart is no longer behind ProtectedRoute.
+    await page.goto('/cart');
+    await expect(page).toHaveURL(/\/cart/, { timeout: 15_000 });
+    await expect(page.getByText(/Your bag is empty/i)).toBeVisible({ timeout: 15_000 });
   });
 
   test('Logout returns to anonymous state', async ({ page }) => {

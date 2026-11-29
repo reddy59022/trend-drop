@@ -82,16 +82,28 @@ api.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    // Remember whether this request carried a session. A 401 on a tokenless
+    // request is an authorization answer for a guest (for example the cart or
+    // wishlist endpoints), not an expired session, and must not bounce the
+    // visitor to /login — that made guest checkout unreachable.
+    config.__tdHadToken = Boolean(token);
     return config;
   },
   (error) => Promise.reject(error)
+);
+
+// A 401 means "your session ended" only when this request actually carried a
+// session. Guests get legitimate 401s from account endpoints and must stay on
+// the page (see the cart's guest checkout).
+export const isSessionExpired = (error) => (
+  error?.response?.status === 401 && Boolean(error?.config?.__tdHadToken)
 );
 
 // Response interceptor for error handling
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (isSessionExpired(error)) {
       removeToken();
       // Broadcast so React (AuthContext) can clear state and reroute.
       window.dispatchEvent(new Event('auth-unauthorized'));
@@ -179,6 +191,11 @@ export const getCommissionInfo = () => api.get('/payouts/commission-info');
 
 // Payments (Stripe + RevenueCat)
 export const createPaymentIntent = (data) => api.post('/payments/create-intent', data);
+// Guest checkout: these two are the only money calls a signed-out buyer makes.
+// They deliberately do not need a token (the server prices and binds the
+// authorization to the guest email).
+export const createGuestIntent = (data) => api.post('/payments/guest-intent', data);
+export const createGuestOrder = (data) => api.post('/transactions/guest', data);
 export const confirmPayment = (data) => api.post('/payments/confirm', data);
 export const getPaymentBreakdown = (data) => api.post('/payments/breakdown', data);
 export const getCommissions = () => api.get('/payments/commissions');
