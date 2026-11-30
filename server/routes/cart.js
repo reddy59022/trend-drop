@@ -265,6 +265,23 @@ router.post('/checkout', auth, async (req, res) => {
     const { paymentIntentId } = req.body;
     const shippingAddress = req.body.shippingAddress || req.user.shippingAddress || {};
 
+    // ACCOUNT CREDIT: this legacy route silently ignored creditAmount, so a
+    // client that sent it got the FULL total authorized/captured on the card
+    // and no credit spent — a surprise charge. Credit is applied by
+    // /api/payments/confirm-batch, which owns the balance debit, the reduced
+    // capture and the ledger fields. Refuse it loudly here instead.
+    const rawCredit = req.body.creditAmount;
+    if (rawCredit !== undefined && rawCredit !== null && rawCredit !== ''
+      && (!Number.isFinite(Number(rawCredit)) || Number(rawCredit) < 0)) {
+      return res.status(400).json({ message: 'creditAmount must be zero or a positive number' });
+    }
+    if (Number(rawCredit) > 0) {
+      return res.status(400).json({
+        code: 'ACCOUNT_CREDIT_UNSUPPORTED',
+        message: 'Account credit is not supported on the legacy cart checkout route. Use /api/payments/confirm-batch (the cart checkout page) to pay with credit.',
+      });
+    }
+
     // ============================================================
     // PAYMENT GATE (Bug B2): a cart must never be fulfilled without a real,
     // authorized payment. Before this gate the endpoint created transactions,

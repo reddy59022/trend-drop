@@ -391,3 +391,167 @@ describe('account credit at checkout', () => {
     expect(global.__mockPaymentIntents[pi].status).toBe('canceled');
   });
 });
+
+describe('card-free full-credit checkout', () => {
+  const creditIntent = async (token, listing, creditAmount) => {
+    const intent = await request(app).post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [{ listingId: String(listing._id), quantity: 1 }],
+        shippingAddress: SHIPPING,
+        buyerCountry: 'US',
+        creditAmount,
+      });
+    if (intent.body?.paymentIntentId) intents.push(intent.body.paymentIntentId);
+    return intent;
+  };
+
+  test('create-intent marks a fully credit-funded order as card-free', async () => {
+    const { token } = await makeBuyer(500);
+    const listing = await makeListing(50);
+    const intent = await creditIntent(token, listing, 500);
+
+    expect(intent.status).toBe(200);
+    expect(intent.body.creditOnly).toBe(true);
+    expect(intent.body.status).toBe('requires_payment_method');
+    expect(global.__mockPaymentIntents[intent.body.paymentIntentId].metadata.creditOnly).toBe('true');
+  });
+
+  test('create-intent rejects an invalid creditAmount', async () => {
+    const { token } = await makeBuyer(100);
+    const listing = await makeListing(20);
+    const res = await request(app).post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        items: [{ listingId: String(listing._id), quantity: 1 }],
+        shippingAddress: SHIPPING,
+        creditAmount: -5,
+      });
+
+    expect(res.status).toBe(400);
+    expect(String(res.body.message)).toMatch(/creditAmount/);
+  });
+
+  test('create-intent keeps card entry when credit only covers part of the order', async () => {
+    const { token } = await makeBuyer(500);
+    const listing = await makeListing(50);
+    const intent = await creditIntent(token, listing, 5);
+
+    expect(intent.status).toBe(200);
+    expect(intent.body.creditOnly).toBe(false);
+    expect(intent.body.status).toBe('requires_payment_method');
+    expect(global.__mockPaymentIntents[intent.body.paymentIntentId].metadata.creditOnly || '')
+      .not.toBe('true');
+  });
+
+  test('confirm-batch settles a credit-only order without a confirmed card', async () => {
+    const { buyer, token } = await makeBuyer(500);
+    const listing = await makeListing(50);
+    const intent = await creditIntent(token, listing, 500);
+    const pi = intent.body.paymentIntentId;
+
+    // Deliberately NO /test-confirm: a card-free checkout never confirms one.
+    const confirm = await request(app).post('/api/payments/confirm-batch')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentIntentId: pi,
+        items: [{ listingId: String(listing._id), quantity: 1 }],
+        shippingAddress: SHIPPING,
+        creditAmount: intent.body.amount,
+      });
+
+    expect(confirm.status).toBe(201);
+    const txn = confirm.body.transactions[0];
+    expect(txn.paymentBreakdown.cashPaid).toBe(0);
+    expect(txn.paymentBreakdown.accountCredit).toBe(txn.paymentBreakdown.totalPaid);
+    expect(global.__mockPaymentIntents[pi].status).toBe('canceled');
+    expect(global.__mockPaymentIntents[pi].amount_captured).toBeUndefined();
+
+    const freshBuyer = await User.findById(buyer._id);
+    expect(freshBuyer.balance.available)
+      .toBe(Math.round((500 - txn.paymentBreakdown.totalPaid) * 100) / 100);
+  });
+
+  test('credit-only checkout clamps credit above the order total', async () => {
+    const { buyer, token } = await makeBuyer(500);
+    const listing = await makeListing(50);
+    const intent = await creditIntent(token, listing, 500);
+    const pi = intent.body.paymentIntentId;
+
+    const confirm = await request(app).post('/api/payments/confirm-batch')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentIntentId: pi,
+        items: [{ listingId: String(listing._id), quantity: 1 }],
+        shippingAddress: SHIPPING,
+        creditAmount: Math.round((intent.body.amount + 5) * 100) / 100,
+      });
+
+    expect(confirm.status).toBe(201);
+    const txn = confirm.body.transactions[0];
+    expect(txn.paymentBreakdown.accountCredit).toBe(txn.paymentBreakdown.totalPaid);
+    expect(txn.paymentBreakdown.cashPaid).toBe(0);
+    const freshBuyer = await User.findById(buyer._id);
+    expect(freshBuyer.balance.available)
+      .toBe(Math.round((500 - txn.paymentBreakdown.totalPaid) * 100) / 100);
+  });
+
+  test('a credit-only order is refused when credit no longer covers the total', async () => {
+    const { buyer, token } = await makeBuyer(500);
+    const listing = await makeListing(50);
+    const intent = await creditIntent(token, listing, 500);
+    const pi = intent.body.paymentIntentId;
+
+    const confirm = await request(app).post('/api/payments/confirm-batch')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentIntentId: pi,
+        items: [{ listingId: String(listing._id), quantity: 1 }],
+        shippingAddress: SHIPPING,
+        creditAmount: 1,
+      });
+
+    expect(confirm.status).toBe(400);
+    expect(String(confirm.body.message)).toMatch(/credit|card/i);
+    expect(await Transaction.findOne({ buyer: buyer._id })).toBeNull();
+    expect((await User.findById(buyer._id)).balance.available).toBe(500);
+    expect(global.__mockPaymentIntents[pi].status).toBe('canceled');
+  });
+});
+
+describe('legacy cart checkout creditAmount', () => {
+  test('rejects a non-zero creditAmount instead of silently ignoring it', async () => {
+    const { buyer, token } = await makeBuyer(200);
+    const listing = await makeListing(50);
+
+    const res = await request(app).post('/api/cart/checkout')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentIntentId: 'pi_mock_legacy_credit',
+        creditAmount: 10,
+        shippingAddress: SHIPPING,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('ACCOUNT_CREDIT_UNSUPPORTED');
+    expect(await Transaction.findOne({ buyer: buyer._id })).toBeNull();
+    expect((await User.findById(buyer._id)).balance.available).toBe(200);
+    expect(await Listing.findById(listing._id)).not.toBeNull();
+  });
+
+  test('does not treat a zero creditAmount as credit usage', async () => {
+    const { token } = await makeBuyer(200);
+
+    const res = await request(app).post('/api/cart/checkout')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        paymentIntentId: 'pi_mock_legacy_credit',
+        creditAmount: 0,
+        shippingAddress: SHIPPING,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBeUndefined();
+    expect(String(res.body.message)).toMatch(/payment/i);
+  });
+});

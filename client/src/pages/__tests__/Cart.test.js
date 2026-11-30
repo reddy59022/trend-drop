@@ -123,4 +123,46 @@ describe('Cart page', () => {
 
     await waitFor(() => expect(screen.getByText('$51.50')).toBeInTheDocument());
   });
+
+  test('skips card entry when account credit covers the whole order', async () => {
+    setAuth(authUser({ balance: { available: 100, pending: 0, currency: 'USD' } }));
+    setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1' }] });
+    api.get.mockImplementation((url) => Promise.resolve({
+      data: String(url).includes('/listings/')
+        ? { listing: { _id: 'listing123', title: 'Jacket', available: true, sold: false, quantity: 5 } }
+        : {},
+    }));
+    api.post.mockResolvedValue({ data: {
+      buyer: { itemPrice: 50, shippingCost: 3.99, buyerProtectionFee: 2.5, totalPaid: 56.49 },
+    } });
+    renderPage(<Cart />);
+
+    fireEvent.click(await screen.findByLabelText(/Use account credit/));
+    fireEvent.click(await screen.findByRole('button', { name: /Proceed to Checkout/ }));
+
+    // Credit covers the total: the buyer gets a card-free submit instead of
+    // the Stripe card form (which never loads here — no publishable key).
+    expect(await screen.findByText(/No card needed/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Place order with credit/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Loading payment system/i)).not.toBeInTheDocument();
+  });
+
+  test('keeps card entry when credit only covers part of the order', async () => {
+    setAuth(authUser({ balance: { available: 10, pending: 0, currency: 'USD' } }));
+    setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1' }] });
+    api.get.mockImplementation((url) => Promise.resolve({
+      data: String(url).includes('/listings/')
+        ? { listing: { _id: 'listing123', title: 'Jacket', available: true, sold: false, quantity: 5 } }
+        : {},
+    }));
+    api.post.mockResolvedValue({ data: {
+      buyer: { itemPrice: 50, shippingCost: 3.99, buyerProtectionFee: 2.5, totalPaid: 56.49 },
+    } });
+    renderPage(<Cart />);
+
+    fireEvent.click(await screen.findByLabelText(/Use account credit/));
+    fireEvent.click(await screen.findByRole('button', { name: /Proceed to Checkout/ }));
+
+    await waitFor(() => expect(screen.queryByText(/No card needed/i)).not.toBeInTheDocument());
+  });
 });

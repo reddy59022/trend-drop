@@ -66,6 +66,9 @@ const Cart = () => {
   // authoritative for the balance and only captures the cash remainder.
   const [useAccountCredit, setUseAccountCredit] = useState(false);
   const [creditAmountInput, setCreditAmountInput] = useState('');
+  // Set when the server reports that the credit no longer covers the order
+  // total: the card form is then the only way to pay the difference.
+  const [cardFallback, setCardFallback] = useState(false);
   // Bundle discount state
   const [bundleDiscounts, setBundleDiscounts] = useState([]);
   const [bundleDiscount, setBundleDiscount] = useState(0);
@@ -199,8 +202,13 @@ const Cart = () => {
       setPaymentLoading(false);
       return;
     }
+    // A buyer whose credit covers the whole order never enters a card, so no
+    // Stripe key is required to reach checkout.
+    const creditCoversTotal = Boolean(useAccountCredit && creditEligible && appliedCredit > 0
+      && appliedCredit + 0.005 >= displayTotal);
+    setCardFallback(false);
     const activeStripePromise = stripePromise || stripePromiseRef.current;
-    if (!activeStripePromise) {
+    if (!creditCoversTotal && !activeStripePromise) {
       toast.error('Payment system not loaded. Please refresh the page.');
       setPaymentLoading(false);
       return;
@@ -209,7 +217,7 @@ const Cart = () => {
     // Stripe's publishable-key request is still settling. Wait for the same
     // promise used by Elements; this preserves the flow and avoids a false
     // "payment system not loaded" error on fast mobile taps.
-    if (!stripePromise) {
+    if (!creditCoversTotal && !stripePromise) {
       try {
         await activeStripePromise;
         setStripePromise(activeStripePromise);
@@ -327,6 +335,62 @@ const Cart = () => {
       console.error('Checkout error:', error);
       toast.error(error.response?.data?.message || 'Failed to place order');
       return false;
+    }
+  };
+
+  // Card-free checkout: account credit covers the whole order, so no card is
+  // entered or authorized. The server mints an unconfirmed intent carrying the
+  // order metadata, debits the credit and settles the order from balance alone.
+  const handleCreditCheckout = async () => {
+    if (!validateShipping()) return false;
+    setPaymentLoading(true);
+    const creditAmount = Math.round(appliedCredit * 100) / 100;
+    try {
+      const createRes = await api.post('/payments/create-intent', {
+        items: buildItemsPayload(),
+        shippingAddress: shippingInfo,
+        buyerCountry: shippingInfo.country || 'US',
+        promoCode: appliedPromo ? appliedPromo.code : null,
+        creditAmount,
+      });
+      const { paymentIntentId, creditOnly } = createRes.data;
+      if (!creditOnly) {
+        // The authoritative total moved past the credit (price, shipping or a
+        // discount changed): release the unused intent and let the buyer pay
+        // the difference by card instead of silently charging the card for the
+        // whole order.
+        try {
+          await api.post('/payments/cancel-payment', { paymentIntentId });
+        } catch (releaseError) {
+          console.error('Failed to release the unused credit intent:', releaseError);
+        }
+        setCardFallback(true);
+        toast.error('Your credit no longer covers the full order total. Enter a card to pay the difference.');
+        return false;
+      }
+      setServerTotalAmount(createRes.data.amount != null ? createRes.data.amount : null);
+      const confirmRes = await api.post('/payments/confirm-batch', {
+        paymentIntentId,
+        items: buildItemsPayload(),
+        shippingAddress: shippingInfo,
+        creditAmount,
+      });
+
+      clearCart();
+      setShowForm(false);
+      toast.success('Order placed successfully!');
+
+      const orderId = confirmRes.data.orders?.[0]?._id || confirmRes.data.transactions?.[0]?._id;
+      if (orderId) {
+        setTimeout(() => navigate(`/orders/${orderId}`), 1500);
+      }
+      return true;
+    } catch (error) {
+      console.error('Credit checkout error:', error);
+      toast.error(error.response?.data?.message || 'Failed to place order');
+      return false;
+    } finally {
+      setPaymentLoading(false);
     }
   };
 
@@ -581,6 +645,9 @@ const Cart = () => {
   // both the summary and the Stripe form. Never fall back to the client
   // estimate after a valid zero-valued server total arrives.
   const authoritativeDisplayTotal = serverTotalAmount != null ? serverTotalAmount : displayTotal;
+  // Full-credit buyers skip card entry entirely: their balance covers the order.
+  const creditCoversTotal = Boolean(useAccountCredit && creditEligible && appliedCredit > 0
+    && appliedCredit + 0.005 >= displayTotal);
 
   return (
     <div className="page-container">
@@ -856,7 +923,7 @@ const Cart = () => {
               )
             ) : (
               <div style={{ animation: 'fadeInUp 0.3s ease-out' }}>
-                {stripeTestMode && (
+                {stripeTestMode && !creditCoversTotal && (
                   <div
                     data-testid="sandbox-payment-notice"
                     style={{
@@ -976,7 +1043,29 @@ const Cart = () => {
                   By continuing, you agree to the <a href="/legal/terms" target="_blank" rel="noreferrer">Terms of Service</a> and acknowledge the <a href="/legal/buyer" target="_blank" rel="noreferrer">Buyer Rules and Returns</a>. Your country’s mandatory consumer rights still apply.
                 </p>
 
-                {stripePromise ? (
+                {creditCoversTotal && !guestMode && !cardFallback ? (
+                  <div data-testid="credit-only-checkout">
+                    <div style={{
+                      display: 'flex', alignItems: 'center', gap: 8,
+                      padding: '10px 12px', marginBottom: 'var(--td-space-md)',
+                      background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)',
+                      fontSize: 13, color: 'var(--td-text-secondary)',
+                    }}>
+                      <FaCreditCard aria-hidden="true" />
+                      <span>No card needed — your account credit covers this order in full.</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-block btn-lg"
+                      onClick={handleCreditCheckout}
+                      disabled={paymentLoading}
+                    >
+                      {paymentLoading
+                        ? <><FaSpinner className="spinner-sm" /> Placing order...</>
+                        : <>Place order with credit ({formatPrice(appliedCredit, creditCurrency)})</>}
+                    </button>
+                  </div>
+                ) : stripePromise ? (
                   <Elements stripe={stripePromise}>
                     <StripeCheckoutForm
                       key={guestMode ? 'guest' : 'account'}

@@ -384,7 +384,11 @@ const releaseAuthorization = async (paymentIntentId) => {
       return mockStripe().release(paymentIntentId);
     }
     const pi = await stripe.paymentIntents.retrieve(paymentIntentId);
-    if (pi.status === 'requires_capture') {
+    // 'requires_payment_method' is an intent that was never confirmed (a
+    // card-free account-credit checkout): it holds no money, but it still has
+    // a client secret — cancel it so a later confirmation cannot charge the
+    // buyer for an order already settled from balance.
+    if (pi.status === 'requires_capture' || pi.status === 'requires_payment_method') {
       // Auth exists but not captured - cancel it to release the hold
       const canceled = await stripe.paymentIntents.cancel(paymentIntentId);
       return { ...canceled, released: true };

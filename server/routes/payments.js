@@ -236,6 +236,13 @@ router.post('/create-intent', auth, async (req, res) => {
       return res.status(400).json({ message: 'No items provided' });
     }
 
+    const rawCredit = req.body.creditAmount;
+    if (rawCredit !== undefined && rawCredit !== null && rawCredit !== ''
+      && (!Number.isFinite(Number(rawCredit)) || Number(rawCredit) < 0)) {
+      return res.status(400).json({ message: 'creditAmount must be zero or a positive number' });
+    }
+    const requestedCredit = normalizeCredit(rawCredit);
+
     // Validate all items and calculate total
     let totalAmount = 0;
     // Buyer charge accumulated in integer USD cents (see chargeCents below).
@@ -469,6 +476,35 @@ router.post('/create-intent', auth, async (req, res) => {
       totalAmount = Math.max(0, Math.round((totalAmount - bundleDiscountTotal) * 100) / 100);
     }
 
+    // ===== Account credit: card-free checkout =====
+    // When the buyer's balance covers the whole order there is no card to
+    // authorize. The intent is still minted (it carries the buyer/item binding,
+    // promo and amount metadata confirm-batch verifies) but it is never
+    // confirmed: it stays 'requires_payment_method' and is canceled once the
+    // credit is debited. `creditOnly` tells confirm-batch that an unconfirmed
+    // intent is legitimate for this order, and the client to skip card entry.
+    const accountCurrency = req.user.balance?.currency || 'USD';
+    const listingCurrencies = [...new Set(itemData.map((d) => d.listing.currency || 'USD'))];
+    // Credit and the order must share one currency; a mixed or converted cart
+    // keeps the card flow (credit remains available as partial credit).
+    const orderCurrency = listingCurrencies.length === 1 ? listingCurrencies[0] : null;
+    const accountCurrencyOrderCents = orderCurrency === accountCurrency
+      ? Math.max(0, Math.round((itemData.reduce(
+        (sum, d) => sum + (d.salePrice * d.quantity)
+          + d.breakdown.buyer.shippingCost
+          + (d.breakdown.buyer.buyerProtectionFee * d.quantity),
+        0,
+      ) - promoDiscount - bundleDiscountTotal) * 100))
+      : null;
+    const accountBalanceCents = Math.round((Number(req.user.balance?.available) || 0) * 100);
+    const creditOnly = Boolean(
+      requestedCredit > 0
+      && accountCurrencyOrderCents != null
+      && accountCurrencyOrderCents > 0
+      && Math.round(requestedCredit * 100) >= accountCurrencyOrderCents
+      && accountBalanceCents >= accountCurrencyOrderCents
+    );
+
     // Authorize payment for total amount (all items combined)
     const metadata = {
       buyerId: req.user._id.toString(),
@@ -489,6 +525,9 @@ router.post('/create-intent', auth, async (req, res) => {
       // nonce, retrying the same cart returned the canceled intent and blocked
       // the buyer until the key expired.
       attemptNonce: crypto.randomUUID(),
+      // Card-free checkout marker (see the account-credit block above).
+      creditOnly: creditOnly ? 'true' : '',
+      accountCreditRequested: requestedCredit.toString(),
     };
 
     const paymentIntent = await authorizePaymentIntent(
@@ -502,6 +541,9 @@ router.post('/create-intent', auth, async (req, res) => {
       paymentIntentId: paymentIntent.id,
       amount: totalAmount,
       currency: 'USD',
+      // True when the account credit covers this order in full: the client
+      // settles it without ever rendering or confirming a card.
+      creditOnly,
       breakdowns,
       promoDiscount,
       bundleDiscount: bundleDiscountTotal,
@@ -694,7 +736,13 @@ router.post('/confirm-batch', auth, async (req, res) => {
       });
     }
     const paymentIntent = await retrievePaymentIntent(paymentIntentId);
-    const VALID_STATUSES = ['succeeded', 'requires_capture'];
+    // Card-free checkout: a fully credit-funded order never confirms a card, so
+    // its intent is still unconfirmed. Only intents create-intent explicitly
+    // marked as credit-funded may be fulfilled in that state.
+    const creditOnlyIntent = paymentIntent.metadata?.creditOnly === 'true';
+    const VALID_STATUSES = creditOnlyIntent
+      ? ['succeeded', 'requires_capture', 'requires_payment_method']
+      : ['succeeded', 'requires_capture'];
     if (!VALID_STATUSES.includes(paymentIntent.status)) {
       return res.status(400).json({
         message: `Payment not authorized. Status: ${paymentIntent.status}`,
@@ -707,7 +755,8 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // must be released back rather than left reserved on their card.
     const releaseAuthOnFailure = async (res, statusCode, body) => {
       try {
-        if (paymentIntentId && paymentIntent.status === 'requires_capture') {
+        if (paymentIntentId && (paymentIntent.status === 'requires_capture'
+          || (creditOnlyIntent && paymentIntent.status === 'requires_payment_method'))) {
           await releaseAuthorization(paymentIntentId);
         }
       } catch (e) {
@@ -1052,7 +1101,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
         await refundOrReleaseIntent(paymentIntent, paymentIntentId);
         return res.status(400).json({ message });
       };
-      if (paymentIntent.status !== 'requires_capture') {
+      if (paymentIntent.status !== 'requires_capture' && !creditOnlyIntent) {
         return failCredit('Account credit requires a newly authorized payment.');
       }
       const currencies = [...new Set(orderPlans.map((p) => p.listing.currency || 'USD'))];
@@ -1062,10 +1111,24 @@ router.post('/confirm-batch', auth, async (req, res) => {
       }
       const planTotals = orderPlans.map((p) => Math.round((p.totalPaidTotal - (p.discountAmount || 0)) * 100) / 100);
       const orderTotal = Math.round(planTotals.reduce((sum, value) => sum + value, 0) * 100) / 100;
-      if (requestedCredit > orderTotal) {
+      // A card-free order has no cash to collect, so a client estimate that
+      // drifted a cent above the authoritative total is clamped rather than
+      // rejected — credit is never debited beyond what the order costs. With a
+      // card in the flow the excess stays a rejection (the buyer must not pay
+      // less cash than the amount they agreed to).
+      if (requestedCredit > orderTotal && !creditOnlyIntent) {
         return failCredit('Account credit cannot exceed the order total.');
       }
-      const applied = await debitAccountCredit(req.user._id, requestedCredit, accountCurrency);
+      const creditToApply = creditOnlyIntent
+        ? Math.min(requestedCredit, orderTotal)
+        : requestedCredit;
+      // A credit-only order has no card behind it: if the total moved past the
+      // credit (price, shipping or discounts changed), the cash remainder
+      // cannot be collected, so the buyer must start a card checkout.
+      if (creditOnlyIntent && Math.round(creditToApply * 100) < Math.round(orderTotal * 100)) {
+        return failCredit('Your account credit no longer covers this order. Add a payment method to pay the rest.');
+      }
+      const applied = await debitAccountCredit(req.user._id, creditToApply, accountCurrency);
       if (!applied) {
         return failCredit('Not enough account credit for this order.');
       }
@@ -1094,7 +1157,14 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // planned total MINUS any promo/bundle discounts that were applied at
     // create-intent time (the authorized amount already reflects the discount).
     let captureResult = null;
-    if (paymentIntent.status === 'requires_capture') {
+    if (creditOnlyIntent) {
+      // No card was ever confirmed: the credit debit above is the entire
+      // payment, so there is nothing to capture. Cancel the unused intent so a
+      // late confirmation cannot charge the buyer a second time.
+      await releaseAuthorization(paymentIntentId);
+      captureResult = { id: paymentIntentId, status: 'succeeded' };
+      captured = false;
+    } else if (paymentIntent.status === 'requires_capture') {
       // R35 FIX: the authorization created by create-intent ALREADY has the
       // promo/bundle discounts subtracted, so the capture must ask for the
       // discounted total. Capturing the undiscounted planned total exceeded the
