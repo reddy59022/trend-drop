@@ -15,6 +15,15 @@ const getJwtSecret = () => {
   const secret = process.env.JWT_SECRET;
 
   if (secret && secret !== LEGACY_PLACEHOLDER) {
+    // A short secret is brute-forceable offline. Warn rather than refuse to
+    // boot so an existing deployment is never taken down by this check.
+    if (process.env.NODE_ENV === 'production' && secret.length < 32 && !warned) {
+      console.warn(
+        '[security] JWT_SECRET is shorter than 32 characters. Rotate it to a ' +
+        'random 256-bit value (openssl rand -hex 32).'
+      );
+      warned = true;
+    }
     return secret;
   }
 

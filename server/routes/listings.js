@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Auction = require('../models/Auction');
 const { auth, optionalAuth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { validateUploadedImages } = require('../middleware/upload');
 const { paginate } = require('../utils/pagination');
 const { isInternationalShippingEnabled } = require('../config/features');
 const {
@@ -469,7 +470,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
   }
 });
 
-router.post('/', auth, requireSellerReady, upload.array('images', 10), async (req, res) => {
+router.post('/', auth, requireSellerReady, upload.array('images', 10), validateUploadedImages, async (req, res) => {
   try {
     const {
       title, description, price, originalPrice,
@@ -608,7 +609,7 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
   if (req.headers['content-type'] && req.headers['content-type'].includes('multipart/form-data')) {
     upload.array('images', 10)(req, res, (err) => {
       if (err) return res.status(400).json({ message: err.message });
-      next();
+      return validateUploadedImages(req, res, next);
     });
   } else {
     // JSON body - skip multer

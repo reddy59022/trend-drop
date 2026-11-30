@@ -5,6 +5,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const PendingUser = require('../models/PendingUser');
 const upload = require('../middleware/upload');
+const { validateUploadedImages } = require('../middleware/upload');
 const { auth } = require('../middleware/auth');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/email');
 const { getJwtSecret } = require('../config/security');
@@ -84,7 +85,7 @@ const userResponse = (user, token) => ({
 // POST /api/auth/register - Register with email
 // Sends verification email. User cannot login until emailVerified=true
 // ============================================================
-router.post('/register', upload.single('avatar'), async (req, res) => {
+router.post('/register', upload.single('avatar'), validateUploadedImages, async (req, res) => {
   try {
     const { name, email, password, country: requestedCountry,
       termsVersion, privacyVersion, termsAccepted, privacyAccepted, ageConfirmed } = req.body;
@@ -112,6 +113,11 @@ router.post('/register', upload.single('avatar'), async (req, res) => {
     }
     if (password.length < 8) {
       return res.status(400).json({ message: 'Password must be at least 8 characters' });
+    }
+    // bcrypt only uses the first 72 bytes. Reject longer input instead of
+    // silently truncating it, so two different passwords can never collide.
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ message: 'Password must be at most 72 characters' });
     }
 
     // Feature 1 — market availability: only USA + European countries may
@@ -429,6 +435,11 @@ router.post('/login', async (req, res) => {
     // -> 500. A wrong-typed credential is simply an invalid credential, so it
     // gets the same message as a bad email/password (nothing extra leaked).
     if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ message: 'Invalid email or password' });
+    }
+    // bcrypt cost grows with input; an oversized password can never be valid
+    // (registration caps at 72 bytes) and is rejected before any hashing work.
+    if (Buffer.byteLength(password, 'utf8') > 72 || password.length > 128) {
       return res.status(400).json({ message: 'Invalid email or password' });
     }
 
@@ -833,6 +844,9 @@ router.post('/reset-password', async (req, res) => {
     if (password.length < 8) {
       return res.status(400).json({ message: 'Password must be at least 8 characters' });
     }
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      return res.status(400).json({ message: 'Password must be at most 72 characters' });
+    }
 
     const user = await User.findOne({
       passwordResetToken: token,
@@ -1093,7 +1107,7 @@ router.put('/profile', auth, async (req, res) => {
 // ============================================================
 // PUT /api/auth/avatar - Update avatar
 // ============================================================
-router.put('/avatar', auth, upload.single('avatar'), async (req, res) => {
+router.put('/avatar', auth, upload.single('avatar'), validateUploadedImages, async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No image provided' });

@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { validateUploadedImages } = require('../middleware/upload');
 const Return = require('../models/Return');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
@@ -29,7 +30,7 @@ router.post('/', auth, (req, res, next) => {
   if (ct.includes('multipart/form-data')) {
     upload.array('images', 5)(req, res, (err) => {
       if (err) return res.status(400).json({ message: `Image upload failed: ${err.message}` });
-      next();
+      return validateUploadedImages(req, res, next);
     });
   } else {
     next();

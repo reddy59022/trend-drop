@@ -6,6 +6,10 @@ const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const { sanitizeRequest } = require('./middleware/requestSanitizer');
+const { loginThrottle } = require('./middleware/loginThrottle');
+const { errorHandler } = require('./middleware/errorHandler');
 // Mongoose is needed for the health‑check endpoint.
 const mongoose = require('mongoose');
 const { render: renderMetrics } = require('./utils/metrics');
@@ -108,10 +112,61 @@ app.use(compression({
 }));
 
 // Security headers
+//
+// CSP was previously disabled. It is now enforced with an explicit allow-list
+// covering the third parties the SPA actually loads (Stripe Elements, Google /
+// Apple / Facebook sign-in, Google Fonts) and the API/WebSocket origins it
+// talks to. Inline script is NOT allowed; inline styles are (CRA and several UI
+// libraries inject style tags at runtime). `upgrade-insecure-requests` is only
+// added on real HTTPS deployments: the in-memory E2E harness runs in production
+// mode over plain http://localhost and would otherwise rewrite its own asset
+// URLs to https.
+const isProduction = process.env.NODE_ENV === 'production';
+const cspDirectives = {
+  defaultSrc: ["'self'"],
+  baseUri: ["'self'"],
+  objectSrc: ["'none'"],
+  frameAncestors: ["'none'"],
+  formAction: ["'self'"],
+  scriptSrc: [
+    "'self'",
+    'https://js.stripe.com',
+    'https://accounts.google.com',
+    'https://appleid.cdn-apple.com',
+    'https://connect.facebook.net',
+  ],
+  styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+  fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+  imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+  mediaSrc: ["'self'", 'blob:', 'https:'],
+  connectSrc: ["'self'", 'https:', 'wss:'],
+  frameSrc: [
+    'https://js.stripe.com',
+    'https://hooks.stripe.com',
+    'https://m.stripe.network',
+    'https://accounts.google.com',
+    'https://appleid.apple.com',
+    'https://www.facebook.com',
+  ],
+  workerSrc: ["'self'", 'blob:'],
+  manifestSrc: ["'self'"],
+};
+if (isProduction && !process.env.E2E_IN_MEMORY) {
+  cspDirectives.upgradeInsecureRequests = [];
+}
+app.disable('x-powered-by');
 app.use(helmet({
-  contentSecurityPolicy: false,
+  contentSecurityPolicy: { useDefaults: false, directives: cspDirectives },
   crossOriginEmbedderPolicy: false,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 }));
+// The app uses the camera/microphone for live selling and virtual try-on, so
+// those two stay same-origin only. Everything else the browser can expose is
+// switched off for this origin.
+app.use((req, res, next) => {
+  res.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), payment=(self), usb=(), interest-cohort=()');
+  next();
+});
 
 // Logging. Never mount morgan in test mode: a full server jest run issues
 // tens of thousands of supertest requests, and a "dev"-format line per request
@@ -149,6 +204,16 @@ app.use('/api/shipping/easypost-webhook', require('./routes/easypostWebhook'));
 // Body parsing with optimized limits
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+
+// Strip MongoDB operator keys and prototype-pollution keys from every parsed
+// request before any router can reach a query with them.
+app.use(sanitizeRequest);
+// Per-account brute-force throttle (the IP limiter above cannot see through a
+// distributed credential-stuffing run). Mounted after body parsing so it can
+// key on the submitted email.
+if (!process.env.DISABLE_LOGIN_THROTTLE) {
+  app.use('/api/auth/login', loginThrottle);
+}
 
 // ============================================================
 // Static asset caching (SPA):
@@ -407,7 +472,18 @@ app.get('/health', (req, res) => {
 
 // Prometheus scrapes this endpoint. It contains only bounded operational
 // counters and process uptime; no user, payment-intent, or seller identifiers.
+// Optional bearer protection: set METRICS_TOKEN on the deployment to keep the
+// operational counters private. Unset keeps the current open behaviour for
+// Render scraping. Comparison hashes both sides first so length is not leaked.
+const METRICS_TOKEN = process.env.METRICS_TOKEN;
 app.get('/metrics', (req, res) => {
+  if (METRICS_TOKEN) {
+    const provided = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const digest = (value) => crypto.createHash('sha256').update(String(value)).digest();
+    if (!crypto.timingSafeEqual(digest(provided), digest(METRICS_TOKEN))) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+  }
   res.type('text/plain; version=0.0.4; charset=utf-8');
   res.send(renderMetrics());
 });
@@ -429,7 +505,13 @@ const checkMongoReadiness = async () => {
 app.get('/readyz', async (req, res) => {
   const mongo = await checkMongoReadiness();
   if (!mongo.ok) {
-    return res.status(503).json({ status: 'not_ready', mongo: 'disconnected', message: mongo.message });
+    return res.status(503).json({
+      status: 'not_ready',
+      mongo: 'disconnected',
+      // Driver errors can contain host names and topology details; keep those
+      // server-side in production.
+      message: isProduction ? 'Database unavailable' : mongo.message,
+    });
   }
   return res.json({ status: 'ready', mongo: 'connected', uptime: process.uptime() });
 });
@@ -546,47 +628,9 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
-// Body-parser error types that represent client-supplied bad input rather than
-// a server fault. Kept at module scope so the error handler stays allocation-free.
-const BODY_PARSER_ERROR_TYPES = new Set([
-  'entity.parse.failed',     // malformed JSON
-  'entity.too.large',        // payload exceeds the 2mb limit
-  'entity.verify.failed',    // failed body signature (raw-body verify hook)
-  'charset.unsupported',
-  'encoding.unsupported',
-]);
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-  // express.json/urlencoded already classified these as 4xx client errors, but
-  // this handler used to ignore that and answer 500 — so one typo in a client
-  // payload showed up as a server error in monitoring. Answer with the parser's
-  // status and log a single line WITHOUT the request body (it may carry PII or
-  // credentials).
-  if (BODY_PARSER_ERROR_TYPES.has(err.type)) {
-    const status = err.type === 'entity.too.large' ? 413 : 400;
-    console.warn(`Rejected ${req.method} ${req.originalUrl}: ${err.type}`);
-    return res.status(status).json({ message: 'Invalid request body' });
-  }
-
-  console.error(err.stack);
-
-  if (err.name === 'MulterError') {
-    if (err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(400).json({ message: 'File is too large. Maximum size is 2MB' });
-    }
-    return res.status(400).json({ message: err.message });
-  }
-
-  // Malformed ObjectId (e.g. /api/orders/undefined) is a client error, not a 500.
-  if (err.name === 'CastError' || err.name === 'BSONError' || err.name === 'BSONTypeError') {
-    return res.status(400).json({ message: 'Invalid ID', param: err.path || 'id' });
-  }
-
-  res.status(500).json({
-    message: err.message || 'Internal Server Error',
-  });
-});
+// Structured error handler: client mistakes stay 4xx, internal failures are
+// logged with a stack but never echoed to the caller in production.
+app.use(errorHandler);
 
 // Use a non‑default port to avoid clashes during development and test runs.
 // The original default (5000) often remains bound after a test suite crashes,
