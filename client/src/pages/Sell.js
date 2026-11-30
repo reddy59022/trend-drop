@@ -300,16 +300,21 @@ const Sell = () => {
   const requiredSetupSteps = ['profileSetup', 'shippingSetup', 'paymentSetup', 'tipsReview'];
   const onboardingMissing = requiredSetupSteps.filter((step) => !user?.onboarding?.steps?.[step]?.completed);
   const underReview = ['suspicious', 'spam'].includes(user?.moderation?.status);
+  const adminReviewHold = Boolean(user?.moderation?.requiresAdminReview);
 
   if (user && (underReview || shipFromMissing.length > 0 || onboardingMissing.length > 0)) {
     return (
       <div className="page-container" style={{ maxWidth: 640, margin: '0 auto' }}>
         <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <FaExclamationTriangle /> Finish seller setup first
+          <FaExclamationTriangle /> {adminReviewHold ? 'Account under review' : 'Finish seller setup first'}
         </h1>
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 16 }}>
           {underReview && (
-            <p style={{ margin: 0 }}>Your account is under review, so listings are paused. Save a valid ship-from address in Settings or contact support.</p>
+            <p style={{ margin: 0 }}>
+              {adminReviewHold
+                ? 'A buyer raised an issue on one of your first orders. Your listings are hidden from buyers while our trust team reviews the account; no new listings can be published until the review is cleared.'
+                : 'Your account is under review, so listings are paused. Save a valid ship-from address in Settings or contact support.'}
+            </p>
           )}
           {shipFromMissing.length > 0 && (
             <p style={{ margin: 0 }}>Add your full ship-from address. Your items ship from your own address, never a TrendDrop warehouse.</p>

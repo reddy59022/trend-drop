@@ -8,6 +8,7 @@ const Payout = require('../models/Payout');
 const { isValidObjectId } = require('../utils/validators');
 const { findPaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
 const { releaseSellerEarnings, settlementAlreadyApplied, reverseEscrowHold, sellerSaleTotal } = require('../utils/balances');
+const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { timeWindows } = require('../config/orderLifecycle');
 
 // ===================== ESCROW SERVICE =====================
@@ -314,7 +315,17 @@ router.post('/dispute', auth, async (req, res) => {
     }
     
     await transaction.save();
-    
+
+    // Buyer-initiated escrow dispute on a new seller's early order triggers
+    // the probation review (idempotent with any parallel return request).
+    await handleBuyerIssue({
+      sellerId: transaction.seller,
+      issueType: 'escrow_dispute',
+      orderId: transaction._id,
+      buyerId: req.user._id,
+      detail: reason,
+    });
+
     res.json({
       message: 'Escrow disputed. Seller has been notified.',
       transaction,

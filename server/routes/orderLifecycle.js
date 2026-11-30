@@ -18,6 +18,7 @@ const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
+const { handleBuyerIssue } = require('../utils/sellerProbation');
 
 // ============================================================
 // ITEM-LEVEL BOOST FEE LEDGER (reversal/collection)
@@ -1017,6 +1018,16 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
 
     await txn.save();
 
+    // Trust & safety: a buyer return request on one of a new seller's first
+    // orders puts the closet on admin hold. Never blocks the buyer's request.
+    await handleBuyerIssue({
+      sellerId: txn.seller,
+      issueType: 'return_requested',
+      orderId: txn._id,
+      buyerId: req.user._id,
+      detail: reason || 'Return requested',
+    });
+
     res.json({
       message: 'Return requested. Seller has 3 days to respond.',
       transaction: txn,
@@ -1608,6 +1619,18 @@ router.post('/:transactionId/dispute', auth, validateOrderAccess, async (req, re
     }
 
     await txn.save();
+
+    // Only a buyer-filed dispute counts toward seller probation; a seller
+    // disputing the same order must not flag their own account.
+    if (req.orderRole === 'buyer') {
+      await handleBuyerIssue({
+        sellerId: txn.seller,
+        issueType: 'order_dispute',
+        orderId: txn._id,
+        buyerId: req.user._id,
+        detail: reason,
+      });
+    }
 
     res.json({
       message: 'Dispute filed. Other party has 48 hours to respond.',

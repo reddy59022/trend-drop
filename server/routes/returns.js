@@ -10,6 +10,7 @@ const Listing = require('../models/Listing');
 const { orderStates, isValidTransition } = require('../config/orderLifecycle');
 const { isValidObjectId } = require('../utils/validators');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
+const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const restoreListingInventory = require('../utils/restoreListingInventory');
@@ -117,6 +118,15 @@ router.post('/', auth, (req, res, next) => {
       requestedAt: new Date(), returnId: returnRequest._id,
     };
     await transaction.save();
+    // A return created through the Returns Center is the same buyer issue as
+    // an in-order return request; the probation service dedupes per order.
+    await handleBuyerIssue({
+      sellerId: transaction.seller,
+      issueType: 'return_requested',
+      orderId: transaction._id,
+      buyerId: req.user._id,
+      detail: reason,
+    });
     try {
       const seller = await User.findById(transaction.seller);
       if (seller) {

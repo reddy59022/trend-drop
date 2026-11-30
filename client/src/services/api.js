@@ -257,6 +257,8 @@ export const updateAdminReportStatus = (id, status) => withValidResourceId(id, '
 export const getAdminTransactions = (params) => api.get('/admin/transactions', { params });
 export const adminRefundTransaction = (id) => withValidResourceId(id, 'transaction', () => api.post(`/admin/transactions/${id}/refund`));
 export const autoSuspendUsers = () => api.post('/admin/auto-suspend');
+export const getSellerRiskQueue = (params) => api.get('/admin/sellers/risk', { params });
+export const reviewSellerRisk = (id, data) => withValidResourceId(id, 'seller', () => api.post(`/admin/sellers/${id}/review`, data));
 export const getPendingSellerVerifications = () => api.get('/admin/seller-badges/pending');
 export const reviewSellerBadge = (userId, data) => withValidResourceId(userId, 'user', () => api.put(`/admin/seller-badges/${userId}/verification`, data));
 

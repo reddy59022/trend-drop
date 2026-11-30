@@ -83,6 +83,30 @@ beforeAll(async () => {
   testListing2 = listings[1].body.listing;
 });
 
+// Returns/disputes in this file are buyer issues, which intentionally flag a
+// new seller and hide the closet. This suite reuses one seller for financial
+// rules, so clear that cross-test state after every test.
+afterEach(async () => {
+  const ids = [seller?._id, buyer?._id].filter(Boolean);
+  if (ids.length === 0) return;
+  await User.updateMany(
+    { _id: { $in: ids }, 'moderation.requiresAdminReview': true },
+    {
+      $set: {
+        'moderation.status': 'clear',
+        'moderation.reason': '',
+        'moderation.requiresAdminReview': false,
+        'moderation.autoFlagged': false,
+        'moderation.review.state': 'none',
+      },
+    },
+  );
+  await Listing.updateMany(
+    { seller: { $in: ids }, moderationHidden: true, sold: { $ne: true }, quantity: { $gt: 0 } },
+    { $set: { status: 'active', available: true, moderationHidden: false } },
+  );
+});
+
 afterAll(async () => {
   process.env.INTERNATIONAL_SHOPPING_ENABLED = '';
   if (admin) await User.findByIdAndDelete(admin._id);

@@ -3,7 +3,8 @@ const mongoose = require('mongoose');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const { adminAuth } = require('../middleware/admin');
-const { asNumber } = require('../utils/validators');
+const { reinstateSeller, upholdSellerFlag, PROBATION_ORDER_LIMIT } = require('../utils/sellerProbation');
+const { asNumber, isValidObjectId } = require('../utils/validators');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const restoreListingInventory = require('../utils/restoreListingInventory');
@@ -294,6 +295,126 @@ router.post('/users/:id/unsuspend', async (req, res) => {
     res.json({ message: 'User unsuspended', user: { _id: user._id, name: user.name, email: user.email, role: user.role } });
   } catch (error) {
     console.error('Admin unsuspend user error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// ============================================================
+// SELLER TRUST / PROBATION REVIEW
+// ============================================================
+// New sellers are auto-flagged when a buyer raises an issue on one of their
+// first PROBATION_ORDER_LIMIT orders. Their listings are hidden and selling is
+// blocked until an admin makes an explicit decision here.
+
+// GET /api/admin/sellers/risk - sellers awaiting/under trust review
+router.get('/sellers/risk', async (req, res) => {
+  try {
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : '';
+
+    const filter = {
+      deletedAt: null,
+      $or: [
+        { 'moderation.requiresAdminReview': true },
+        { 'moderation.status': { $in: ['suspicious', 'spam'] } },
+      ],
+    };
+    if (search) {
+      const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.$and = [{
+        $or: [
+          { name: { $regex: safe, $options: 'i' } },
+          { email: { $regex: safe, $options: 'i' } },
+        ],
+      }];
+    }
+
+    const [users, total] = await Promise.all([
+      User.find(filter)
+        .select('name email createdAt stats totalSales moderation shippingAddress')
+        .sort({ 'moderation.flaggedAt': -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      User.countDocuments(filter),
+    ]);
+
+    const hiddenBySeller = await Listing.aggregate([
+      { $match: { seller: { $in: users.map((u) => u._id) }, moderationHidden: true } },
+      { $group: { _id: '$seller', count: { $sum: 1 } } },
+    ]);
+    const hiddenMap = new Map(hiddenBySeller.map((row) => [String(row._id), row.count]));
+
+    res.json({
+      sellers: users.map((u) => ({
+        _id: u._id,
+        name: u.name,
+        email: u.email,
+        joinedAt: u.createdAt,
+        totalSales: u.stats?.totalSales || 0,
+        moderation: u.moderation || {},
+        hiddenListings: hiddenMap.get(String(u._id)) || 0,
+      })),
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+      probationOrderLimit: PROBATION_ORDER_LIMIT,
+    });
+  } catch (error) {
+    console.error('Admin seller risk list error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// POST /api/admin/sellers/:id/review - reinstate or uphold a trust flag
+router.post('/sellers/:id/review', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) return res.status(400).json({ message: 'Invalid seller ID' });
+
+    const decision = req.body?.decision;
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (!['reinstate', 'uphold'].includes(decision)) {
+      return res.status(400).json({ message: 'decision must be reinstate or uphold' });
+    }
+
+    const user = await User.findById(id);
+    if (!user || user.deletedAt) return res.status(404).json({ message: 'Seller not found' });
+
+    const underReview = user.moderation?.requiresAdminReview
+      || ['suspicious', 'spam'].includes(user.moderation?.status);
+    if (!underReview) {
+      return res.status(409).json({ message: 'This seller is not under trust review' });
+    }
+
+    if (decision === 'reinstate') {
+      // A suspended account must be unsuspended first; otherwise listings
+      // would become purchasable while the role still blocks the account.
+      if (user.role === 'suspended') {
+        return res.status(409).json({ message: 'Unsuspend the account before reinstating its listings' });
+      }
+      const result = await reinstateSeller(user, req.user._id, note);
+      console.log(`[admin] ${req.user.email} reinstated seller ${user._id} (${note || 'no note'})`);
+      return res.json({
+        message: result.shipFromIncomplete
+          ? 'Seller cleared. Listings stay hidden until a valid ship-from address is saved.'
+          : `Seller reinstated. ${result.restoredListings} listing(s) restored.`,
+        restoredListings: result.restoredListings,
+        shipFromIncomplete: Boolean(result.shipFromIncomplete),
+        seller: { _id: user._id, name: user.name, email: user.email, moderation: user.moderation },
+      });
+    }
+
+    const result = await upholdSellerFlag(user, req.user._id, note);
+    console.log(`[admin] ${req.user.email} upheld trust flag for seller ${user._id} (${note || 'no note'})`);
+    return res.json({
+      message: 'Flag upheld. The seller remains hidden and marked as spam.',
+      hiddenListings: result.hiddenListings,
+      seller: { _id: user._id, name: user.name, email: user.email, moderation: user.moderation },
+    });
+  } catch (error) {
+    console.error('Admin seller review error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });

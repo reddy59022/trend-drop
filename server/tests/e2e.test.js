@@ -71,6 +71,30 @@ afterAll(async () => {
   // Do NOT disconnect — jest.setup.js afterAll cleans DB between files
 });
 
+// This suite shares one seller across independent business rules. The
+// probation feature intentionally hides a seller after a buyer issue, so reset
+// that trust state after each test; sellerProbation.test.js covers the
+// flagging behaviour itself.
+afterEach(async () => {
+  if (testUserIds.length === 0) return;
+  await User.updateMany(
+    { _id: { $in: testUserIds }, 'moderation.requiresAdminReview': true },
+    {
+      $set: {
+        'moderation.status': 'clear',
+        'moderation.reason': '',
+        'moderation.requiresAdminReview': false,
+        'moderation.autoFlagged': false,
+        'moderation.review.state': 'none',
+      },
+    },
+  );
+  await Listing.updateMany(
+    { seller: { $in: testUserIds }, moderationHidden: true, sold: { $ne: true }, quantity: { $gt: 0 } },
+    { $set: { status: 'active', available: true, moderationHidden: false } },
+  );
+});
+
 describe('RULE 1: Auth', () => {
   test('1a Register pending user', async () => {
     const r = await request(app).post('/api/auth/register').field('name', 'A').field('email', mkEmail('reg')).field('password', PASS).field('termsVersion', '2026-09-18.1').field('privacyVersion', '2026-09-18.1').field('termsAccepted', 'true').field('privacyAccepted', 'true').field('ageConfirmed', 'true');

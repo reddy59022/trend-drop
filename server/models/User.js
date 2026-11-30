@@ -194,6 +194,30 @@ const userSchema = new mongoose.Schema({
     clearedAt: { type: Date, default: null },
     hiddenListingsAt: { type: Date, default: null },
     invalidShipFromAttempts: { type: Number, default: 0 },
+    // Seller probation: a buyer issue on one of a new seller's first orders
+    // auto-flags the account and hides the closet. Only an admin review can
+    // clear it; a ship-from address fix must never bypass that.
+    autoFlagged: { type: Boolean, default: false },
+    requiresAdminReview: { type: Boolean, default: false },
+    review: {
+      state: { type: String, enum: ['none', 'pending', 'cleared', 'upheld'], default: 'none' },
+      issueType: { type: String, default: '' },
+      orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction', default: null },
+      buyerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      orderNumber: { type: Number, default: 0 },
+      triggeredAt: { type: Date, default: null },
+      reviewedAt: { type: Date, default: null },
+      reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      note: { type: String, default: '' },
+    },
+    // Bounded audit trail of every issue that contributed to the flag.
+    issueEvidence: [{
+      issueType: { type: String, default: '' },
+      orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction', default: null },
+      buyerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      detail: { type: String, default: '' },
+      at: { type: Date, default: Date.now },
+    }],
   },
   // Seller balance / payout info
   balance: {

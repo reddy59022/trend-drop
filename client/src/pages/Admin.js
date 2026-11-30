@@ -20,8 +20,10 @@ import {
   reviewSellerBadge,
   getInsuranceClaims,
   reviewInsuranceClaim,
+  getSellerRiskQueue,
+  reviewSellerRisk,
 } from '../services/api';
-import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash } from 'react-icons/fa';
+import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield } from 'react-icons/fa';
 import { formatPrice } from '../utils/helpers';
 
 const Admin = () => {
@@ -36,6 +38,8 @@ const Admin = () => {
   const [transactions, setTransactions] = useState([]);
   const [sellerVerifications, setSellerVerifications] = useState([]);
   const [insuranceClaims, setInsuranceClaims] = useState([]);
+  const [sellerRisk, setSellerRisk] = useState([]);
+  const [riskOrderLimit, setRiskOrderLimit] = useState(5);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -73,6 +77,10 @@ const Admin = () => {
       } else if (activeTab === 'insurance') {
         const res = await getInsuranceClaims({ status: 'pending', limit: 50 });
         setInsuranceClaims(res.data.claims || []);
+      } else if (activeTab === 'risk') {
+        const res = await getSellerRiskQueue({ page, limit: 20 });
+        setSellerRisk(res.data.sellers || []);
+        setRiskOrderLimit(res.data.probationOrderLimit || 5);
       }
     } catch (error) {
       console.error('Admin fetch error:', error);
@@ -223,6 +231,27 @@ const Admin = () => {
     }
   };
 
+  const handleSellerRiskReview = async (seller, decision) => {
+    const reinstating = decision === 'reinstate';
+    const ok = await confirmDialog({
+      title: reinstating ? 'Reinstate this seller?' : 'Uphold the trust flag?',
+      message: reinstating
+        ? `${seller.name || 'This seller'} will be cleared and their hidden listings restored. Only do this after reviewing the buyer issue.`
+        : `${seller.name || 'This seller'} will stay hidden and be marked as spam. This is not reversed automatically.`,
+      confirmLabel: reinstating ? 'Reinstate seller' : 'Uphold flag',
+      danger: !reinstating,
+    });
+    if (!ok) return;
+    const note = window.prompt('Review note (stored in the audit trail):', '') || '';
+    try {
+      const res = await reviewSellerRisk(seller._id, { decision, note });
+      toast.success(res.data.message);
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not save the review decision');
+    }
+  };
+
   const handleInsuranceReview = async (policyId, status) => {
     const ok = await confirmDialog({
       title: status === 'approved' ? 'Approve insurance claim?' : 'Deny insurance claim?',
@@ -245,6 +274,7 @@ const Admin = () => {
   const tabs = [
     { id: 'dashboard', label: 'Dashboard', icon: <FaShieldAlt /> },
     { id: 'users', label: 'Users', icon: <FaUsers /> },
+    { id: 'risk', label: 'Seller risk', icon: <FaUserShield /> },
     { id: 'listings', label: 'Listings', icon: <FaList /> },
     { id: 'reports', label: 'Reports', icon: <FaFlag /> },
     { id: 'transactions', label: 'Transactions', icon: <FaExchangeAlt /> },
@@ -252,7 +282,7 @@ const Admin = () => {
     { id: 'insurance', label: 'Insurance', icon: <FaShieldAlt /> },
   ];
 
-  const visibleTabs = tabs.filter(tab => !['verifications', 'insurance'].includes(tab.id) || user?.role === 'admin');
+  const visibleTabs = tabs.filter(tab => !['verifications', 'insurance', 'risk'].includes(tab.id) || user?.role === 'admin');
 
   const selectTab = (id) => {
     setActiveTab(id);
@@ -651,6 +681,73 @@ const Admin = () => {
                           <button onClick={() => handleInsuranceReview(c._id, 'denied')} className="btn btn-sm btn-outline" style={{ color: 'var(--td-error)' }}>
                             <FaTimes size={12} /> Deny
                           </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Seller risk / probation review Tab */}
+      {activeTab === 'risk' && (
+        <div>
+          <div className="glass-card" style={{ padding: 'var(--td-space-md) var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>
+            <strong>New-seller probation</strong>
+            <p style={{ margin: '6px 0 0', color: 'var(--td-text-tertiary)', fontSize: 14 }}>
+              A buyer issue on any of a seller's first {riskOrderLimit} orders automatically hides all of their listings and blocks new ones. Reinstate only after reviewing the order, buyer evidence and the seller history.
+            </p>
+          </div>
+          {loading ? (
+            <div className="skeleton" style={{ height: 200, borderRadius: 'var(--td-radius-lg)' }} />
+          ) : (
+            <div className="glass-card" style={{ overflow: 'hidden' }}>
+              <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <caption className="sr-only">Sellers under trust review</caption>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Seller</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Issue</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Order</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Hidden</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Flagged</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sellerRisk.length === 0 ? (
+                    <tr><td colSpan={6} style={{ padding: 32, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No sellers under trust review</td></tr>
+                  ) : (
+                    sellerRisk.map((seller, i) => (
+                      <tr key={seller._id} style={{ borderBottom: '1px solid var(--td-border-light)', background: i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)' }}>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ fontWeight: 600 }}>{seller.name || 'Unknown'}</div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{seller.email}</div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div>{seller.moderation?.reason || 'manual review'}</div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{seller.moderation?.review?.issueType || ''}</div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          {seller.moderation?.review?.orderNumber || '—'} / {riskOrderLimit}
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>{seller.hiddenListings || 0}</td>
+                        <td style={{ padding: '12px 16px' }}>
+                          {seller.moderation?.flaggedAt ? new Date(seller.moderation.flaggedAt).toLocaleDateString() : '—'}
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{seller.moderation?.status}</div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <button onClick={() => handleSellerRiskReview(seller, 'reinstate')} className="btn btn-sm" style={{ background: 'rgba(0,200,83,0.1)', color: 'var(--td-success)', border: 'none' }}>
+                              <FaCheck size={12} /> Reinstate
+                            </button>
+                            <button onClick={() => handleSellerRiskReview(seller, 'uphold')} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
+                              <FaBan size={12} /> Uphold
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))

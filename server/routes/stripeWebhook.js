@@ -15,6 +15,7 @@ const { clawbackSellerEarnings, reverseEscrowHold, sellerSaleTotal, settleLostCh
 const { increment } = require('../utils/metrics');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { syncOrderFromTransaction } = require('./orderLifecycle');
+const { handleBuyerIssue } = require('../utils/sellerProbation');
 
 // Transactions created by older checkout paths stored the provider intent only
 // in paymentBreakdown.paymentIntentId. Webhook reconciliation must support both
@@ -415,6 +416,17 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
               });
               await seller.save();
             }
+
+            // A buyer chargeback on a new seller's early order is a probation
+            // issue; it is recorded once per dispute (isNewDispute), so Stripe
+            // redeliveries cannot duplicate the evidence.
+            await handleBuyerIssue({
+              sellerId: transaction.seller,
+              issueType: 'chargeback',
+              orderId: transaction._id,
+              buyerId: transaction.buyer,
+              detail: dispute.reason || 'Card chargeback',
+            });
           } else {
             increment('trenddrop_webhook_retries_total', { event_type: 'charge.dispute.created' });
           }

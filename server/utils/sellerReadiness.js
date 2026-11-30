@@ -30,8 +30,16 @@ const evaluateSellerReadiness = (user) => {
   if (!user) {
     return { ready: false, issues: [{ code: 'SELLER_NOT_FOUND', message: MESSAGES.SELLER_NOT_FOUND }], user: null };
   }
-  if (isUnderReview(user)) push('SELLER_UNDER_REVIEW');
-  else if (user.role === 'suspended') push('SELLER_SUSPENDED');
+  if (isUnderReview(user)) {
+    issues.push({
+      code: 'SELLER_UNDER_REVIEW',
+      message: user.moderation?.requiresAdminReview
+        ? 'Your account is under trust review after a buyer issue on an early order. Listings stay hidden until a TrendDrop reviewer clears the account.'
+        : MESSAGES.SELLER_UNDER_REVIEW,
+    });
+  } else if (user.role === 'suspended') {
+    push('SELLER_SUSPENDED');
+  }
 
   if (!isShipFromComplete(user.shippingAddress)) push('SHIP_FROM_REQUIRED');
 

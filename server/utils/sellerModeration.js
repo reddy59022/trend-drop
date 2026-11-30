@@ -38,6 +38,13 @@ const hideSellerListings = async (sellerId) => {
  */
 const flagSellerForShipFrom = async (user, { reason = INVALID_ADDRESS_REASON, detail = '' } = {}) => {
   if (!user) return { status: 'clear', hiddenListings: 0 };
+  // A probation/admin-review hold outranks ship-from automation. Hiding the
+  // closet again is fine, but the hold must not be relabelled as a ship-from
+  // issue, because a later valid address would then clear an admin hold.
+  if (user.moderation?.requiresAdminReview) {
+    await hideSellerListings(user._id);
+    return { status: user.moderation.status, hiddenListings: 0, adminReviewHold: true };
+  }
   // Only an invalid address the seller themselves submitted counts toward the
   // spam threshold. A missing address discovered at checkout must not escalate
   // because a buyer retried three times.
@@ -70,6 +77,9 @@ const flagSellerForShipFrom = async (user, { reason = INVALID_ADDRESS_REASON, de
  * repeated failures still restore nothing on their own.
  */
 const clearShipFromFlag = async (user) => {
+  // Only the seller's own ship-from flag is auto-clearable. An admin review
+  // hold (buyer issue on an early order) stays until an admin decides.
+  if (user.moderation?.requiresAdminReview) return { restoredListings: 0, cleared: false, adminReviewHold: true };
   if (user.moderation?.status !== 'suspicious') return { restoredListings: 0, cleared: false };
   if (![INVALID_ADDRESS_REASON, MISSING_ADDRESS_REASON].includes(user.moderation?.reason)) {
     return { restoredListings: 0, cleared: false };
