@@ -7,6 +7,7 @@ const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
 const Payout = require('../models/Payout');
 const Return = require('../models/Return');
+const LoyaltyProgram = require('../models/LoyaltyProgram');
 
 // Webhook endpoint: POST /api/payments/webhook with raw JSON + stripe-signature
 // header. jest.setup.js mocks the Stripe SDK: constructEvent(payload, sig)
@@ -329,6 +330,60 @@ describe('Stripe webhook hardening (TD-1.1)', () => {
       expect(s.notifications.filter((n) => n.type === 'dispute').length).toBe(1);
     });
 
+    it('WH.16b closed(lost) debits every vendor share and reverses buyer points', async () => {
+      const coSeller = await User.create({
+        name: 'Webhook Co Vendor',
+        email: 'webhook-co-vendor@test.com',
+        password: 'password123',
+        role: 'user',
+        balance: { available: 9, pending: 0 },
+      });
+      tx.stripePaymentIntentId = 'pi_test_123';
+      tx.status = 'completed';
+      tx.payout = { status: 'pending' };
+      tx.paymentBreakdown.sellerEarnings = 45;
+      tx.vendorSplits = [
+        { seller: seller._id, amount: 36, isPrimary: true },
+        { seller: coSeller._id, amount: 9, isPrimary: false },
+      ];
+      await tx.save();
+      await User.updateOne(
+        { _id: seller._id },
+        { $set: { 'balance.available': 36, 'balance.pending': 0, 'stats.totalSales': 5 } },
+      );
+      await LoyaltyProgram.create({
+        user: buyer._id,
+        points: 50,
+        pointsHistory: [{ amount: 50, reason: 'purchase', transaction: tx._id }],
+      });
+
+      await postWebhook({
+        type: 'charge.dispute.created',
+        data: {
+          object: {
+            id: 'dp_test_1',
+            payment_intent: 'pi_test_123',
+            reason: 'fraudulent',
+            status: 'needs_response',
+            evidence_details: { due_by: 1893456000 },
+          },
+        },
+      });
+      const res = await postWebhook(closedEvent('lost'));
+      expect(res.status).toBe(200);
+
+      const primary = await User.findById(seller._id);
+      const co = await User.findById(coSeller._id);
+      expect(primary.balance.available).toBe(0);
+      expect(co.balance.available).toBe(0);
+      const loyalty = await LoyaltyProgram.findOne({ user: buyer._id });
+      expect(loyalty.points).toBe(0);
+      expect(loyalty.pointsHistory.filter((entry) => entry.reason === 'refund')).toHaveLength(1);
+
+      await User.deleteOne({ _id: coSeller._id });
+      await LoyaltyProgram.deleteMany({ user: buyer._id });
+    });
+
     it('WH.17 the real created/under_review/closed(won) sequence settles once', async () => {
       tx.status = 'chargeback_open';
       tx.disputeInfo = { stripeDisputeId: 'dp_test_1', status: 'needs_response' };
@@ -375,6 +430,54 @@ describe('Stripe webhook hardening (TD-1.1)', () => {
       expect(listingAfter.quantitySold).toBe(0);
       expect(listingAfter.available).toBe(true);
       expect(listingAfter.sold).toBe(false);
+    });
+
+    it('WH.7b provider refund marks the payout and every vendor split refunded', async () => {
+      const coSeller = await User.create({
+        name: 'Refund Co Vendor',
+        email: 'webhook-refund-co@test.com',
+        password: 'password123',
+        role: 'user',
+        balance: { available: 9, pending: 0 },
+      });
+      tx.stripePaymentIntentId = 'pi_refund_vendor';
+      tx.status = 'completed';
+      tx.payout = { status: 'pending' };
+      tx.paymentBreakdown.sellerEarnings = 45;
+      tx.vendorSplits = [
+        { seller: seller._id, amount: 36, isPrimary: true },
+        { seller: coSeller._id, amount: 9, isPrimary: false },
+      ];
+      await tx.save();
+      await User.updateOne({ _id: seller._id }, { $set: { 'balance.available': 36, 'balance.pending': 0 } });
+      const payoutDoc = await Payout.create({
+        seller: seller._id,
+        transaction: tx._id,
+        listing: listing._id,
+        salePrice: 50,
+        commissionRate: 0.08,
+        commissionAmount: 4,
+        payoutAmount: 36,
+        vendorShareAmount: 9,
+        vendorSplits: [
+          { seller: coSeller._id, amount: 9, commissionPercent: 20, status: 'completed' },
+        ],
+        status: 'completed',
+      });
+
+      const res = await postWebhook({
+        type: 'charge.refunded',
+        data: { object: { payment_intent: 'pi_refund_vendor' } },
+      });
+      expect(res.status).toBe(200);
+
+      const co = await User.findById(coSeller._id);
+      expect(co.balance.available).toBe(0);
+      const payoutAfter = await Payout.findById(payoutDoc._id);
+      expect(payoutAfter.status).toBe('refunded');
+      expect(payoutAfter.vendorSplits[0].status).toBe('refunded');
+
+      await User.deleteOne({ _id: coSeller._id });
     });
 
     it('WH.26 a lost chargeback closes an in-progress return', async () => {

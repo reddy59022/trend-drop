@@ -158,6 +158,42 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
     expect(await Vendor.countDocuments({ listing: listing._id })).toBe(1);
   });
 
+  test('v58.5c - concurrent invites cannot exceed the 100% commission cap', async () => {
+    const listing = await Listing.create({
+      seller: user._id, title: 'Concurrent Invite Listing', description: 'race',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const created = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 0 });
+    expect(created.status).toBe(201);
+    const inviterA = await User.create({
+      name: 'Invite Race A', email: `${seedBase}race-a@test.com`, password: 'password123',
+      country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
+    });
+    const inviterB = await User.create({
+      name: 'Invite Race B', email: `${seedBase}race-b@test.com`, password: 'password123',
+      country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
+    });
+
+    const [a, b] = await Promise.all([
+      request(app).post(`/api/vendors/${created.body._id}/invite`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ email: inviterA.email, commission: 60 }),
+      request(app).post(`/api/vendors/${created.body._id}/invite`)
+        .set('Authorization', `Bearer ${userToken}`)
+        .send({ email: inviterB.email, commission: 60 }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 400]);
+    const vendor = await Vendor.findById(created.body._id);
+    const total = vendor.sellers.filter((member) => !member.isPrimary)
+      .reduce((sum, member) => sum + member.commission, 0);
+    expect(total).toBeLessThanOrEqual(100);
+    await User.deleteMany({ _id: { $in: [inviterA._id, inviterB._id] } });
+  });
+
   test('v58.6 - Should invite a co-vendor by email and enforce the commission cap', async () => {
     const listing = await Listing.create({
       seller: user._id, title: 'Invite Vendor Listing', description: 'invite',

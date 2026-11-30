@@ -81,4 +81,18 @@ describe('LoyaltyProgram page', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/loyalty/redeem', { amount: 100 }));
   });
 
+  test('shows account credit in the account currency, not dollars', async () => {
+    api.get.mockResolvedValue({ data: {
+      points: 150,
+      tier: 'Silver',
+      currency: 'EUR',
+      pointsHistory: [],
+    } });
+
+    renderPage(<LoyaltyProgram />);
+
+    expect(await screen.findByText(/100 points = €1\.00 account credit/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\$1\.00 account credit/i)).not.toBeInTheDocument();
+  });
+
 });

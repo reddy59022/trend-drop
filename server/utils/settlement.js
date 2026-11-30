@@ -66,6 +66,7 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
 
   const split = vendorSplitForTransaction(txn, sellerTake);
   let primaryPaid = false;
+  const completedVendorSplits = [];
 
   for (const share of split.splits) {
     if (!share.seller || share.amount <= 0) continue;
@@ -110,16 +111,20 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
         },
       );
     }
+
+    if (!isPrimary) {
+      completedVendorSplits.push({
+        seller: share.seller,
+        amount: share.amount,
+        commissionPercent: share.commissionPercent,
+        status: 'completed',
+        paidAt: new Date(now),
+      });
+    }
   }
 
   const primaryShare = split.primary?.amount ?? sellerEarnings;
-  const vendorSplits = split.vendors.map((share) => ({
-    seller: share.seller,
-    amount: share.amount,
-    commissionPercent: share.commissionPercent,
-    status: 'completed',
-    paidAt: new Date(now),
-  }));
+  const vendorShareAmount = round2(completedVendorSplits.reduce((sum, share) => sum + share.amount, 0));
 
   // The ledger row is normally written when the order completed; upsert so a
   // transaction that lost it still ends up accounted for, and so a row that was
@@ -132,8 +137,8 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
         status: 'completed',
         paidAt: new Date(now),
         payoutAmount: primaryShare,
-        vendorShareAmount: split.vendorShareAmount,
-        vendorSplits,
+        vendorShareAmount,
+        vendorSplits: completedVendorSplits,
       },
       $setOnInsert: {
         seller: txn.seller,

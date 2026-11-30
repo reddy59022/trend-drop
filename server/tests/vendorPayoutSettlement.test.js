@@ -299,3 +299,34 @@ test('a removed co-vendor cannot leave a sale share uncredited', async () => {
   expect(split.vendors).toHaveLength(0);
   expect(split.primary.amount).toBe(100);
 });
+
+test('settlement does not mark a deleted co-vendor share as paid', async () => {
+  const ghost = await mkUser('Vendor Ghost');
+  const txn = await Transaction.create({
+    listing: listing._id,
+    buyer: buyer._id,
+    seller: primary._id,
+    itemPrice: 100,
+    currency: 'USD',
+    paymentBreakdown: {
+      subtotal: 100,
+      totalPaid: 105,
+      platformFee: 8,
+      sellerEarnings: 92,
+      sellerCredit: 92,
+    },
+    vendorSplits: [
+      { seller: primary._id, amount: 73.6, isPrimary: true },
+      { seller: ghost._id, amount: 18.4, commissionPercent: 20, isPrimary: false },
+    ],
+    status: 'completed',
+  });
+  await User.updateOne({ _id: primary._id }, { $set: { 'balance.pending': 73.6 } });
+  await User.deleteOne({ _id: ghost._id });
+
+  await releaseSellerSettlement(txn);
+
+  const payout = await Payout.findOne({ transaction: txn._id });
+  expect(payout.vendorShareAmount).toBe(0);
+  expect(payout.vendorSplits).toHaveLength(0);
+});

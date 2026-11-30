@@ -12,7 +12,10 @@ router.get('/', auth, async (req, res) => {
       loyalty = await LoyaltyProgram.create({ user: req.user._id, points: 0, tier: 'Silver' });
     }
 
-    res.json(loyalty);
+    res.json({
+      ...loyalty.toObject(),
+      currency: req.user.balance?.currency || 'USD',
+    });
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch loyalty status' });
   }
@@ -104,7 +107,12 @@ router.post('/redeem', auth, async (req, res) => {
     ).catch((error) => console.error('Loyalty tier update failed:', error.message));
   }
 
-  return res.json({ credit, points: loyalty.points, tier });
+  return res.json({
+    credit,
+    points: loyalty.points,
+    tier,
+    currency: req.user.balance?.currency || 'USD',
+  });
 });
 
 // GET /api/loyalty/history - Get points history

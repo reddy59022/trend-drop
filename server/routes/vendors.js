@@ -121,15 +121,52 @@ router.post('/:id/invite', auth, async (req, res) => {
       return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
     }
 
-    vendor.sellers.push({ seller: invited._id, commission: numericCommission });
-    await vendor.save();
+    // Re-check the cap and membership in the same atomic update. Two invites
+    // that both read a 0% committed total must not both push 60% and leave the
+    // team over 100%.
+    const updated = await Vendor.findOneAndUpdate(
+      {
+        _id: vendor._id,
+        'sellers.seller': { $ne: invited._id },
+        $expr: {
+          $lte: [
+            {
+              $add: [
+                {
+                  $sum: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: '$sellers',
+                          as: 'member',
+                          cond: { $ne: ['$$member.isPrimary', true] },
+                        },
+                      },
+                      as: 'member',
+                      in: '$$member.commission',
+                    },
+                  },
+                },
+                numericCommission,
+              ],
+            },
+            100,
+          ],
+        },
+      },
+      { $push: { sellers: { seller: invited._id, commission: numericCommission } } },
+      { new: true },
+    );
+    if (!updated) {
+      return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
+    }
 
-    await vendor.populate([
+    await updated.populate([
       { path: 'listing', select: 'title price images' },
       { path: 'sellers.seller', select: 'name' },
     ]);
 
-    res.json(vendor);
+    res.json(updated);
   } catch (error) {
     res.status(500).json({ message: 'Failed to invite co-vendor' });
   }

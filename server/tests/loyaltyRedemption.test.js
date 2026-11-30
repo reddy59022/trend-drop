@@ -10,7 +10,7 @@ const RUN = `lr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 let user;
 let token;
 
-const mkUser = async (suffix, points = 0) => {
+const mkUser = async (suffix, points = 0, currency = 'USD') => {
   const doc = await User.create({
     name: `Loyalty Redeem ${suffix}`,
     email: `loyalty_redeem_${suffix}_${RUN}@test.com`,
@@ -18,8 +18,8 @@ const mkUser = async (suffix, points = 0) => {
     emailVerified: true,
     authProvider: 'email',
     country: 'US',
-    currency: 'USD',
-    balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+    currency,
+    balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency },
   });
   if (points > 0) {
     await LoyaltyProgram.create({ user: doc._id, points, tier: 'Silver', pointsHistory: [] });
@@ -110,4 +110,27 @@ test('a tier bookkeeping failure does not fail a redemption that already credite
   } finally {
     save.mockRestore();
   }
+});
+
+test('credit is returned in the account currency instead of being assumed USD', async () => {
+  const member = await mkUser('eur', 100, 'EUR');
+  const memberToken = jwt.sign({ id: member._id }, JWT_SECRET, { expiresIn: '30d' });
+
+  const status = await request(app)
+    .get('/api/loyalty')
+    .set('Authorization', `Bearer ${memberToken}`);
+  expect(status.status).toBe(200);
+  expect(status.body.currency).toBe('EUR');
+
+  const res = await request(app)
+    .post('/api/loyalty/redeem')
+    .set('Authorization', `Bearer ${memberToken}`)
+    .send({ amount: 100 });
+
+  expect(res.status).toBe(200);
+  expect(res.body.credit).toBe(1);
+  expect(res.body.currency).toBe('EUR');
+  const fresh = await User.findById(member._id).lean();
+  expect(fresh.balance.available).toBe(1);
+  expect(fresh.balance.currency).toBe('EUR');
 });

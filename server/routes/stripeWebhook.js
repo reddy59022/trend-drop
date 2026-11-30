@@ -199,22 +199,33 @@ async function completeLostChargeback(transaction, dispute) {
   // escrowed sales only touch pending. Stats reverse only for a released sale,
   // because only then was it counted. Atomic and exactly-once via the marker.
   if (hasSettlementRecord && (earnings > 0 || released)) {
-    await settleLostChargeback({
-      sellerId: transaction.seller,
-      transactionId: transaction._id,
-      amount: earnings,
-      released,
-      notification: earnings > 0
-        ? {
-            type: 'dispute',
-            from: transaction.buyer,
-            listing: transaction.listing,
-            transaction: transaction._id,
-            message: 'Chargeback lost. The sale amount has been deducted from your balance.',
-          }
-        : null,
-    });
+    // A vendor sale was paid to more than one seller. Debit every recorded
+    // share, not just the primary: otherwise a lost chargeback still leaves the
+    // co-vendor holding money the platform had to return to the buyer.
+    for (const share of allocateAcrossVendors(transaction, earnings)) {
+      if (share.amount <= 0) continue;
+      await settleLostChargeback({
+        sellerId: share.seller,
+        transactionId: transaction._id,
+        amount: share.amount,
+        released,
+        notification: earnings > 0
+          ? {
+              type: 'dispute',
+              from: transaction.buyer,
+              listing: transaction.listing,
+              transaction: transaction._id,
+              message: share.isPrimary
+                ? 'Chargeback lost. The sale amount has been deducted from your balance.'
+                : 'Chargeback lost on a vendor sale. Your share has been deducted from your balance.',
+            }
+          : null,
+      });
+    }
   }
+
+  // Cashback follows the sale: a charged-back purchase cannot keep its points.
+  await reversePurchasePoints(transaction).catch((e) => console.error('Loyalty reversal failed:', e.message));
 
   await closeReturnsForLostChargeback(transaction, refundAmount);
 
@@ -222,7 +233,13 @@ async function completeLostChargeback(transaction, dispute) {
   // or paid on the seller dashboard.
   await Payout.updateMany(
     { transaction: transaction._id, status: { $ne: 'refunded' } },
-    { $set: { status: 'refunded', refundedAt: new Date() } },
+    {
+      $set: {
+        status: 'refunded',
+        refundedAt: new Date(),
+        'vendorSplits.$[].status': 'refunded',
+      },
+    },
   );
   if (transaction.escrow && ['active', 'disputed'].includes(transaction.escrow.status)) {
     await Transaction.updateOne(
@@ -611,6 +628,20 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
             };
           }
           await transaction.save();
+
+          // The separate payout ledger is what the seller dashboard reads.
+          // Flip it and every embedded vendor share so a provider-issued refund
+          // cannot keep showing the sale as completed/paid.
+          await Payout.updateMany(
+            { transaction: transaction._id, status: { $ne: 'refunded' } },
+            {
+              $set: {
+                status: 'refunded',
+                refundedAt: new Date(),
+                'vendorSplits.$[].status': 'refunded',
+              },
+            },
+          ).catch((e) => console.error('Provider refund payout sync failed:', e.message));
 
           // Keep the consolidated Order in sync: the buyer's order must not
           // stay "confirmed" after the payment provider refunded its item.
