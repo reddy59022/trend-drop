@@ -58,9 +58,11 @@ describe('EnterpriseApi page', () => {
     renderPage(<EnterpriseApi />);
 
     await waitFor(() => expect(screen.getByRole('button', { name: /register webhook/i })).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText(/https url/i), { target: { value: 'https://merchant.example/webhook' } });
     fireEvent.click(screen.getByRole('button', { name: /register webhook/i }));
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/enterprise/webhook', expect.objectContaining({
+      url: 'https://merchant.example/webhook',
       events: expect.arrayContaining(['order.updated']),
     })));
   });

@@ -98,4 +98,21 @@ describe('Subscriptions page', () => {
     expect(screen.queryByText('$9.99')).not.toBeInTheDocument();
   });
 
+  test('disables the current plan instead of re-subscribing to it', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/subscriptions/plans') return Promise.resolve({ data: [
+        { id: 'free', name: 'Free', price: 0, annualPrice: 0, features: {} },
+        { id: 'basic', name: 'Basic', price: 9.99, annualPrice: 95.90, features: {} },
+      ] });
+      if (url === '/subscriptions') return Promise.resolve({ data: { tier: 'basic' } });
+      return Promise.resolve({ data: [] });
+    });
+    renderPage(<Subscriptions />);
+
+    const current = await screen.findByRole('button', { name: 'Current Plan' });
+    expect(current).toBeDisabled();
+    fireEvent.click(current);
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
 });

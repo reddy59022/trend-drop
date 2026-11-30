@@ -165,13 +165,16 @@ router.post('/outfits', auth, async (req, res) => {
       createdAt: new Date(),
     };
 
-    await AIStylist.findOneAndUpdate(
+    const updated = await AIStylist.findOneAndUpdate(
       { user: req.user._id },
       { $push: { outfits: outfit } },
-      { upsert: true }
+      { upsert: true, new: true }
     );
 
-    res.json(outfit);
+    // Return the stored subdocument so clients receive its generated _id and
+    // can delete/edit the outfit without an extra round trip.
+    const saved = updated?.outfits?.[updated.outfits.length - 1];
+    res.json(saved || outfit);
   } catch (error) {
     res.status(500).json({ message: 'Failed to create outfit' });
   }
@@ -191,6 +194,31 @@ router.get('/outfits', auth, async (req, res) => {
     res.json(outfits);
   } catch (error) {
     res.status(500).json({ message: 'Failed to get outfits' });
+  }
+});
+
+// DELETE /api/ai-stylist/outfits/:outfitId - Delete an outfit
+router.delete('/outfits/:outfitId', auth, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.outfitId)) {
+      return res.status(400).json({ message: 'Invalid outfit id' });
+    }
+
+    // The filter scopes the pull to this user's document, so an id belonging
+    // to another account can never be deleted by guessing it.
+    const stylist = await AIStylist.findOneAndUpdate(
+      { user: req.user._id, 'outfits._id': req.params.outfitId },
+      { $pull: { outfits: { _id: req.params.outfitId } } },
+      { new: true }
+    );
+
+    if (!stylist) {
+      return res.status(404).json({ message: 'Outfit not found' });
+    }
+
+    return res.json({ message: 'Outfit deleted' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to delete outfit' });
   }
 });
 

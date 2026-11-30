@@ -319,6 +319,7 @@ export const getAITrends = () => api.get('/ai-stylist/trends');
 export const getOutfitSuggestions = (data) => api.post('/ai-stylist/outfit-suggestion', data);
 export const getUserOutfits = () => api.get('/ai-stylist/outfits');
 export const createOutfit = (data) => api.post('/ai-stylist/outfits', data);
+export const deleteOutfit = (outfitId) => withValidResourceId(outfitId, 'outfit', () => api.delete(`/ai-stylist/outfits/${outfitId}`));
 export const getSearchBrands = () => api.get('/search/brands');
 export const getSearchColors = (category) => api.get(`/search/colors?category=${category}`);
 export const getSearchSizes = (category) => api.get(`/search/sizes?category=${category}`);

@@ -119,6 +119,20 @@ describe('v54.0 Video Shopping Integration', () => {
     expect(res.status).toBe(403);
   });
 
+  test('v54.5b - Should reject a non-http video URL or invalid duration', async () => {
+    const unsafe = await request(app)
+      .post('/api/video-shopping/upload')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: testListing._id, videoUrl: 'javascript:alert(1)', duration: 15 });
+    expect(unsafe.status).toBe(400);
+
+    const badDuration = await request(app)
+      .post('/api/video-shopping/upload')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: testListing._id, videoUrl: 'https://example.com/clip.mp4', duration: -1 });
+    expect(badDuration.status).toBe(400);
+  });
+
   test('v54.6 - Should get single video and increment views', async () => {
     const initialViews = testVideo.analytics.views;
     const res = await request(app)

@@ -21,6 +21,9 @@ router.get('/', auth, async (req, res) => {
 router.post('/', auth, async (req, res) => {
   try {
     const { listingId, commission } = req.body;
+    if (!isValidObjectId(listingId)) {
+      return res.status(400).json({ message: 'Invalid listingId' });
+    }
     const numericCommission = Number(commission);
     if (!Number.isFinite(numericCommission) || numericCommission < 0 || numericCommission > 100) {
       return res.status(400).json({ message: 'Commission must be a number between 0 and 100' });
@@ -32,6 +35,13 @@ router.post('/', auth, async (req, res) => {
     }
     if (listing.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the listing seller can open a vendor row' });
+    }
+
+    // A listing has at most one vendor row; a second create would split the
+    // same listing across unrelated commission records.
+    const existing = await Vendor.findOne({ listing: listingId });
+    if (existing) {
+      return res.status(400).json({ message: 'A vendor listing already exists for this listing' });
     }
 
     const vendor = await Vendor.create({
@@ -55,7 +65,7 @@ router.post('/:id/invite', auth, async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid vendor ID' });
     }
-    const { sellerId, commission } = req.body;
+    const { sellerId, email, commission } = req.body;
     const numericCommission = Number(commission);
     if (!Number.isFinite(numericCommission) || numericCommission < 0 || numericCommission > 100) {
       return res.status(400).json({ message: 'Commission must be a number between 0 and 100' });
@@ -73,16 +83,41 @@ router.post('/:id/invite', auth, async (req, res) => {
     }
 
     const User = require('../models/User');
-    const invited = await User.findById(sellerId);
+    let invited = null;
+    if (sellerId !== undefined && sellerId !== null) {
+      if (!isValidObjectId(sellerId)) {
+        return res.status(400).json({ message: 'Invalid seller id' });
+      }
+      invited = await User.findById(sellerId);
+    } else if (typeof email === 'string' && email.trim()) {
+      // Invite by email is the UI path: seller ids are internal and must not
+      // require one user to know another account's database id.
+      invited = await User.findOne({ email: email.trim().toLowerCase() });
+    } else {
+      return res.status(400).json({ message: 'A seller id or email is required' });
+    }
     if (!invited) {
       return res.status(404).json({ message: 'Seller not found' });
+    }
+    if (invited._id.toString() === req.user._id.toString()) {
+      return res.status(400).json({ message: 'You are already the primary seller' });
     }
     if (vendor.sellers.some((s) => s.seller.toString() === invited._id.toString())) {
       return res.status(400).json({ message: 'Seller is already a vendor member' });
     }
 
+    const committed = vendor.sellers.reduce((sum, member) => sum + (Number(member.commission) || 0), 0);
+    if (committed + numericCommission > 100) {
+      return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
+    }
+
     vendor.sellers.push({ seller: invited._id, commission: numericCommission });
     await vendor.save();
+
+    await vendor.populate([
+      { path: 'listing', select: 'title price images' },
+      { path: 'sellers.seller', select: 'name' },
+    ]);
 
     res.json(vendor);
   } catch (error) {

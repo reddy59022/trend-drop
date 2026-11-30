@@ -9,6 +9,8 @@ const EnterpriseApi = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [registeringWebhook, setRegisteringWebhook] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -39,19 +41,33 @@ const EnterpriseApi = () => {
         ? `Export ready: ${recordCount} records`
         : 'Export ready');
     } catch (error) {
-      console.error('Error exporting:', error);
+      toast.error(error.response?.data?.message || 'Export failed');
     }
   };
 
   const handleRegisterWebhook = async () => {
+    let parsed;
+    try {
+      parsed = new URL(webhookUrl);
+    } catch (_) {
+      toast.error('Enter a valid HTTPS webhook URL');
+      return;
+    }
+    if (parsed.protocol !== 'https:') {
+      toast.error('Webhook URL must use HTTPS');
+      return;
+    }
+    setRegisteringWebhook(true);
     try {
       await api.post('/enterprise/webhook', {
-        url: 'https://your-app.com/webhook',
+        url: parsed.toString(),
         events: ['order.created', 'order.updated']
       });
       toast.success('Webhook registered!');
     } catch (error) {
-      console.error('Error registering webhook:', error);
+      toast.error(error.response?.data?.message || 'Failed to register webhook');
+    } finally {
+      setRegisteringWebhook(false);
     }
   };
 
@@ -73,17 +89,28 @@ const EnterpriseApi = () => {
 
       <div className="glass-card" style={{ padding: 24, marginBottom: 24 }}>
         <h3 style={{ marginTop: 0 }}>API Access</h3>
-        <p>Your API key for enterprise integrations:</p>
-        <div style={{ 
-          background: 'var(--td-surface)', 
-          padding: 16, 
-          borderRadius: 'var(--td-radius-lg)', 
-          fontFamily: 'monospace',
-          marginBottom: 16
-        }}>
-          api_key_{user?._id?.substring(0, 8)}_*****
-        </div>
+        <p>
+          Enterprise endpoints use your authenticated TrendDrop session. Access is limited to
+          your own listings and orders; no separate API key is issued in the web app.
+        </p>
         <p>Rate Limit: 1000 requests/hour</p>
+      </div>
+
+      <div className="glass-card" style={{ padding: 24, marginBottom: 24 }}>
+        <h3 style={{ marginTop: 0 }}>Webhook endpoint</h3>
+        <label htmlFor="enterprise-webhook-url" className="form-label">HTTPS URL</label>
+        <input
+          id="enterprise-webhook-url"
+          type="url"
+          className="form-input"
+          value={webhookUrl}
+          onChange={(e) => setWebhookUrl(e.target.value)}
+          placeholder="https://your-app.com/webhook"
+          style={{ marginBottom: 12 }}
+        />
+        <button onClick={handleRegisterWebhook} className="btn btn-primary" disabled={!webhookUrl || registeringWebhook}>
+          <FaShareSquare /> {registeringWebhook ? 'Registering…' : 'Register Webhook'}
+        </button>
       </div>
 
       <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
@@ -92,9 +119,6 @@ const EnterpriseApi = () => {
         </button>
         <button onClick={() => handleExport('orders')} className="btn btn-primary">
           <FaDownload /> Export Orders
-        </button>
-        <button onClick={handleRegisterWebhook} className="btn btn-primary">
-          <FaShareSquare /> Register Webhook
         </button>
       </div>
 

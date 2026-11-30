@@ -20,7 +20,7 @@ jest.mock('socket.io-client', () => {
 jest.mock('browser-image-compression', () => ({ __esModule: true, default: jest.fn(async (f) => f) }));
 
 import api from '../../services/api';
-import { getAIPreferences, updateAIPreferences, getAIRecommendations, generateAIRecommendations, getAITrends, getUserOutfits, createOutfit } from '../../services/api';
+import { getAIPreferences, updateAIPreferences, getAIRecommendations, generateAIRecommendations, getAITrends, getUserOutfits, createOutfit, deleteOutfit } from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing  } from '../../test-utils';
 
 import AIStylist from '../AIStylist';
@@ -30,7 +30,7 @@ beforeEach(() => { resetTestState(); resetApiMock(api); setAuth(authUser()); set
 describe('AIStylist page', () => {
 
   const stubAll = () => {
-  api.getAIPreferences.mockResolvedValue({ data: [] });
+  api.getAIPreferences.mockResolvedValue({ data: {} });
   api.getAIRecommendations.mockResolvedValue({ data: [] });
   api.getAITrends.mockResolvedValue({ data: [] });
   api.getUserOutfits.mockResolvedValue({ data: [] });
@@ -53,6 +53,19 @@ describe('AIStylist page', () => {
     api.get.mockRejectedValue(new Error('boom'));
     renderPage(<AIStylist />);
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
+  });
+
+  test('deletes an outfit from the signed-in user outfit list', async () => {
+    stubAll();
+    getUserOutfits.mockResolvedValue({ data: [{ _id: 'outfit1', name: 'Summer Look', items: [] }] });
+    deleteOutfit.mockResolvedValue({ data: { message: 'Outfit deleted' } });
+    renderPage(<AIStylist />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /My Outfits/i }));
+    const remove = await screen.findByRole('button', { name: /Delete outfit Summer Look/i });
+    fireEvent.click(remove);
+
+    await waitFor(() => expect(deleteOutfit).toHaveBeenCalledWith('outfit1'));
   });
 
 });

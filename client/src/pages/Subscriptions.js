@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { FaCreditCard, FaCheck, FaCrown, FaStar, FaGem, FaRocket } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
 import { formatPrice } from '../utils/helpers';
 
@@ -42,9 +43,10 @@ const Subscriptions = () => {
   const handleSubscribe = async (tier) => {
     try {
       await api.post('/subscriptions/subscribe', { tier, billingCycle });
+      toast.success('Subscription updated');
       fetchData();
     } catch (error) {
-      console.error('Error subscribing:', error);
+      toast.error(error.response?.data?.message || 'Failed to update subscription');
     }
   };
 
@@ -58,9 +60,10 @@ const Subscriptions = () => {
     if (!ok) return;
     try {
       await api.post('/subscriptions/cancel');
+      toast.success('Subscription cancelled');
       fetchData();
     } catch (error) {
-      console.error('Error cancelling:', error);
+      toast.error(error.response?.data?.message || 'Failed to cancel subscription');
     }
   };
 
@@ -124,7 +127,7 @@ const Subscriptions = () => {
             </ul>
             <button
               onClick={() => plan.price > 0 && handleSubscribe(plan.id)}
-              disabled={plan.price === 0}
+              disabled={plan.price === 0 || subscription?.tier === plan.id}
               className="btn btn-primary"
               style={{ width: '100%' }}
             >

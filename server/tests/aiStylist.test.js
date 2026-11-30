@@ -121,6 +121,30 @@ describe('v46.0 AI Stylist Recommendations', () => {
     expect(getRes.body.length).toBeGreaterThan(0);
   });
 
+  test('v46.6b - Should delete only the signed-in user\'s outfit', async () => {
+    const created = await request(app)
+      .post('/api/ai-stylist/outfits')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ name: 'Outfit to remove', items: [testListing._id] });
+    expect(created.status).toBe(200);
+    expect(created.body._id).toBeTruthy();
+
+    const removed = await request(app)
+      .delete(`/api/ai-stylist/outfits/${created.body._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(removed.status).toBe(200);
+
+    const repeat = await request(app)
+      .delete(`/api/ai-stylist/outfits/${created.body._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(repeat.status).toBe(404);
+
+    const invalid = await request(app)
+      .delete('/api/ai-stylist/outfits/not-an-id')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(invalid.status).toBe(400);
+  });
+
   test('v46.7 - Should get seasonal trends', async () => {
     const res = await request(app)
       .get('/api/ai-stylist/trends');

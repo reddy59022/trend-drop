@@ -51,4 +51,45 @@ describe('Vendors page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+  test('creates a vendor row from one of the seller real listings', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/vendors') return Promise.resolve({ data: [] });
+      if (url === '/users/me/listings') return Promise.resolve({ data: { listings: [{ _id: 'listing123', title: 'Vintage Denim Jacket' }] } });
+      return Promise.resolve({ data: [] });
+    });
+    api.post.mockResolvedValue({ data: { _id: 'vendor1' } });
+    renderPage(<Vendors />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Create Vendor Listing/i }));
+    fireEvent.change(screen.getByLabelText(/Listing to open for co-vendors/i), { target: { value: 'listing123' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Create$/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/vendors', {
+      listingId: 'listing123',
+      commission: 10,
+    }));
+  });
+
+  test('invites a co-vendor by email from the manage dialog', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/vendors') return Promise.resolve({ data: [{
+        _id: 'vendor1', listing: { title: 'Vintage Denim Jacket' },
+        sellers: [{ _id: 'member1', seller: { name: 'E2E Seller' }, commission: 10, isPrimary: true }],
+      }] });
+      if (url === '/users/me/listings') return Promise.resolve({ data: { listings: [] } });
+      return Promise.resolve({ data: [] });
+    });
+    api.post.mockResolvedValue({ data: { _id: 'vendor1', sellers: [] } });
+    renderPage(<Vendors />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Manage Vendors/i }));
+    fireEvent.change(screen.getByLabelText(/Invite a seller by email/i), { target: { value: 'covendor@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /Invite seller/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/vendors/vendor1/invite', {
+      email: 'covendor@example.com',
+      commission: 10,
+    }));
+  });
+
 });

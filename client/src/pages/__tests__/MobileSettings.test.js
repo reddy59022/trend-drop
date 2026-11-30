@@ -51,4 +51,13 @@ describe('MobileSettings page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+  test('does not register a fabricated push token in a browser', async () => {
+    api.get.mockResolvedValue({ data: {} });
+    renderPage(<MobileSettings />);
+
+    await waitFor(() => expect(screen.getByText(/Push notifications are registered by the TrendDrop iOS and Android apps/i)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: /Register Push Token/i })).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalledWith('/mobile/push-token', expect.anything());
+  });
+
 });

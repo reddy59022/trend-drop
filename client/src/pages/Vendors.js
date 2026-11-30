@@ -1,16 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { FaStore, FaPlus, FaUsers, FaPercentage, FaChartLine } from 'react-icons/fa';
+import { FaStore, FaPlus, FaUsers, FaPercentage, FaChartLine, FaUserPlus } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const Vendors = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [vendors, setVendors] = useState([]);
+  const [userListings, setUserListings] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [selectedListing, setSelectedListing] = useState('');
+  const [commission, setCommission] = useState('10');
+  const [creating, setCreating] = useState(false);
+  const [manageVendor, setManageVendor] = useState(null);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteCommission, setInviteCommission] = useState('10');
+  const [inviting, setInviting] = useState(false);
+  const { dialogProps } = useDialogA11y({
+    isOpen: Boolean(manageVendor),
+    onClose: () => setManageVendor(null),
+    titleId: 'vendors-manage-title',
+  });
 
   useEffect(() => {
     if (!user) {
@@ -23,23 +37,68 @@ const Vendors = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/vendors');
-      setVendors(res.data || []);
+      const [vendorsRes, listingsRes] = await Promise.all([
+        api.get('/vendors'),
+        api.get('/users/me/listings'),
+      ]);
+      setVendors(Array.isArray(vendorsRes.data) ? vendorsRes.data : []);
+      setUserListings(Array.isArray(listingsRes.data) ? listingsRes.data : (listingsRes.data?.listings || []));
     } catch (error) {
-      console.error('Error fetching vendors:', error);
+      toast.error(error.response?.data?.message || 'Failed to load vendor listings');
     } finally {
       setLoading(false);
     }
   };
 
   const handleCreate = async () => {
+    if (!selectedListing) return;
+    const numericCommission = Number(commission);
+    if (!Number.isFinite(numericCommission) || numericCommission < 0 || numericCommission > 100) {
+      toast.error('Commission must be a number between 0 and 100');
+      return;
+    }
+    setCreating(true);
     try {
-      await api.post('/vendors', { listingId: selectedListing, commission: 10 });
+      await api.post('/vendors', { listingId: selectedListing, commission: numericCommission });
+      toast.success('Vendor listing created');
       setShowCreate(false);
       setSelectedListing('');
+      setCommission('10');
       fetchData();
     } catch (error) {
-      console.error('Error creating vendor listing:', error);
+      toast.error(error.response?.data?.message || 'Failed to create vendor listing');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleInvite = async (e) => {
+    e.preventDefault();
+    const email = inviteEmail.trim().toLowerCase();
+    const numericCommission = Number(inviteCommission);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast.error('Enter a valid seller email');
+      return;
+    }
+    if (!Number.isFinite(numericCommission) || numericCommission < 0 || numericCommission > 100) {
+      toast.error('Commission must be a number between 0 and 100');
+      return;
+    }
+    setInviting(true);
+    try {
+      const res = await api.post(`/vendors/${manageVendor._id}/invite`, {
+        email,
+        commission: numericCommission,
+      });
+      toast.success('Co-vendor invited');
+      setManageVendor(res.data);
+      setInviteEmail('');
+      setInviteCommission('10');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to invite co-vendor');
+    } finally {
+      setInviting(false);
     }
   };
 
@@ -63,35 +122,58 @@ const Vendors = () => {
         <div style={{ flex: 1, minWidth: 200 }}>
           <h3><FaChartLine /> Vendor Performance</h3>
           <p>Total Listings: {vendors.length}</p>
-          <p>Co-Vendors: {vendors.reduce((sum, v) => sum + (v.sellers?.length || 0) - 1, 0)}</p>
+          <p>Co-Vendors: {vendors.reduce((sum, v) => sum + Math.max(0, (v.sellers?.length || 0) - 1), 0)}</p>
         </div>
-        
-        <button onClick={() => setShowCreate(true)} className="btn btn-primary">
+
+        <button onClick={() => setShowCreate(true)} className="btn btn-primary" disabled={!userListings.length}>
           <FaPlus /> Create Vendor Listing
         </button>
       </div>
 
       {showCreate && (
         <div className="glass-card" style={{ padding: 20, marginBottom: 24 }}>
-          <h3>Create Vendor Listing</h3>
-          <select 
-            aria-label="Listing to add a co-vendor to"
-            value={selectedListing} 
-            onChange={(e) => setSelectedListing(e.target.value)}
-            className="input"
-            style={{ width: '100%', marginBottom: 16 }}
-          >
-            <option value="">Select a listing</option>
-            <option value="listing-1">Listing 1</option>
-          </select>
-          <div style={{ display: 'flex', gap: 12 }}>
-            <button onClick={handleCreate} className="btn btn-primary" disabled={!selectedListing}>
-              Create
-            </button>
-            <button onClick={() => setShowCreate(false)} className="btn btn-outline">
-              Cancel
-            </button>
-          </div>
+          <h3 style={{ marginTop: 0 }}>Create Vendor Listing</h3>
+          {userListings.length === 0 ? (
+            <p style={{ color: 'var(--td-text-secondary)' }}>
+              You need an active listing before you can open a vendor listing.
+            </p>
+          ) : (
+            <>
+              <label htmlFor="vendors-listing" className="form-label">Listing</label>
+              <select
+                id="vendors-listing"
+                aria-label="Listing to open for co-vendors"
+                value={selectedListing}
+                onChange={(e) => setSelectedListing(e.target.value)}
+                className="input"
+                style={{ width: '100%', marginBottom: 12 }}
+              >
+                <option value="">Select a listing</option>
+                {userListings.map((listing) => (
+                  <option key={listing._id} value={listing._id}>{listing.title}</option>
+                ))}
+              </select>
+              <label htmlFor="vendors-commission" className="form-label">Primary seller commission (%)</label>
+              <input
+                id="vendors-commission"
+                type="number"
+                min="0"
+                max="100"
+                className="form-input"
+                value={commission}
+                onChange={(e) => setCommission(e.target.value)}
+                style={{ marginBottom: 16 }}
+              />
+              <div style={{ display: 'flex', gap: 12 }}>
+                <button onClick={handleCreate} className="btn btn-primary" disabled={!selectedListing || creating}>
+                  {creating ? 'Creating…' : 'Create'}
+                </button>
+                <button onClick={() => setShowCreate(false)} className="btn btn-outline">
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -99,7 +181,7 @@ const Vendors = () => {
         {vendors.map(vendor => (
           <div key={vendor._id} className="glass-card" style={{ padding: 20 }}>
             <h4 style={{ margin: '0 0 12px 0' }}>{vendor.listing?.title}</h4>
-            
+
             <div style={{ marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                 <FaUsers /> Sellers: {vendor.sellers?.length || 0}
@@ -112,8 +194,17 @@ const Vendors = () => {
               </div>
             </div>
 
-            <button className="btn btn-outline" style={{ width: '100%' }}>
-              Manage Vendors
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ width: '100%' }}
+              onClick={() => {
+                setManageVendor(vendor);
+                setInviteEmail('');
+                setInviteCommission('10');
+              }}
+            >
+              <FaUsers /> Manage Vendors
             </button>
           </div>
         ))}
@@ -126,6 +217,78 @@ const Vendors = () => {
           </div>
         )}
       </div>
+
+      {manageVendor && (
+        <div className="modal-overlay" onClick={() => setManageVendor(null)}>
+          <div
+            {...dialogProps}
+            className="modal-content glass-card"
+            onClick={(e) => e.stopPropagation()}
+            style={{ outline: 'none', maxWidth: 520 }}
+          >
+            <div className="modal-header">
+              <h2 id="vendors-manage-title">Manage Vendors</h2>
+              <button
+                type="button"
+                className="modal-close btn btn-icon btn-ghost"
+                onClick={() => setManageVendor(null)}
+                aria-label="Close vendor management dialog"
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ marginTop: 0 }}>
+                <strong>{manageVendor.listing?.title}</strong>
+              </p>
+              <h3 style={{ fontSize: 15 }}>Current sellers</h3>
+              <ul style={{ paddingLeft: 18, marginBottom: 20 }}>
+                {(manageVendor.sellers || []).map((member) => (
+                  <li key={member._id || member.seller?._id || member.seller}>
+                    {member.seller?.name || member.seller?.email || 'Seller'}
+                    {' — '}{member.commission || 0}%
+                    {member.isPrimary ? ' (primary)' : ''}
+                  </li>
+                ))}
+              </ul>
+
+              <form onSubmit={handleInvite}>
+                <label htmlFor="vendors-invite-email" className="form-label">Invite a seller by email</label>
+                <input
+                  id="vendors-invite-email"
+                  type="email"
+                  className="form-input"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="seller@example.com"
+                  required
+                  style={{ marginBottom: 12 }}
+                />
+                <label htmlFor="vendors-invite-commission" className="form-label">Commission for this seller (%)</label>
+                <input
+                  id="vendors-invite-commission"
+                  type="number"
+                  min="0"
+                  max="100"
+                  className="form-input"
+                  value={inviteCommission}
+                  onChange={(e) => setInviteCommission(e.target.value)}
+                  required
+                  style={{ marginBottom: 16 }}
+                />
+                <div className="modal-footer" style={{ padding: 0 }}>
+                  <button type="button" onClick={() => setManageVendor(null)} className="btn btn-outline">
+                    Close
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={inviting}>
+                    <FaUserPlus /> {inviting ? 'Inviting…' : 'Invite seller'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -5,6 +5,16 @@ const { isValidObjectId } = require('../utils/validators');
 const Video = require('../models/Video');
 const Listing = require('../models/Listing');
 
+const isHttpUrl = (value) => {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch (_) {
+    return false;
+  }
+};
+
 // GET /api/video-shopping - Get all videos for current user
 router.get('/', auth, async (req, res) => {
   try {
@@ -41,6 +51,27 @@ router.post('/upload', auth, async (req, res) => {
     if (!isValidObjectId(listingId)) {
       return res.status(400).json({ message: 'Invalid listingId' });
     }
+    if (!isHttpUrl(videoUrl)) {
+      return res.status(400).json({ message: 'A valid http(s) video URL is required' });
+    }
+    if (thumbnailUrl !== undefined && thumbnailUrl !== null && thumbnailUrl !== '' && !isHttpUrl(thumbnailUrl)) {
+      return res.status(400).json({ message: 'thumbnailUrl must be a valid http(s) URL' });
+    }
+    if (duration !== undefined && duration !== null
+      && (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0 || duration > 86400)) {
+      return res.status(400).json({ message: 'duration must be a number between 0 and 86400 seconds' });
+    }
+    if (title !== undefined && title !== null && typeof title !== 'string') {
+      return res.status(400).json({ message: 'title must be a string' });
+    }
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return res.status(400).json({ message: 'description must be a string' });
+    }
+    for (const [field, value] of [['effects', effects], ['tags', tags]]) {
+      if (value !== undefined && value !== null && (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))) {
+        return res.status(400).json({ message: `${field} must be an array of strings` });
+      }
+    }
 
     const listing = await Listing.findById(listingId);
     if (!listing) {
@@ -53,11 +84,11 @@ router.post('/upload', auth, async (req, res) => {
     const video = await Video.create({
       listing: listingId,
       seller: req.user._id,
-      videoUrl,
-      thumbnailUrl,
-      duration,
-      title: title || listing.title,
-      description,
+      videoUrl: videoUrl.trim(),
+      thumbnailUrl: thumbnailUrl || '',
+      duration: duration || 0,
+      title: (title && title.trim()) || listing.title,
+      description: description || '',
       effects: effects || [],
       tags: tags || [],
       status: 'processing'

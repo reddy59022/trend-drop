@@ -1,17 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
-import { FaVideo, FaUpload, FaHeart, FaShare, FaChartLine, FaPlus, FaFilm, FaEye } from 'react-icons/fa';
+import { FaVideo, FaUpload, FaHeart, FaShare, FaChartLine, FaPlus, FaFilm, FaEye, FaTrash, FaExternalLinkAlt } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
+import { parseVideoUrl, isValidVideoUrl, getVideoPlatformLabel } from '../utils/videoEmbed';
 
 const VideoShopping = () => {
   const { user } = useAuth();
+  const confirmDialog = useConfirm();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [videos, setVideos] = useState([]);
   const [showUpload, setShowUpload] = useState(false);
   const [selectedListing, setSelectedListing] = useState('');
   const [userListings, setUserListings] = useState([]);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [duration, setDuration] = useState('15');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -41,17 +50,54 @@ const VideoShopping = () => {
 
   const handleUpload = async () => {
     if (!selectedListing) return;
-    
+    if (!isValidVideoUrl(videoUrl)) {
+      toast.error('Enter a YouTube, Instagram, TikTok, Vimeo, X or direct video URL');
+      return;
+    }
+    const durationNumber = Number(duration);
+    if (!Number.isFinite(durationNumber) || durationNumber <= 0 || durationNumber > 86400) {
+      toast.error('Duration must be between 1 and 86400 seconds');
+      return;
+    }
+
+    setSaving(true);
     try {
       await api.post('/video-shopping/upload', {
         listingId: selectedListing,
-        videoUrl: 'https://example.com/placeholder.mp4',
-        duration: 15
+        videoUrl: videoUrl.trim(),
+        duration: durationNumber,
+        title: title.trim() || undefined,
+        description: description.trim() || undefined,
       });
+      toast.success('Video added to your shop');
       setShowUpload(false);
+      setSelectedListing('');
+      setVideoUrl('');
+      setTitle('');
+      setDescription('');
+      setDuration('15');
       fetchData();
     } catch (error) {
-      console.error('Error uploading video:', error);
+      toast.error(error.response?.data?.message || 'Failed to add video');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (video) => {
+    const ok = await confirmDialog({
+      title: 'Delete video?',
+      message: 'This removes the video from your video shop and its analytics.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/video-shopping/${video._id}`);
+      toast.success('Video deleted');
+      setVideos((current) => current.filter((item) => item._id !== video._id));
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete video');
     }
   };
 
@@ -60,7 +106,7 @@ const VideoShopping = () => {
       await api.post(`/video-shopping/${videoId}/like`);
       fetchData();
     } catch (error) {
-      console.error('Error liking video:', error);
+      toast.error('Failed to like video');
     }
   };
 
@@ -69,7 +115,7 @@ const VideoShopping = () => {
       await api.post(`/video-shopping/${videoId}/share`);
       fetchData();
     } catch (error) {
-      console.error('Error sharing video:', error);
+      toast.error('Failed to share video');
     }
   };
 
@@ -118,9 +164,54 @@ const VideoShopping = () => {
               <option key={listing._id} value={listing._id}>{listing.title}</option>
             ))}
           </select>
+          <label htmlFor="video-shopping-url" className="form-label">Video URL</label>
+          <input
+            id="video-shopping-url"
+            type="url"
+            className="form-input"
+            value={videoUrl}
+            onChange={(e) => setVideoUrl(e.target.value)}
+            placeholder="https://youtube.com/watch?v=... or https://.../clip.mp4"
+            required
+            style={{ width: '100%', marginBottom: 12 }}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12, marginBottom: 12 }}>
+            <div>
+              <label htmlFor="video-shopping-title" className="form-label">Title (optional)</label>
+              <input
+                id="video-shopping-title"
+                className="form-input"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Defaults to the listing title"
+              />
+            </div>
+            <div>
+              <label htmlFor="video-shopping-duration" className="form-label">Duration (seconds)</label>
+              <input
+                id="video-shopping-duration"
+                type="number"
+                min="1"
+                max="86400"
+                className="form-input"
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+              />
+            </div>
+          </div>
+          <label htmlFor="video-shopping-description" className="form-label">Description (optional)</label>
+          <textarea
+            id="video-shopping-description"
+            className="form-input"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Tell buyers what makes this piece special"
+            rows={2}
+            style={{ width: '100%', marginBottom: 16 }}
+          />
           <div style={{ display: 'flex', gap: 12 }}>
-            <button onClick={handleUpload} className="btn btn-primary" disabled={!selectedListing}>
-              <FaUpload /> Upload
+            <button onClick={handleUpload} className="btn btn-primary" disabled={!selectedListing || !videoUrl || saving}>
+              <FaUpload /> {saving ? 'Adding…' : 'Add video'}
             </button>
             <button onClick={() => setShowUpload(false)} className="btn btn-outline">
               Cancel
@@ -133,9 +224,25 @@ const VideoShopping = () => {
         {videos.map(video => (
           <div key={video._id} className="glass-card" style={{ padding: 16 }}>
             <div style={{ position: 'relative', marginBottom: 12 }}>
-              {video.thumbnailUrl ? (
+              {(() => {
+                const media = parseVideoUrl(video.videoUrl);
+                if (media?.type === 'direct') {
+                  return <video controls preload="metadata" src={video.videoUrl} style={{ width: '100%', borderRadius: 'var(--td-radius-lg)', background: '#000' }} />;
+                }
+                if (media && media.platform !== 'unknown' && media.embedUrl) {
+                  return (
+                    <iframe
+                      src={media.embedUrl}
+                      title={video.title || video.listing?.title || 'Product video'}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                      style={{ width: '100%', aspectRatio: '16/9', border: 0, borderRadius: 'var(--td-radius-lg)', background: '#000' }}
+                    />
+                  );
+                }
+                return video.thumbnailUrl ? (
                 <img src={video.thumbnailUrl} alt={video.title} style={{ width: '100%', borderRadius: 'var(--td-radius-lg)' }} />
-              ) : (
+                ) : (
                 <div style={{ 
                   background: 'var(--td-primary)', 
                   aspectRatio: '16/9', 
@@ -146,7 +253,8 @@ const VideoShopping = () => {
                 }}>
                   <FaFilm size={48} color="white" />
                 </div>
-              )}
+                );
+              })()}
               <div style={{ 
                 position: 'absolute', 
                 bottom: 8, 
@@ -179,7 +287,26 @@ const VideoShopping = () => {
               <button onClick={() => handleShare(video._id)} className="btn btn-outline" style={{ flex: 1 }}>
                 <FaShare /> Share
               </button>
+              <button
+                type="button"
+                onClick={() => handleDelete(video)}
+                className="btn btn-ghost"
+                aria-label={`Delete video ${video.title || video.listing?.title || ''}`.trim()}
+                style={{ color: 'var(--td-error)' }}
+              >
+                <FaTrash />
+              </button>
             </div>
+            {getVideoPlatformLabel(parseVideoUrl(video.videoUrl)) && (
+              <a
+                href={video.videoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 10, fontSize: 12 }}
+              >
+                <FaExternalLinkAlt size={10} /> Open on {getVideoPlatformLabel(parseVideoUrl(video.videoUrl))}
+              </a>
+            )}
           </div>
         ))}
 

@@ -3,37 +3,43 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import api from '../services/api';
+import { isNative } from '../services/native';
 import { FaBell, FaMapMarkerAlt, FaCamera, FaBarcode, FaFingerprint, FaMobileAlt, FaSave } from 'react-icons/fa';
 
+const DEFAULT_PREFERENCES = {
+  pushNotifications: { enabled: true, priceDrop: true, messages: true, offers: true, orderUpdates: true },
+  location: { country: 'US', region: '', useForShipping: true },
+  quickActions: { cameraSell: true, quickMessage: true, barcodeScan: false },
+  biometric: { enabled: false, type: 'none' },
+};
+
 function MobileSettings() {
-  const { user } = useAuth();
+  const { user, registerPushToken } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
-  const [preferences, setPreferences] = useState({
-    pushNotifications: { enabled: true, priceDrop: true, messages: true, offers: true, orderUpdates: true },
-    location: { country: 'US', region: '', useForShipping: true },
-    quickActions: { cameraSell: true, quickMessage: true, barcodeScan: false },
-    biometric: { enabled: false, type: 'none' },
-  });
+  const [registeringPush, setRegisteringPush] = useState(false);
+  const nativeApp = isNative();
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [shippingEstimate, setShippingEstimate] = useState(null);
 
   useEffect(() => {
     fetchPreferences();
-    detectPlatform();
   }, []);
-
-  const detectPlatform = () => {
-    const userAgent = navigator.userAgent || navigator.vendor || window.opera;
-    let platform = 'Web';
-    if (/android/i.test(userAgent)) platform = 'Android';
-    if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) platform = 'iOS';
-    return platform;
-  };
 
   const fetchPreferences = async () => {
     try {
       const res = await api.get('/mobile/preferences');
-      setPreferences(res.data);
+      const data = res.data || {};
+      // Older/partial preference records must not blank out whole sections:
+      // each section is merged onto its default before rendering.
+      setPreferences({
+        ...DEFAULT_PREFERENCES,
+        ...data,
+        pushNotifications: { ...DEFAULT_PREFERENCES.pushNotifications, ...(data.pushNotifications || {}) },
+        location: { ...DEFAULT_PREFERENCES.location, ...(data.location || {}) },
+        quickActions: { ...DEFAULT_PREFERENCES.quickActions, ...(data.quickActions || {}) },
+        biometric: { ...DEFAULT_PREFERENCES.biometric, ...(data.biometric || {}) },
+      });
     } catch (error) {
       console.debug('No existing preferences, using defaults');
     }
@@ -77,20 +83,20 @@ function MobileSettings() {
     setLoading(false);
   };
 
-  const registerPushToken = async () => {
+  const handleRegisterPushToken = async () => {
+    if (!nativeApp) {
+      toast.info('Push notifications are available in the TrendDrop iOS and Android apps.');
+      return;
+    }
+    setRegisteringPush(true);
     try {
-      // In a real app, this would get the push token from Capacitor Push Notifications plugin
-      const mockToken = `mock-token-${Date.now()}`;
-      const platform = detectPlatform();
-      
-      await api.post('/mobile/push-token', {
-        token: mockToken,
-        platform,
-        appVersion: '1.0.0',
-      });
-      toast.success('Push notifications enabled!');
+      const token = await registerPushToken();
+      if (token) toast.success('Push notifications enabled!');
+      else toast.error('Push permission was not granted');
     } catch (err) {
       toast.error('Failed to enable push notifications');
+    } finally {
+      setRegisteringPush(false);
     }
   };
 
@@ -165,14 +171,21 @@ function MobileSettings() {
               />
             </label>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={registerPushToken}
-            style={{ marginTop: 'var(--td-space-md)' }}
-          >
-            Register Push Token
-          </button>
+          {nativeApp ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleRegisterPushToken}
+              disabled={registeringPush}
+              style={{ marginTop: 'var(--td-space-md)' }}
+            >
+              {registeringPush ? 'Registering…' : 'Register This Device'}
+            </button>
+          ) : (
+            <p style={{ marginTop: 'var(--td-space-md)', fontSize: 13, color: 'var(--td-text-secondary)' }}>
+              Push notifications are registered by the TrendDrop iOS and Android apps. This browser cannot register a device token.
+            </p>
+          )}
         </div>
 
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)' }}>

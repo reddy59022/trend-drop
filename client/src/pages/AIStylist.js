@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
 import { FaRobot, FaHeart, FaPlus, FaTrash, FaCalendarAlt, FaMagic, FaTshirt, FaChartBar } from 'react-icons/fa';
-import { updateAIPreferences, getAIRecommendations, generateAIRecommendations, getAITrends, getUserOutfits, createOutfit } from '../services/api';
+import { getAIPreferences, updateAIPreferences, getAIRecommendations, generateAIRecommendations, getAITrends, getUserOutfits, createOutfit, deleteOutfit } from '../services/api';
 import ListingCard from '../components/ListingCard';
 import { toast } from 'react-toastify';
 import { formatPrice } from '../utils/helpers';
@@ -10,6 +11,7 @@ import useDialogA11y from '../hooks/useDialogA11y';
 
 const AIStylist = () => {
   const { user } = useAuth();
+  const confirmDialog = useConfirm();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('recommendations');
@@ -36,8 +38,19 @@ const AIStylist = () => {
     setLoading(true);
     try {
       if (activeTab === 'recommendations') {
-        const res = await getAIRecommendations();
-        setRecommendations(res.data || []);
+        const [recs, savedPrefs] = await Promise.all([
+          getAIRecommendations(),
+          getAIPreferences().catch(() => ({ data: {} })),
+        ]);
+        setRecommendations(recs.data || []);
+        const prefs = savedPrefs.data || {};
+        setPreferences((prev) => ({
+          ...prev,
+          ...prefs,
+          categories: Array.isArray(prefs.categories) ? prefs.categories : prev.categories,
+          brands: Array.isArray(prefs.brands) ? prefs.brands : prev.brands,
+          priceRange: { ...prev.priceRange, ...(prefs.priceRange || {}) },
+        }));
       } else if (activeTab === 'outfits') {
         const res = await getUserOutfits();
         setOutfits(res.data || []);
@@ -72,8 +85,26 @@ const AIStylist = () => {
   const handlePreferenceChange = async () => {
     try {
       await updateAIPreferences(preferences);
+      toast.success('Style preferences saved');
     } catch (error) {
-      console.error('Error updating preferences:', error);
+      toast.error(error.response?.data?.message || 'Failed to save style preferences');
+    }
+  };
+
+  const handleDeleteOutfit = async (outfit) => {
+    const ok = await confirmDialog({
+      title: 'Delete outfit?',
+      message: `Delete “${outfit.name}”? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteOutfit(outfit._id);
+      toast.success('Outfit deleted');
+      setOutfits((current) => current.filter((item) => item._id !== outfit._id));
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to delete outfit');
     }
   };
 
@@ -240,7 +271,13 @@ const AIStylist = () => {
                 <div key={outfit._id} className="glass-card" style={{ padding: 16 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                     <h3 style={{ margin: 0 }}>{outfit.name}</h3>
-                    <button className="btn btn-icon btn-ghost" style={{ color: 'var(--td-error)' }} aria-label={`Delete outfit ${outfit.name || ''}`.trim()}>
+                    <button
+                      type="button"
+                      className="btn btn-icon btn-ghost"
+                      style={{ color: 'var(--td-error)' }}
+                      aria-label={`Delete outfit ${outfit.name || ''}`.trim()}
+                      onClick={() => handleDeleteOutfit(outfit)}
+                    >
                       <FaTrash size={12} />
                     </button>
                   </div>

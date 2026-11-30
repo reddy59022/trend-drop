@@ -10,6 +10,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 
 let user;
 let userToken;
+let coVendor;
 
 beforeAll(async () => {
   if (mongoose.connection.readyState !== 1) {
@@ -25,10 +26,17 @@ beforeAll(async () => {
   });
 
   userToken = jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
+
+  coVendor = await User.create({
+    name: 'Co Vendor', email: `${seedBase}covendor@test.com`, password: 'password123',
+    country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
+    shippingAddress: { fullName: 'Co', street1: '456 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
+  });
 });
 
 afterAll(async () => {
   if (user) await User.findByIdAndDelete(user._id);
+  if (coVendor) await User.findByIdAndDelete(coVendor._id);
   await Vendor.deleteMany({});
   await Listing.deleteMany({ seller: user?._id });
   await mongoose.connection.close();
@@ -98,5 +106,71 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
       .set('Authorization', `Bearer ${userToken}`)
       .send({ listingId: invListing._id.toString(), quantity: 20 });
     expect(res.status).toBe(200);
+  });
+
+  test('v58.5 - Should reject a fake or duplicate listing id', async () => {
+    const fake = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: 'listing-1', commission: 10 });
+    expect(fake.status).toBe(400);
+
+    const listing = await Listing.create({
+      seller: user._id, title: 'Duplicate Vendor Listing', description: 'duplicate',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const first = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 10 });
+    expect(first.status).toBe(201);
+    const duplicate = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 10 });
+    expect(duplicate.status).toBe(400);
+  });
+
+  test('v58.6 - Should invite a co-vendor by email and enforce the commission cap', async () => {
+    const listing = await Listing.create({
+      seller: user._id, title: 'Invite Vendor Listing', description: 'invite',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const created = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 10 });
+    expect(created.status).toBe(201);
+
+    const invited = await request(app)
+      .post(`/api/vendors/${created.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+    expect(invited.status).toBe(200);
+    expect(invited.body.sellers).toHaveLength(2);
+
+    const duplicate = await request(app)
+      .post(`/api/vendors/${created.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+    expect(duplicate.status).toBe(400);
+
+    const overCapListing = await Listing.create({
+      seller: user._id, title: 'Cap Vendor Listing', description: 'cap',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const overCap = await request(app)
+      .post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: overCapListing._id.toString(), commission: 90 });
+    expect(overCap.status).toBe(201);
+    const tooMuch = await request(app)
+      .post(`/api/vendors/${overCap.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+    expect(tooMuch.status).toBe(400);
   });
 });
