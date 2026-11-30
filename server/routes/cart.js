@@ -20,8 +20,12 @@ const { createPurchaseRollback } = require('../utils/purchaseRollback');
 const { saleNotification } = require('../utils/saleNotification');
 const { requirePostageFunded } = require('../utils/postageFunding');
 const boostConfig = require('../config/boost');
+const { sellerParcelAddress } = require('../services/shippingPurchase');
+const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
 // Viewer-aware transaction shaping: a cart receipt is a BUYER payload.
 const { sanitizeTransactionForViewer, sanitizeTransactionsForViewer } = require('../utils/transactionView');
+const { resolveVendorSplit } = require('../services/vendorPayouts');
+const Vendor = require('../models/Vendor');
 
 // Shared per-line pricing for cart checkout (TDD R26). The amount-parity
 // gate and the commit loop MUST use identical math, so it lives in ONE
@@ -97,20 +101,37 @@ const resolveAcceptedOfferPrice = async (listing, buyerId) => {
 // ===================== ABANDONED CART RECOVERY =====================
 // Cart management with automatic expiration and email/SMS reminders
 
+// One cart document per user (the model enforces it). After checkout the cart
+// is `purchased`; the next cart request must RESET that row instead of trying
+// to insert a second one, which hit the unique user index and returned 500.
+const getOrCreateActiveCart = async (userId) => {
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  let cart = await Cart.findOneAndUpdate(
+    { user: userId, status: { $ne: 'active' } },
+    {
+      $set: { items: [], status: 'active', expiresAt, reminderSent: false },
+      $unset: { reminderSentAt: 1 },
+    },
+    { new: true },
+  );
+  if (cart) return cart;
+
+  cart = await Cart.findOne({ user: userId, status: 'active' });
+  if (cart) return cart;
+
+  try {
+    return await Cart.create({ user: userId, items: [], status: 'active', expiresAt });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    // A concurrent first request created it; reuse the winner.
+    return Cart.findOne({ user: userId, status: 'active' });
+  }
+};
+
 // GET /api/cart - Get user cart
 router.get('/', auth, async (req, res) => {
   try {
-    let cart = await Cart.findOne({ user: req.user._id, status: 'active' });
-
-    // Create cart if doesn't exist
-    if (!cart) {
-      cart = await Cart.create({
-        user: req.user._id,
-        items: [],
-        status: 'active',
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      });
-    }
+    const cart = await getOrCreateActiveCart(req.user._id);
 
     // Filter out items for listings that are no longer available.
     // IMPORTANT: filter on RAW listing ids BEFORE populating — saving a
@@ -181,16 +202,7 @@ router.post('/items', auth, async (req, res) => {
       return res.status(400).json({ message: `Only ${listing.quantity} available in stock` });
     }
 
-    let cart = await Cart.findOne({ user: req.user._id, status: 'active' });
-
-    if (!cart) {
-      cart = await Cart.create({
-        user: req.user._id,
-        items: [],
-        status: 'active',
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      });
-    }
+    const cart = await getOrCreateActiveCart(req.user._id);
 
     // Check if item already in cart
     const existingItemIndex = cart.items.findIndex(
@@ -466,21 +478,39 @@ router.post('/checkout', auth, async (req, res) => {
 
     // BUY PLATFORM POSTAGE BEFORE ANY ORDER STATE. All labels are purchased
     // first so a single failure aborts the whole cart with no partial orders.
+    // Preflight every seller's ship-from address BEFORE buying anything: an
+    // addressless seller must not get as far as a provider label attempt.
+    const sellerByListing = new Map();
+    const sellerAddressByListing = new Map();
+    for (const planned of plannedLines) {
+      const seller = await User.findById(planned.listing.seller);
+      sellerByListing.set(String(planned.listing._id), seller);
+      const sellerCountry = seller?.country || planned.listing.shipsFrom || 'US';
+      try {
+        sellerAddressByListing.set(
+          String(planned.listing._id),
+          sellerParcelAddress(seller, sellerCountry),
+        );
+      } catch (addressError) {
+        if (seller) await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+        try {
+          if (pi.status === 'succeeded') await issueRefund(pi.id);
+          else await releaseAuthorization(pi.id);
+        } catch (e) { console.error('Cart payment release failed:', e.message); }
+        return res.status(409).json({
+          code: 'SELLER_SHIP_FROM_MISSING',
+          message: addressError.message,
+          retryable: false,
+        });
+      }
+    }
+
     const labelByListing = new Map();
     for (const [index, item] of cart.items.entries()) {
       const planned = plannedLines[index];
       if (!planned) continue;
       const qty = Math.max(1, Math.floor(item.quantity || 1));
-      const seller = await User.findById(planned.listing.seller);
-      const sellerCountry = seller?.country || planned.listing.shipsFrom || 'US';
-      const sellerAddress = seller?.shippingAddress ? {
-        fullName: seller.shippingAddress.fullName || seller.name,
-        street1: seller.shippingAddress.street1 || seller.shippingAddress.street,
-        city: seller.shippingAddress.city,
-        state: seller.shippingAddress.state,
-        postalCode: seller.shippingAddress.postalCode || seller.shippingAddress.zip,
-        country: seller.shippingAddress.country || sellerCountry,
-      } : { fullName: seller?.name, country: sellerCountry };
+      const sellerAddress = sellerAddressByListing.get(String(planned.listing._id));
       try {
         const label = await createShippingLabel({
           fromAddress: sellerAddress,
@@ -532,7 +562,7 @@ router.post('/checkout', auth, async (req, res) => {
       if (listing.quantity < qty) {
         return res.status(400).json({ message: `Only ${listing.quantity} left of "${listing.title}"` });
       }
-      const seller = await User.findById(listing.seller);
+      const seller = sellerByListing.get(String(listing._id)) || await User.findById(listing.seller);
       const sellerCountry = seller?.country || listing.shipsFrom || 'US';
 
       // Same price basis the amount gate just validated (never re-derived, so
@@ -543,15 +573,6 @@ router.post('/checkout', auth, async (req, res) => {
 
       const { combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal, platformTotal, earningsTotal, boostFee, netEarnings } =
         computeCartLineFinancials(listing, seller, sellerCountry, toCountry, qty, salePrice);
-
-      const sellerAddress = seller?.shippingAddress ? {
-        fullName: seller.shippingAddress.fullName || seller.name,
-        street1: seller.shippingAddress.street1 || seller.shippingAddress.street,
-        city: seller.shippingAddress.city,
-        state: seller.shippingAddress.state,
-        postalCode: seller.shippingAddress.postalCode || seller.shippingAddress.zip,
-        country: seller.shippingAddress.country || sellerCountry,
-      } : { fullName: seller?.name, country: sellerCountry };
 
       const label = labelByListing.get(String(listing._id));
       if (!label) {
@@ -576,6 +597,7 @@ router.post('/checkout', auth, async (req, res) => {
         });
       }
       const sellerCredit = postageFunding.sellerEarningsAfterPostage;
+      const vendorSplit = await resolveVendorSplit(listing._id, sellerCredit, listing.seller);
 
       // Reserve the item's boost fee before the transaction. The rollback below
       // reverses it if any later step fails; without it a cart sale would be
@@ -625,6 +647,7 @@ router.post('/checkout', auth, async (req, res) => {
         // seller has not dispatched, so the buyer keeps the cancel window.
         status: 'paid',
         payout: { status: 'pending', transactionId: pi.id },
+        vendorSplits: vendorSplit.splits,
       });
 
       createdTransactions.push(transaction);
@@ -647,22 +670,30 @@ router.post('/checkout', auth, async (req, res) => {
         return res.status(400).json({ message: `Sorry, "${listing.title}" just went out of stock` });
       }
       rollback.track.addInventory(listing._id, qty);
+      await Vendor.updateOne(
+        { listing: listing._id },
+        { $set: { sharedInventory: Math.max(0, inventoryUpdate.quantity || 0) } },
+      ).catch(console.error);
 
       // Update seller balance and send notification — ATOMICALLY ($inc +
       // prepend), so concurrent checkouts touching the same seller never
       // race on document versioning.
-      if (seller) {
+      for (const share of vendorSplit.splits) {
+        const shareSeller = String(share.seller) === String(listing.seller)
+          ? seller
+          : await User.findById(share.seller);
+        if (!shareSeller || share.amount <= 0) continue;
         await User.updateOne(
-          { _id: seller._id },
+          { _id: shareSeller._id },
           {
-            $inc: { 'balance.pending': sellerCredit },
+            $inc: { 'balance.pending': share.amount },
             $push: {
               notifications: {
                 $each: [saleNotification({
                   from: req.user._id,
                   listing: listing._id,
                   transaction: transaction._id,
-                  message: `Item sold from cart! You'll earn ${sellerCredit} ${breakdown.sellerCurrency}. Shipping label ready.`,
+                  message: `Item sold from cart! You'll earn ${share.amount} ${breakdown.sellerCurrency}. Shipping label ready.`,
                 })],
                 $position: 0,
               },
@@ -670,7 +701,7 @@ router.post('/checkout', auth, async (req, res) => {
           }
         );
         // Only revertible once persisted — no phantom pending earnings.
-        rollback.track.addSellerCredit(seller._id, sellerCredit);
+        rollback.track.addSellerCredit(shareSeller._id, share.amount);
       }
 
       // Create payout record
@@ -681,7 +712,14 @@ router.post('/checkout', auth, async (req, res) => {
         salePrice: itemSubtotal,
         commissionRate: breakdown.seller.platformFeePercent / 100,
         commissionAmount: platformTotal,
-        payoutAmount: sellerCredit,
+        payoutAmount: vendorSplit.primary.amount,
+        vendorShareAmount: vendorSplit.vendorShareAmount,
+        vendorSplits: vendorSplit.vendors.map((share) => ({
+          seller: share.seller,
+          amount: share.amount,
+          commissionPercent: share.commissionPercent,
+          status: 'pending',
+        })),
         status: 'pending',
       });
       rollback.track.addPayout(payout._id);

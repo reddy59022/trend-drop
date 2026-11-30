@@ -182,6 +182,25 @@ describe('Catalog and privacy invariants', () => {
     expect(res.body.listing.title).toBe('Active Fixture');
   });
 
+  test('EH.8 hidden listings reject likes and embedded comments', async () => {
+    for (const listing of [draftListing, deletedListing]) {
+      const like = await request(app)
+        .post(`/api/listings/${listing._id}/like`)
+        .set('Authorization', `Bearer ${buyerToken}`);
+      expect(like.status).toBe(404);
+
+      const comment = await request(app)
+        .post(`/api/listings/${listing._id}/comment`)
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ text: 'Should never reach a hidden listing' });
+      expect(comment.status).toBe(404);
+
+      const fresh = await Listing.findById(listing._id);
+      expect(fresh.likesCount).toBe(0);
+      expect(fresh.comments).toHaveLength(0);
+    }
+  });
+
   test('EH.8 live-event viewCount counts unique viewers (no off-by-one)', async () => {
     const created = await request(app)
       .post('/api/live-events')

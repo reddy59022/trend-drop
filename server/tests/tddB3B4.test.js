@@ -8,6 +8,7 @@ const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Cart = require('../models/Cart');
 const Offer = require('../models/Offer');
+const Vendor = require('../models/Vendor');
 const SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 const RUN = `tdd34_${Date.now()}`;
 let seller; let buyer; let buyerToken;
@@ -46,6 +47,7 @@ afterAll(async () => {
   await Cart.deleteMany({ user: { $in: U } });
   await Offer.deleteMany({ $or: [{ buyer: { $in: U } }, { seller: { $in: U } }] });
   await Listing.deleteMany({ _id: { $in: L } });
+  await Vendor.deleteMany({ listing: { $in: L } });
   await User.deleteMany({ _id: { $in: U } });
 });
 describe('TDD-B3 cart checkout honors item.quantity', () => {
@@ -106,6 +108,89 @@ describe('TDD-B3 cart checkout honors item.quantity', () => {
     expect(await Transaction.countDocuments({ listing: l._id })).toBe(1);
     expect((await Listing.findById(l._id)).quantity).toBe(0);
     await Cart.deleteMany({ user: { $in: [buyer._id, b2._id] } });
+  });
+  test('B3.4 the cart is reusable immediately after checkout', async () => {
+    const bought = await mkListing(seller._id, 25, 2);
+    await Cart.deleteMany({ user: buyer._id });
+    await Cart.create({ user: buyer._id, items: [{ listing: bought._id, quantity: 1 }], status: 'active' });
+    const checkout = await request(app).post('/api/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ shippingAddress: ADDR, paymentIntentId: mockPi('requires_capture') });
+    expect(checkout.status).toBe(200);
+
+    const empty = await request(app).get('/api/cart')
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(empty.status).toBe(200);
+    expect(empty.body.cart.status).toBe('active');
+    expect(empty.body.cart.items).toHaveLength(0);
+
+    const next = await mkListing(seller._id, 15, 3);
+    const added = await request(app).post('/api/cart/items')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ listingId: next._id, quantity: 1 });
+    expect(added.status).toBe(200);
+    expect(added.body.cart.items).toHaveLength(1);
+    await Cart.deleteMany({ user: buyer._id });
+  });
+  test('B3.5 cart checkout pays the co-vendor share', async () => {
+    const co = await User.create({
+      name: 'TDD34 Co Vendor', email: `tco34_${RUN}@test.com`, password: 'password123',
+      emailVerified: true, authProvider: 'email', country: 'US', currency: 'USD',
+      shippingAddress: { fullName: 'Co', street1: '1 St', city: 'C', state: 'S', postalCode: '0', country: 'US' },
+      balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+    });
+    U.push(co._id);
+    const l = await mkListing(seller._id, 100, 3);
+    await Vendor.create({
+      listing: l._id,
+      sellers: [
+        { seller: seller._id, commission: 0, isPrimary: true },
+        { seller: co._id, commission: 20, isPrimary: false },
+      ],
+      sharedInventory: 3,
+    });
+    await Cart.deleteMany({ user: buyer._id });
+    await Cart.create({ user: buyer._id, items: [{ listing: l._id, quantity: 1 }], status: 'active' });
+
+    const res = await request(app).post('/api/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ shippingAddress: ADDR, paymentIntentId: mockPi('requires_capture') });
+    expect(res.status).toBe(200);
+
+    const txn = await Transaction.findOne({ listing: l._id, buyer: buyer._id }).sort({ createdAt: -1 });
+    const sellerCredit = txn.paymentBreakdown.sellerCredit;
+    expect(txn.vendorSplits).toHaveLength(2);
+    const coShare = txn.vendorSplits.find((share) => !share.isPrimary);
+    expect(coShare.amount).toBeCloseTo(sellerCredit * 0.2, 2);
+    const coAfter = await User.findById(co._id);
+    expect(coAfter.balance.pending).toBeCloseTo(coShare.amount, 2);
+    await Cart.deleteMany({ user: buyer._id });
+  });
+  test('B3.6 cart checkout refuses a seller without a ship-from address', async () => {
+    const addressless = await User.create({
+      name: 'TDD34 Addressless', email: `tno34_${RUN}@test.com`, password: 'password123',
+      emailVerified: true, authProvider: 'email', country: 'US', currency: 'USD',
+      shippingAddress: { fullName: 'No Street', country: 'US' },
+      balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+    });
+    U.push(addressless._id);
+    const l = await mkListing(addressless._id, 20, 2);
+    await Cart.deleteMany({ user: buyer._id });
+    await Cart.create({ user: buyer._id, items: [{ listing: l._id, quantity: 1 }], status: 'active' });
+
+    const res = await request(app).post('/api/cart/checkout')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ shippingAddress: ADDR, paymentIntentId: mockPi('requires_capture') });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
+    expect(await Transaction.countDocuments({ listing: l._id })).toBe(0);
+    const after = await Listing.findById(l._id);
+    expect(after.quantity).toBe(2);
+    // The seller's closet is paused exactly like the single-order path.
+    expect(after.available).toBe(false);
+    expect(after.status).toBe('draft');
+    expect((await User.findById(addressless._id)).moderation.status).toBe('suspicious');
+    await Cart.deleteMany({ user: buyer._id });
   });
 });
 describe('TDD-B4 accepted-offer price and expiry', () => {

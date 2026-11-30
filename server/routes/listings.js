@@ -1042,7 +1042,7 @@ router.post('/:id/deactivate-boost', auth, async (req, res) => {
 router.post('/:id/like', auth, async (req, res) => {
   try {
     const listing = await Listing.findById(req.params.id);
-    if (!listing) {
+    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
@@ -1185,7 +1185,7 @@ router.post('/:id/comment', auth, async (req, res) => {
     }
 
     const listing = await Listing.findById(req.params.id);
-    if (!listing) {
+    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
