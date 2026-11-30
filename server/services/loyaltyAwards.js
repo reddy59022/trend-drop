@@ -53,11 +53,74 @@ async function awardPurchasePoints(transaction) {
 
   const tier = tierForPoints(loyalty.points);
   if (loyalty.tier !== tier) {
-    loyalty.tier = tier;
-    await loyalty.save();
+    // A tier label is bookkeeping; a failed write must not make the settlement
+    // look like the award failed after the points were already granted.
+    await LoyaltyProgram.updateOne(
+      { _id: loyalty._id },
+      { $set: { tier } },
+    ).catch((error) => console.error('Loyalty tier update failed:', error.message));
   }
 
   return { awarded: true, points, tier, totalPoints: loyalty.points };
 }
 
-module.exports = { awardPurchasePoints, tierForPoints };
+/**
+ * Reverse the points a refunded purchase granted.
+ *
+ * Settlement awards points when an order completes, but a return can still
+ * refund it. Without this reversal a buyer could keep the cashback after the
+ * money came back, or redeem it and then refund. Points may go negative when a
+ * member already spent them, which is the debt that keeps them from redeeming
+ * again until they earn it back. The refund ledger entry makes retries safe.
+ */
+async function reversePurchasePoints(transaction) {
+  const transactionId = transaction?._id || transaction?.id;
+  const buyerId = transaction?.buyer;
+  if (!transactionId || !buyerId) return { reversed: false, reason: 'no_buyer' };
+
+  const loyalty = await LoyaltyProgram.findOne({
+    user: buyerId,
+    pointsHistory: { $elemMatch: { transaction: transactionId, reason: 'purchase' } },
+  });
+  if (!loyalty) return { reversed: false, reason: 'no_award' };
+
+  const award = loyalty.pointsHistory.find(
+    (entry) => String(entry.transaction) === String(transactionId) && entry.reason === 'purchase',
+  );
+  if (!award || award.amount <= 0) return { reversed: false, reason: 'no_award' };
+
+  const updated = await LoyaltyProgram.findOneAndUpdate(
+    {
+      _id: loyalty._id,
+      $and: [
+        { pointsHistory: { $elemMatch: { transaction: transactionId, reason: 'purchase' } } },
+        { pointsHistory: { $not: { $elemMatch: { transaction: transactionId, reason: 'refund' } } } },
+      ],
+    },
+    {
+      $inc: { points: -award.amount },
+      $push: {
+        pointsHistory: {
+          amount: -award.amount,
+          reason: 'refund',
+          listing: transaction?.listing || award.listing,
+          transaction: transactionId,
+        },
+      },
+    },
+    { new: true },
+  );
+  if (!updated) return { reversed: false, reason: 'already_reversed' };
+
+  const tier = tierForPoints(updated.points);
+  if (updated.tier !== tier) {
+    await LoyaltyProgram.updateOne(
+      { _id: updated._id },
+      { $set: { tier } },
+    ).catch((error) => console.error('Loyalty tier update failed:', error.message));
+  }
+
+  return { reversed: true, points: updated.points, amount: award.amount, tier };
+}
+
+module.exports = { awardPurchasePoints, reversePurchasePoints, tierForPoints };

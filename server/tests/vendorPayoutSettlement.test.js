@@ -138,6 +138,40 @@ test('settlement releases each vendor share and records the split on the payout'
   ]);
 });
 
+test('a co-vendor sees their own payout history and earnings on the dashboard', async () => {
+  const token = jwt.sign({ id: coVendor._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
+  const dashboard = await request(app)
+    .get('/api/payouts/dashboard')
+    .set('Authorization', `Bearer ${token}`);
+
+  expect(dashboard.status).toBe(200);
+  expect(dashboard.body.totalSales).toBeCloseTo(18.4, 2);
+  expect(dashboard.body.totalEarnings).toBeCloseTo(18.4, 2);
+  const history = dashboard.body.payoutHistory;
+  expect(history).toHaveLength(1);
+  expect(history[0]).toMatchObject({ payoutAmount: 18.4, vendorSale: true });
+
+  const balance = await request(app)
+    .get('/api/payouts/balance')
+    .set('Authorization', `Bearer ${token}`);
+  expect(balance.status).toBe(200);
+  expect(balance.body.totalEarned).toBeCloseTo(18.4, 2);
+});
+
+test('only the primary seller can invite another vendor member', async () => {
+  const outsider = await mkUser('Vendor Outsider');
+  const token = jwt.sign({ id: coVendor._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
+
+  const res = await request(app)
+    .post(`/api/vendors/${(await Vendor.findOne({ listing: listing._id }))._id}/invite`)
+    .set('Authorization', `Bearer ${token}`)
+    .send({ email: outsider.email, commission: 5 });
+
+  expect(res.status).toBe(403);
+  expect((await Vendor.findOne({ listing: listing._id })).sellers).toHaveLength(2);
+  await User.deleteOne({ _id: outsider._id });
+});
+
 test('checkout credits the co-vendor share instead of only the primary seller', async () => {
   const token = jwt.sign({ id: buyer._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
   const pi = `pi_vendor_${RUN}`;
@@ -205,6 +239,26 @@ test('shared inventory is the listing stock checkout actually enforces', async (
   expect(fresh.available).toBe(true);
 });
 
+test('restocking a sold vendor listing makes it sellable again', async () => {
+  const token = jwt.sign({ id: primary._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
+  await Listing.updateOne(
+    { _id: listing._id },
+    { $set: { status: 'sold', sold: true, available: false, quantity: 0 } },
+  );
+
+  const res = await request(app)
+    .put('/api/vendors/shared-inventory')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ listingId: listing._id, quantity: 2 });
+  expect(res.status).toBe(200);
+
+  const fresh = await Listing.findById(listing._id).lean();
+  expect(fresh.quantity).toBe(2);
+  expect(fresh.sold).toBe(false);
+  expect(fresh.available).toBe(true);
+  expect(fresh.status).toBe('active');
+});
+
 test('single-item checkout credits each vendor share too', async () => {
   const token = jwt.sign({ id: buyer._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
   const pi = `pi_vendor_single_${RUN}`;
@@ -237,4 +291,11 @@ test('single-item checkout credits each vendor share too', async () => {
 
   const freshCo = await User.findById(coVendor._id).lean();
   expect(freshCo.balance.pending).toBeCloseTo(coShare.amount, 2);
+});
+
+test('a removed co-vendor cannot leave a sale share uncredited', async () => {
+  await User.deleteOne({ _id: coVendor._id });
+  const split = await resolveVendorSplit(listing._id, 100);
+  expect(split.vendors).toHaveLength(0);
+  expect(split.primary.amount).toBe(100);
 });

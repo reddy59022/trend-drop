@@ -14,7 +14,6 @@ const Vendors = () => {
   const [userListings, setUserListings] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [selectedListing, setSelectedListing] = useState('');
-  const [commission, setCommission] = useState('10');
   const [creating, setCreating] = useState(false);
   const [manageVendor, setManageVendor] = useState(null);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -52,18 +51,14 @@ const Vendors = () => {
 
   const handleCreate = async () => {
     if (!selectedListing) return;
-    const numericCommission = Number(commission);
-    if (!Number.isFinite(numericCommission) || numericCommission < 0 || numericCommission > 100) {
-      toast.error('Commission must be a number between 0 and 100');
-      return;
-    }
     setCreating(true);
     try {
-      await api.post('/vendors', { listingId: selectedListing, commission: numericCommission });
+      // The primary seller receives the remainder after co-vendor commissions,
+      // so there is no primary commission to configure.
+      await api.post('/vendors', { listingId: selectedListing, commission: 0 });
       toast.success('Vendor listing created');
       setShowCreate(false);
       setSelectedListing('');
-      setCommission('10');
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to create vendor listing');
@@ -153,17 +148,9 @@ const Vendors = () => {
                   <option key={listing._id} value={listing._id}>{listing.title}</option>
                 ))}
               </select>
-              <label htmlFor="vendors-commission" className="form-label">Primary seller commission (%)</label>
-              <input
-                id="vendors-commission"
-                type="number"
-                min="0"
-                max="100"
-                className="form-input"
-                value={commission}
-                onChange={(e) => setCommission(e.target.value)}
-                style={{ marginBottom: 16 }}
-              />
+              <p style={{ color: 'var(--td-text-secondary)', marginTop: 0 }}>
+                You receive the sale proceeds that remain after co-vendor commissions.
+              </p>
               <div style={{ display: 'flex', gap: 12 }}>
                 <button onClick={handleCreate} className="btn btn-primary" disabled={!selectedListing || creating}>
                   {creating ? 'Creating…' : 'Create'}
@@ -187,7 +174,12 @@ const Vendors = () => {
                 <FaUsers /> Sellers: {vendor.sellers?.length || 0}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                <FaPercentage /> Commission: {vendor.sellers?.[0]?.commission || 0}%
+                <FaPercentage /> Co-vendor commission: {(() => {
+                  const commissions = (vendor.sellers || [])
+                    .filter((member) => !member.isPrimary)
+                    .map((member) => `${member.commission || 0}%`);
+                  return commissions.length ? commissions.join(', ') : 'None';
+                })()}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <FaChartLine /> Rating: {vendor.performance?.rating || 5}/5
@@ -246,8 +238,9 @@ const Vendors = () => {
                 {(manageVendor.sellers || []).map((member) => (
                   <li key={member._id || member.seller?._id || member.seller}>
                     {member.seller?.name || member.seller?.email || 'Seller'}
-                    {' — '}{member.commission || 0}%
-                    {member.isPrimary ? ' (primary)' : ''}
+                    {member.isPrimary
+                      ? ' — primary, receives the remaining proceeds'
+                      : ` — ${member.commission || 0}% commission`}
                   </li>
                 ))}
               </ul>

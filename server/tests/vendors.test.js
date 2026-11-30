@@ -11,13 +11,14 @@ const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 let user;
 let userToken;
 let coVendor;
+let seedBase;
 
 beforeAll(async () => {
   if (mongoose.connection.readyState !== 1) {
     await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/trenddrop_test');
   }
   
-  const seedBase = `vendor_${Date.now()}_`;
+  seedBase = `vendor_${Date.now()}_`;
   
   user = await User.create({
     name: 'Vendor User', email: `${seedBase}vendor@test.com`, password: 'password123',
@@ -78,6 +79,7 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
       .send({ listingId: listing._id.toString(), commission: 10 });
     expect(res.status).toBe(201);
     expect(res.body.sellers).toBeDefined();
+    expect(res.body.sellers[0].commission).toBe(0);
   });
 
   test('v58.4 - Should update shared inventory', async () => {
@@ -140,6 +142,22 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
     expect(duplicate.status).toBe(400);
   });
 
+  test('v58.5b - concurrent creates cannot open two vendor rows for one listing', async () => {
+    const listing = await Listing.create({
+      seller: user._id, title: 'Concurrent Vendor Listing', description: 'race',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const [a, b] = await Promise.all([
+      request(app).post('/api/vendors').set('Authorization', `Bearer ${userToken}`)
+        .send({ listingId: listing._id.toString(), commission: 0 }),
+      request(app).post('/api/vendors').set('Authorization', `Bearer ${userToken}`)
+        .send({ listingId: listing._id.toString(), commission: 0 }),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 400]);
+    expect(await Vendor.countDocuments({ listing: listing._id })).toBe(1);
+  });
+
   test('v58.6 - Should invite a co-vendor by email and enforce the commission cap', async () => {
     const listing = await Listing.create({
       seller: user._id, title: 'Invite Vendor Listing', description: 'invite',
@@ -175,10 +193,20 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
       .set('Authorization', `Bearer ${userToken}`)
       .send({ listingId: overCapListing._id.toString(), commission: 90 });
     expect(overCap.status).toBe(201);
-    const tooMuch = await request(app)
+    const capUser = await User.create({
+      name: 'Cap Vendor', email: `${seedBase}capvendor@test.com`, password: 'password123',
+      country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
+    });
+    const coSeat = await request(app)
       .post(`/api/vendors/${overCap.body._id}/invite`)
       .set('Authorization', `Bearer ${userToken}`)
       .send({ email: coVendor.email, commission: 20 });
+    expect(coSeat.status).toBe(200);
+    const tooMuch = await request(app)
+      .post(`/api/vendors/${overCap.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: capUser.email, commission: 90 });
     expect(tooMuch.status).toBe(400);
+    await User.deleteOne({ _id: capUser._id });
   });
 });

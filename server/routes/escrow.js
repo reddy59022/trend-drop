@@ -9,6 +9,7 @@ const { isValidObjectId } = require('../utils/validators');
 const { findPaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
 const { releaseSellerEarnings, settlementAlreadyApplied, reverseEscrowHold, sellerSaleTotal } = require('../utils/balances');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
+const { reversePurchasePoints } = require('../services/loyaltyAwards');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { timeWindows } = require('../config/orderLifecycle');
 
@@ -417,6 +418,7 @@ router.post('/resolve-dispute', auth, async (req, res) => {
       for (const share of allocateAcrossVendors(transaction, sellerEarnings)) {
         if (share.amount > 0) await reverseEscrowHold(share.seller, share.amount);
       }
+      await reversePurchasePoints(transaction).catch((e) => console.error('Loyalty reversal failed:', e.message));
       await Listing.findOneAndUpdate(
         { _id: transaction.listing },
         {

@@ -17,4 +17,8 @@ const vendorSchema = new mongoose.Schema({
   timestamps: true,
 });
 
+// One vendor team per listing. The route checks first for a friendly error;
+// this index closes the check-then-create race between concurrent requests.
+vendorSchema.index({ listing: 1 }, { unique: true, name: 'uniq_vendor_per_listing' });
+
 module.exports = mongoose.model('Vendor', vendorSchema);

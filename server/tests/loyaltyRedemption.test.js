@@ -89,3 +89,25 @@ test('two concurrent redemptions cannot spend the same points twice', async () =
   const loyalty = await LoyaltyProgram.findOne({ user: racer._id });
   expect(loyalty.points).toBe(100);
 });
+
+test('a tier bookkeeping failure does not fail a redemption that already credited the account', async () => {
+  const member = await mkUser('tierfail', 5000);
+  const memberToken = jwt.sign({ id: member._id }, JWT_SECRET, { expiresIn: '30d' });
+  await LoyaltyProgram.updateOne({ user: member._id }, { $set: { tier: 'Gold' } });
+  const save = jest.spyOn(LoyaltyProgram.prototype, 'save').mockRejectedValueOnce(new Error('tier write failed'));
+
+  try {
+    const res = await request(app)
+      .post('/api/loyalty/redeem')
+      .set('Authorization', `Bearer ${memberToken}`)
+      .send({ amount: 100 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.credit).toBe(1);
+    expect(res.body.points).toBe(4900);
+    const fresh = await User.findById(member._id).lean();
+    expect(fresh.balance.available).toBe(1);
+  } finally {
+    save.mockRestore();
+  }
+});

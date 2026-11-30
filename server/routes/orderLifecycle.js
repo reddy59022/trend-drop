@@ -16,6 +16,7 @@ const { claimTransaction } = require('../utils/claims');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
+const { reversePurchasePoints } = require('../services/loyaltyAwards');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
@@ -72,6 +73,8 @@ const markPayoutRefunded = async (txn) => {
       }
     );
   } catch (e) { console.error('Failed to mark payout refunded:', e.message); }
+  // A refunded purchase must not also keep the cashback it earned.
+  await reversePurchasePoints(txn).catch((e) => console.error('Loyalty reversal failed:', e.message));
 };
 
 // ============================================================

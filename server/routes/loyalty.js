@@ -95,8 +95,13 @@ router.post('/redeem', auth, async (req, res) => {
 
   const tier = tierForPoints(loyalty.points);
   if (loyalty.tier !== tier) {
-    loyalty.tier = tier;
-    await loyalty.save();
+    // The credit is already on the account. Tier display is bookkeeping, so a
+    // failed tier write must never turn a successful redemption into a 500
+    // (which invites the member to retry and spend more points).
+    await LoyaltyProgram.updateOne(
+      { _id: loyalty._id },
+      { $set: { tier } },
+    ).catch((error) => console.error('Loyalty tier update failed:', error.message));
   }
 
   return res.json({ credit, points: loyalty.points, tier });

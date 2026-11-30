@@ -66,8 +66,26 @@ describe('Vendors page', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/vendors', {
       listingId: 'listing123',
-      commission: 10,
+      commission: 0,
     }));
+  });
+
+  test('shows co-vendor commissions instead of the primary seller placeholder', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/vendors') return Promise.resolve({ data: [{
+        _id: 'vendor1', listing: { title: 'Vintage Denim Jacket' },
+        sellers: [
+          { _id: 'member1', seller: { name: 'Owner' }, commission: 0, isPrimary: true },
+          { _id: 'member2', seller: { name: 'Partner' }, commission: 20, isPrimary: false },
+        ],
+      }] });
+      return Promise.resolve({ data: { listings: [{ _id: 'listing123', title: 'Vintage Denim Jacket' }] } });
+    });
+    renderPage(<Vendors />);
+
+    expect(await screen.findByText(/Co-vendor commission: 20%/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Create Vendor Listing/i }));
+    expect(screen.queryByText(/Primary seller commission/i)).not.toBeInTheDocument();
   });
 
   test('invites a co-vendor by email from the manage dialog', async () => {

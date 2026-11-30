@@ -13,6 +13,7 @@ const {
 } = require('../config/payments');
 const { clawbackSellerEarnings, reverseEscrowHold, sellerSaleTotal, settleLostChargeback } = require('../utils/balances');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
+const { reversePurchasePoints } = require('../services/loyaltyAwards');
 const { increment } = require('../utils/metrics');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { syncOrderFromTransaction } = require('./orderLifecycle');
@@ -623,6 +624,7 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
           );
 
           const sellerEarnings = sellerSaleTotal(transaction.paymentBreakdown);
+          await reversePurchasePoints(transaction).catch((e) => console.error('Loyalty reversal failed:', e.message));
           if (sellerEarnings > 0) {
             // A provider refund can arrive before OR after escrow release.
             // Reverse only the ledger that actually contains this sale's

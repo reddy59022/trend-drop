@@ -1,4 +1,5 @@
 const Vendor = require('../models/Vendor');
+const User = require('../models/User');
 
 const round2 = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
 
@@ -26,7 +27,19 @@ async function resolveVendorSplit(listingId, totalAmount, fallbackSellerId = nul
   }
 
   const primaryMember = vendor.sellers.find((member) => member.isPrimary) || vendor.sellers[0];
-  const coMembers = vendor.sellers.filter((member) => String(member.seller) !== String(primaryMember.seller));
+  let coMembers = vendor.sellers.filter((member) => String(member.seller) !== String(primaryMember.seller));
+
+  // A removed account cannot receive a balance credit. Drop it from the split
+  // so its share stays with the primary seller instead of being recorded on a
+  // payout that no ledger can ever pay.
+  if (coMembers.length > 0) {
+    const activeUsers = await User.find({
+      _id: { $in: coMembers.map((member) => member.seller) },
+      deletedAt: null,
+    }).select('_id').lean();
+    const activeIds = new Set(activeUsers.map((activeUser) => String(activeUser._id)));
+    coMembers = coMembers.filter((member) => activeIds.has(String(member.seller)));
+  }
 
   let remaining = total;
   const vendors = [];

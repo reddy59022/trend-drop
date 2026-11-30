@@ -175,6 +175,44 @@ router.get('/dashboard', auth, async (req, res) => {
       .populate('transaction', 'status createdAt')
       .sort({ createdAt: -1 });
 
+    // Sales settled through a vendor split belong to the co-vendor too. Their
+    // share lives inside the primary seller's payout row, so project it as its
+    // own history entry instead of hiding the sale from the person who earned
+    // it. salePrice is their share, so their gross = commission (0) + payout.
+    const sharedPayouts = await Payout.find({
+      'vendorSplits.seller': sellerId,
+      'vendorSplits.status': { $ne: 'refunded' },
+    })
+      .populate('listing', 'title images price')
+      .populate('transaction', 'status createdAt')
+      .sort({ createdAt: -1 });
+    const vendorViews = [];
+    for (const doc of sharedPayouts) {
+      if (String(doc.seller) === String(sellerId)) continue;
+      const share = doc.vendorSplits.find((split) => String(split.seller) === String(sellerId));
+      if (!share || share.status === 'refunded') continue;
+      vendorViews.push({
+        _id: `vendor-${doc._id}`,
+        seller: sellerId,
+        listing: doc.listing,
+        transaction: doc.transaction,
+        salePrice: round2(share.amount),
+        commissionRate: 0,
+        commissionAmount: 0,
+        payoutAmount: round2(share.amount),
+        vendorShareAmount: 0,
+        platformCut: 0,
+        status: share.status === 'completed' ? 'completed' : 'pending',
+        currency: doc.currency,
+        createdAt: doc.createdAt,
+        paidAt: share.paidAt || doc.paidAt,
+        vendorSale: true,
+      });
+    }
+    payouts = [...payouts, ...vendorViews].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
+
     // Also get completed transactions that may not have Payout records yet
     const completedTransactions = await Transaction.find({
       seller: sellerId,
@@ -504,8 +542,11 @@ router.post('/auto-create', auth, async (req, res) => {
 router.get('/balance', auth, async (req, res) => {
   try {
     const completedPayouts = await Payout.find({
-      seller: req.user._id,
       status: 'completed',
+      $or: [
+        { seller: req.user._id },
+        { 'vendorSplits.seller': req.user._id, 'vendorSplits.status': 'completed' },
+      ],
     });
 
     // Lifetime completed sums (kept for reporting; NOT the cash-out balance).
@@ -515,6 +556,13 @@ router.get('/balance', auth, async (req, res) => {
     let lifetimeCompletedCents = 0;
     let platformCutCents = 0;
     for (const p of completedPayouts) {
+      if (String(p.seller) !== String(req.user._id)) {
+        const share = p.vendorSplits.find((split) => (
+          String(split.seller) === String(req.user._id) && split.status === 'completed'
+        ));
+        if (share) lifetimeCompletedCents += toCents(usdNormalized(share.amount, p.currency));
+        continue;
+      }
       const n = normalizePayout(p);
       lifetimeCompletedCents += toCents(usdNormalized(n.payoutAmount, p.currency));
       platformCutCents += toCents(usdNormalized(n.platformCut, p.currency));

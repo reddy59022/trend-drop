@@ -47,12 +47,17 @@ router.post('/', auth, async (req, res) => {
 
     const vendor = await Vendor.create({
       listing: listingId,
-      sellers: [{ seller: req.user._id, commission: numericCommission, isPrimary: true }],
+      // The primary seller's share is the remainder after co-vendor
+      // commissions, so a primary commission percentage has no payout meaning.
+      sellers: [{ seller: req.user._id, commission: 0, isPrimary: true }],
       sharedInventory: Math.max(0, Number(listing.quantity) || 0)
     });
 
     res.status(201).json(vendor);
   } catch (error) {
+    if (error.code === 11000) {
+      return res.status(400).json({ message: 'A vendor listing already exists for this listing' });
+    }
     res.status(500).json({ message: 'Failed to create vendor listing' });
   }
 });
@@ -77,10 +82,12 @@ router.post('/:id/invite', auth, async (req, res) => {
       return res.status(404).json({ message: 'Vendor listing not found' });
     }
 
-    // Check if inviter is a seller on this listing
-    const isSeller = vendor.sellers.some(s => s.seller.toString() === req.user._id.toString());
-    if (!isSeller) {
-      return res.status(403).json({ message: 'Not authorized to invite' });
+    // Only the primary seller controls the vendor team. Letting any member
+    // invite (and set a commission) would let a co-vendor dilute the primary's
+    // proceeds or add accomplices to a listing they do not own.
+    const primaryMember = vendor.sellers.find((s) => s.isPrimary) || vendor.sellers[0];
+    if (!primaryMember || String(primaryMember.seller) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the primary seller can invite a co-vendor' });
     }
 
     const User = require('../models/User');
@@ -107,7 +114,9 @@ router.post('/:id/invite', auth, async (req, res) => {
       return res.status(400).json({ message: 'Seller is already a vendor member' });
     }
 
-    const committed = vendor.sellers.reduce((sum, member) => sum + (Number(member.commission) || 0), 0);
+    const committed = vendor.sellers
+      .filter((member) => !member.isPrimary)
+      .reduce((sum, member) => sum + (Number(member.commission) || 0), 0);
     if (committed + numericCommission > 100) {
       return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
     }
@@ -147,9 +156,19 @@ router.put('/shared-inventory', auth, async (req, res) => {
     // `Vendor.sharedInventory` is a team-facing view of the listing's stock,
     // not a second pile of inventory. Previously this endpoint changed only the
     // vendor row, so checkout kept selling units the vendor had marked gone.
+    const existing = await Listing.findById(listingId).select('status suspensionPaused').lean();
+    if (!existing || existing.status === 'deleted') {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+    const set = { quantity: numericQty, available: numericQty > 0, sold: false };
+    // Restocking a sold listing must also republish it, otherwise the stock is
+    // invisible to the catalog and checkout still refuses the sale.
+    if (numericQty > 0 && existing.status === 'sold' && !existing.suspensionPaused) {
+      set.status = 'active';
+    }
     const listing = await Listing.findByIdAndUpdate(
       listingId,
-      { $set: { quantity: numericQty, available: numericQty > 0, sold: false } },
+      { $set: set },
       { new: true },
     );
     if (!listing) {
