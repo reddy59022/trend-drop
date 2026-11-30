@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 const Vendor = require('../models/Vendor');
@@ -218,6 +219,125 @@ router.put('/shared-inventory', auth, async (req, res) => {
     res.json(vendor);
   } catch (error) {
     res.status(500).json({ message: 'Failed to update shared inventory' });
+  }
+});
+
+// PUT /api/vendors/:id/members/:sellerId - Primary seller edits a co-vendor
+// commission. The cap is re-checked atomically with the write.
+router.put('/:id/members/:sellerId', auth, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id) || !isValidObjectId(req.params.sellerId)) {
+      return res.status(400).json({ message: 'Invalid vendor or seller ID' });
+    }
+    const commission = Number(req.body.commission);
+    if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
+      return res.status(400).json({ message: 'Commission must be a number between 0 and 100' });
+    }
+
+    const vendor = await Vendor.findById(req.params.id);
+    if (!vendor) return res.status(404).json({ message: 'Vendor listing not found' });
+    const primary = vendor.sellers.find((member) => member.isPrimary) || vendor.sellers[0];
+    if (!primary || String(primary.seller) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Only the primary seller can change commissions' });
+    }
+    const target = vendor.sellers.find((member) => String(member.seller) === String(req.params.sellerId));
+    if (!target) return res.status(404).json({ message: 'Vendor member not found' });
+    if (target.isPrimary) {
+      return res.status(400).json({ message: 'The primary seller has no configurable commission' });
+    }
+
+    const memberId = new mongoose.Types.ObjectId(req.params.sellerId);
+    const others = vendor.sellers
+      .filter((member) => !member.isPrimary && String(member.seller) !== String(memberId))
+      .reduce((sum, member) => sum + (Number(member.commission) || 0), 0);
+    if (others + commission > 100) {
+      return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
+    }
+
+    const updated = await Vendor.findOneAndUpdate(
+      {
+        _id: vendor._id,
+        sellers: { $elemMatch: { seller: memberId, isPrimary: { $ne: true } } },
+        $expr: {
+          $lte: [
+            {
+              $add: [
+                {
+                  $sum: {
+                    $map: {
+                      input: {
+                        $filter: {
+                          input: '$sellers',
+                          as: 'member',
+                          cond: {
+                            $and: [
+                              { $ne: ['$$member.isPrimary', true] },
+                              { $ne: ['$$member.seller', memberId] },
+                            ],
+                          },
+                        },
+                      },
+                      as: 'member',
+                      in: '$$member.commission',
+                    },
+                  },
+                },
+                commission,
+              ],
+            },
+            100,
+          ],
+        },
+      },
+      { $set: { 'sellers.$.commission': commission } },
+      { new: true },
+    );
+    if (!updated) return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
+    await updated.populate([
+      { path: 'listing', select: 'title price images' },
+      { path: 'sellers.seller', select: 'name' },
+    ]);
+    return res.json(updated);
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to update vendor member' });
+  }
+});
+
+// DELETE /api/vendors/:id/members/:sellerId - Primary removes a co-vendor, or
+// a co-vendor leaves. The primary seat cannot be vacated.
+router.delete('/:id/members/:sellerId', auth, async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id) || !isValidObjectId(req.params.sellerId)) {
+      return res.status(400).json({ message: 'Invalid vendor or seller ID' });
+    }
+    const vendor = await Vendor.findById(req.params.id);
+    if (!vendor) return res.status(404).json({ message: 'Vendor listing not found' });
+
+    const target = vendor.sellers.find((member) => String(member.seller) === String(req.params.sellerId));
+    if (!target) return res.status(404).json({ message: 'Vendor member not found' });
+    if (target.isPrimary) {
+      return res.status(400).json({ message: 'The primary seller cannot leave the vendor listing' });
+    }
+    const requester = vendor.sellers.find((member) => String(member.seller) === String(req.user._id));
+    if (!requester) return res.status(403).json({ message: 'Not a vendor member' });
+    const isSelf = String(target.seller) === String(req.user._id);
+    if (!requester.isPrimary && !isSelf) {
+      return res.status(403).json({ message: 'Only the primary seller can remove a co-vendor' });
+    }
+
+    const updated = await Vendor.findOneAndUpdate(
+      { _id: vendor._id, sellers: { $elemMatch: { seller: target.seller, isPrimary: { $ne: true } } } },
+      { $pull: { sellers: { seller: target.seller } } },
+      { new: true },
+    );
+    if (!updated) return res.status(404).json({ message: 'Vendor member not found' });
+    await updated.populate([
+      { path: 'listing', select: 'title price images' },
+      { path: 'sellers.seller', select: 'name' },
+    ]);
+    return res.json(updated);
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to remove vendor member' });
   }
 });
 

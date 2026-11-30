@@ -19,6 +19,9 @@ const Vendors = () => {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteCommission, setInviteCommission] = useState('10');
   const [inviting, setInviting] = useState(false);
+  const [memberCommissions, setMemberCommissions] = useState({});
+  const [savingMember, setSavingMember] = useState('');
+  const [removingMember, setRemovingMember] = useState('');
   const { dialogProps } = useDialogA11y({
     isOpen: Boolean(manageVendor),
     onClose: () => setManageVendor(null),
@@ -94,6 +97,57 @@ const Vendors = () => {
       toast.error(error.response?.data?.message || 'Failed to invite co-vendor');
     } finally {
       setInviting(false);
+    }
+  };
+
+  const memberKey = (member) => String(member.seller?._id || member.seller || member._id);
+  const isVendorPrimary = (vendor) => (vendor.sellers || []).some((member) => (
+    member.isPrimary && memberKey(member) === String(user?._id)
+  ));
+
+  const openManage = (vendor) => {
+    setManageVendor(vendor);
+    setInviteEmail('');
+    setInviteCommission('10');
+    setMemberCommissions(Object.fromEntries(
+      (vendor.sellers || [])
+        .filter((member) => !member.isPrimary)
+        .map((member) => [memberKey(member), String(member.commission || 0)]),
+    ));
+  };
+
+  const handleCommissionSave = async (member) => {
+    const key = memberKey(member);
+    const commission = Number(memberCommissions[key]);
+    if (!Number.isFinite(commission) || commission < 0 || commission > 100) {
+      toast.error('Commission must be a number between 0 and 100');
+      return;
+    }
+    setSavingMember(key);
+    try {
+      const res = await api.put(`/vendors/${manageVendor._id}/members/${key}`, { commission });
+      setManageVendor(res.data);
+      toast.success('Commission updated');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to update commission');
+    } finally {
+      setSavingMember('');
+    }
+  };
+
+  const handleRemoveMember = async (member) => {
+    const key = memberKey(member);
+    setRemovingMember(key);
+    try {
+      const res = await api.delete(`/vendors/${manageVendor._id}/members/${key}`);
+      setManageVendor(res.data);
+      toast.success(member.isPrimary ? 'Vendor removed' : 'Removed from vendor team');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to remove vendor member');
+    } finally {
+      setRemovingMember('');
     }
   };
 
@@ -190,11 +244,7 @@ const Vendors = () => {
               type="button"
               className="btn btn-outline"
               style={{ width: '100%' }}
-              onClick={() => {
-                setManageVendor(vendor);
-                setInviteEmail('');
-                setInviteCommission('10');
-              }}
+              onClick={() => openManage(vendor)}
             >
               <FaUsers /> Manage Vendors
             </button>
@@ -236,11 +286,53 @@ const Vendors = () => {
               <h3 style={{ fontSize: 15 }}>Current sellers</h3>
               <ul style={{ paddingLeft: 18, marginBottom: 20 }}>
                 {(manageVendor.sellers || []).map((member) => (
-                  <li key={member._id || member.seller?._id || member.seller}>
-                    {member.seller?.name || member.seller?.email || 'Seller'}
-                    {member.isPrimary
-                      ? ' — primary, receives the remaining proceeds'
-                      : ` — ${member.commission || 0}% commission`}
+                  <li key={member._id || member.seller?._id || member.seller} style={{ marginBottom: 10 }}>
+                    <div>
+                      {member.seller?.name || member.seller?.email || 'Seller'}
+                      {member.isPrimary
+                        ? ' — primary, receives the remaining proceeds'
+                        : ` — ${member.commission || 0}% commission`}
+                    </div>
+                    {!member.isPrimary && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                        {isVendorPrimary(manageVendor) && (
+                          <>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              className="form-input"
+                              style={{ width: 90 }}
+                              aria-label={`Commission for ${member.seller?.name || 'seller'} (%)`}
+                              value={memberCommissions[memberKey(member)] ?? String(member.commission || 0)}
+                              onChange={(e) => setMemberCommissions((prev) => ({ ...prev, [memberKey(member)]: e.target.value }))}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              aria-label={`Save commission for ${member.seller?.name || 'seller'}`}
+                              onClick={() => handleCommissionSave(member)}
+                              disabled={savingMember === memberKey(member)}
+                            >
+                              {savingMember === memberKey(member) ? 'Saving…' : 'Save'}
+                            </button>
+                          </>
+                        )}
+                        {(isVendorPrimary(manageVendor) || memberKey(member) === String(user?._id)) && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            aria-label={`${isVendorPrimary(manageVendor) ? 'Remove' : 'Leave'} ${member.seller?.name || 'seller'}`}
+                            onClick={() => handleRemoveMember(member)}
+                            disabled={removingMember === memberKey(member)}
+                          >
+                            {removingMember === memberKey(member)
+                              ? 'Working…'
+                              : (isVendorPrimary(manageVendor) ? 'Remove' : 'Leave')}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

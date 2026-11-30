@@ -110,4 +110,51 @@ describe('Vendors page', () => {
     }));
   });
 
+  test('primary seller can edit and remove a co-vendor', async () => {
+    const vendor = {
+      _id: 'vendor1', listing: { title: 'Vintage Denim Jacket' },
+      sellers: [
+        { _id: 'member1', seller: { _id: 'user123', name: 'Owner' }, commission: 0, isPrimary: true },
+        { _id: 'member2', seller: { _id: 'co1', name: 'Partner' }, commission: 20, isPrimary: false },
+      ],
+    };
+    api.get.mockImplementation((url) => {
+      if (url === '/vendors') return Promise.resolve({ data: [vendor] });
+      return Promise.resolve({ data: { listings: [] } });
+    });
+    api.put.mockResolvedValue({ data: { ...vendor, sellers: [vendor.sellers[0], { ...vendor.sellers[1], commission: 35 }] } });
+    api.delete.mockResolvedValue({ data: { ...vendor, sellers: [vendor.sellers[0]] } });
+    renderPage(<Vendors />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Manage Vendors/i }));
+    fireEvent.change(screen.getByLabelText(/^Commission for Partner \(%\)$/i), { target: { value: '35' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save commission for Partner/i }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/vendors/vendor1/members/co1', { commission: 35 }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Remove Partner/i }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/vendors/vendor1/members/co1'));
+  });
+
+  test('co-vendor can leave the team from the manage dialog', async () => {
+    const vendor = {
+      _id: 'vendor1', listing: { title: 'Vintage Denim Jacket' },
+      sellers: [
+        { _id: 'member1', seller: { _id: 'owner1', name: 'Owner' }, commission: 0, isPrimary: true },
+        { _id: 'member2', seller: { _id: 'user123', name: 'Partner' }, commission: 20, isPrimary: false },
+      ],
+    };
+    api.get.mockImplementation((url) => {
+      if (url === '/vendors') return Promise.resolve({ data: [vendor] });
+      return Promise.resolve({ data: { listings: [] } });
+    });
+    api.delete.mockResolvedValue({ data: { ...vendor, sellers: [vendor.sellers[0]] } });
+    renderPage(<Vendors />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Manage Vendors/i }));
+    const leave = await screen.findByRole('button', { name: /Leave Partner/i });
+    expect(screen.queryByRole('button', { name: /Save commission for Partner/i })).not.toBeInTheDocument();
+    fireEvent.click(leave);
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/vendors/vendor1/members/user123'));
+  });
+
 });

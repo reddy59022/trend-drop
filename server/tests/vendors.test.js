@@ -245,4 +245,76 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
     expect(tooMuch.status).toBe(400);
     await User.deleteOne({ _id: capUser._id });
   });
+
+  test('v58.7 - primary can edit a co-vendor commission but a co-vendor cannot', async () => {
+    const listing = await Listing.create({
+      seller: user._id, title: 'Commission Edit Listing', description: 'edit',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const created = await request(app).post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 0 });
+    const invited = await request(app).post(`/api/vendors/${created.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+    expect(invited.status).toBe(200);
+
+    const edited = await request(app)
+      .put(`/api/vendors/${created.body._id}/members/${coVendor._id}`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ commission: 35 });
+    expect(edited.status).toBe(200);
+    const member = edited.body.sellers.find((row) => String(row.seller?._id || row.seller) === String(coVendor._id));
+    expect(member.commission).toBe(35);
+
+    const coToken = jwt.sign({ id: coVendor._id }, JWT_SECRET, { expiresIn: '30d' });
+    const forbidden = await request(app)
+      .put(`/api/vendors/${created.body._id}/members/${coVendor._id}`)
+      .set('Authorization', `Bearer ${coToken}`)
+      .send({ commission: 90 });
+    expect(forbidden.status).toBe(403);
+
+    const overCap = await request(app)
+      .put(`/api/vendors/${created.body._id}/members/${coVendor._id}`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ commission: 101 });
+    expect(overCap.status).toBe(400);
+  });
+
+  test('v58.8 - primary can remove a co-vendor and a co-vendor can leave', async () => {
+    const listing = await Listing.create({
+      seller: user._id, title: 'Remove Vendor Listing', description: 'remove',
+      price: 30, category: 'Men', condition: 'Good', quantity: 1,
+      available: true, sold: false, status: 'active', shipsFrom: 'US', currency: 'USD',
+    });
+    const created = await request(app).post('/api/vendors')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: listing._id.toString(), commission: 0 });
+    await request(app).post(`/api/vendors/${created.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+
+    const removed = await request(app)
+      .delete(`/api/vendors/${created.body._id}/members/${coVendor._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(removed.status).toBe(200);
+    expect(removed.body.sellers).toHaveLength(1);
+    expect(removed.body.sellers.some((row) => String(row.seller?._id || row.seller) === String(coVendor._id))).toBe(false);
+
+    await request(app).post(`/api/vendors/${created.body._id}/invite`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ email: coVendor.email, commission: 20 });
+    const coToken = jwt.sign({ id: coVendor._id }, JWT_SECRET, { expiresIn: '30d' });
+    const left = await request(app)
+      .delete(`/api/vendors/${created.body._id}/members/${coVendor._id}`)
+      .set('Authorization', `Bearer ${coToken}`);
+    expect(left.status).toBe(200);
+    expect(left.body.sellers).toHaveLength(1);
+
+    const primaryLeaves = await request(app)
+      .delete(`/api/vendors/${created.body._id}/members/${user._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(primaryLeaves.status).toBe(400);
+  });
 });
