@@ -255,6 +255,37 @@ describe('inventory routes (coverage gate)', () => {
     spy.mockRestore();
   });
 
+  test('POST /sync rejects every malformed warehouse/location/sku shape', async () => {
+    const authz = { Authorization: `Bearer ${seller.token}` };
+    const items = [{ listingId: listing._id.toString(), quantity: 1 }];
+
+    const objectWarehouse = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: { name: 'WH' }, items });
+    expect(objectWarehouse.status).toBe(400);
+    expect(objectWarehouse.body.message).toBe('warehouse must be a string of at most 100 characters');
+
+    const longWarehouse = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: 'W'.repeat(101), items });
+    expect(longWarehouse.status).toBe(400);
+
+    const nullWarehouse = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: null, items });
+    expect(nullWarehouse.status).toBe(200);
+
+    const badLocation = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: 'WH', items: [{ ...items[0], location: { aisle: 1 } }] });
+    expect(badLocation.status).toBe(400);
+    expect(badLocation.body.message).toBe('location and sku must be strings of at most 100 characters');
+
+    const badSku = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: 'WH', items: [{ ...items[0], location: 'A-1', sku: ['SKU'] }] });
+    expect(badSku.status).toBe(400);
+
+    const longSku = await request(app).post('/api/inventory/sync').set(authz)
+      .send({ warehouse: 'WH', items: [{ ...items[0], location: 'A-1', sku: 'S'.repeat(101) }] });
+    expect(longSku.status).toBe(400);
+  });
+
   test('POST /alerts reports low-stock items and catches db failures', async () => {
     // Bring stock below the default threshold (5) for the alert branch
     inventory.quantity = 0;
