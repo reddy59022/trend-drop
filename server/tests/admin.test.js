@@ -232,6 +232,44 @@ describe('Admin Listing Management', () => {
     const r = await request(app).delete(`/api/admin/listings/${l._id}`).set('Authorization', `Bearer ${adminToken}`);
     expect(r.status).toBe(200);
   });
+
+  test('AD.13b admin removal soft-deletes and preserves order history', async () => {
+    const l = await Listing.create({
+      seller: adminId, title: 'Referenced Listing', description: 'Has orders', price: 40,
+      category: 'Women', condition: 'Good', available: true, quantity: 1,
+      shipsFrom: 'US', weight: 0.5,
+    });
+    testListingIds.push(l._id);
+    const txn = await Transaction.create({
+      listing: l._id,
+      buyer: userId,
+      seller: adminId,
+      itemPrice: 40,
+      currency: 'USD',
+      paymentBreakdown: { subtotal: 40, totalPaid: 40, sellerEarnings: 36 },
+      status: 'completed',
+    });
+
+    const removed = await request(app)
+      .delete(`/api/admin/listings/${l._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(removed.status).toBe(200);
+
+    const stored = await Listing.findById(l._id);
+    expect(stored).toBeTruthy();
+    expect(stored.status).toBe('deleted');
+    expect(stored.available).toBe(false);
+    expect(stored.adminDeletedAt).toBeTruthy();
+
+    const preserved = await Transaction.findById(txn._id).populate('listing', 'title status');
+    expect(preserved.listing).toBeTruthy();
+    expect(preserved.listing.title).toBe('Referenced Listing');
+    expect(preserved.listing.status).toBe('deleted');
+
+    const publicView = await request(app).get(`/api/listings/${l._id}`);
+    expect(publicView.status).toBe(404);
+    await Transaction.deleteOne({ _id: txn._id });
+  });
 });
 
 describe('Admin Report Management', () => {

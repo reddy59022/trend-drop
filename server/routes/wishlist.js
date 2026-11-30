@@ -48,28 +48,25 @@ router.post('/', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    let wishlist = await Wishlist.findOne({ user: req.user._id });
-    if (!wishlist) {
-      wishlist = await Wishlist.create({ user: req.user._id, items: [{ listing: listingId }] });
-    } else {
-      // Drop legacy poisoned entries so the duplicate check cannot crash.
-      wishlist.items = wishlist.items.filter((i) => i.listing);
-      const exists = wishlist.items.find(i => i.listing.toString() === listingId);
-      if (!exists) {
-        // GA-8: the check-then-push raced under concurrent adds (both
-        // requests saw "not present" and pushed twice). The $ne filter makes
-        // the append atomic in the DB — only the first concurrent add wins.
-        // Do NOT save() the stale in-memory doc afterwards: it would write
-        // the pre-push items back and revert the atomic append.
-        await Wishlist.updateOne(
-          { user: req.user._id, 'items.listing': { $ne: listingId } },
-          { $push: { items: { listing: listingId } } }
-        );
-      } else {
-        // Only the legacy-entry cleanup needs persisting here.
-        await wishlist.save();
-      }
+    // Ensure the row exists without a findOne-then-create race. Two concurrent
+    // first adds used to both miss findOne and insert; the unique user index
+    // rejected the loser with E11000, surfacing as a 500.
+    try {
+      await Wishlist.updateOne(
+        { user: req.user._id },
+        { $setOnInsert: { user: req.user._id, items: [] } },
+        { upsert: true },
+      );
+    } catch (error) {
+      // Concurrent upserts can both attempt the insert; the winner's row is
+      // all this request needs.
+      if (error.code !== 11000) throw error;
     }
+    // Idempotent append: only the first add of this listing is stored.
+    await Wishlist.updateOne(
+      { user: req.user._id, 'items.listing': { $ne: listingId } },
+      { $push: { items: { listing: listingId } } },
+    );
     res.json({ message: 'Added to wishlist' });
   } catch (error) {
     console.error(error);

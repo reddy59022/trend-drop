@@ -404,6 +404,11 @@ router.post('/to-likers', auth, async (req, res) => {
     const listing = await Listing.findById(listingId);
     if (!listing) return res.status(404).json({ message: 'Listing not found' });
     if (listing.seller.toString() !== req.user._id.toString()) return res.status(403).json({ message: 'Not authorized' });
+    // A bulk offer on a sold/unpublished item notifies every liker about an
+    // item nobody can buy. Match the per-buyer offer availability gate.
+    if (listing.status !== 'active' || !listing.available || listing.sold) {
+      return res.status(400).json({ message: 'This listing is not available for offers' });
+    }
 
     const oneWeekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const existingBulkOffer = await Offer.findOne({ seller: req.user._id, 'bulkOffer.isBulk': true, createdAt: { $gt: oneWeekAgo } });
@@ -1018,9 +1023,26 @@ router.patch('/:id/complete', auth, async (req, res) => {
       return res.status(400).json({ message: 'Only accepted offers can be completed' });
     }
 
-    offer.status = 'completed';
+    let transaction = null;
     if (req.body.transactionId) {
-      offer.transaction = req.body.transactionId;
+      if (!isValidObjectId(req.body.transactionId)) {
+        return res.status(400).json({ message: 'Invalid transaction ID' });
+      }
+      transaction = await Transaction.findById(req.body.transactionId)
+        .select('listing buyer seller');
+      // Linking an unrelated order would permanently attach a forged receipt
+      // to this negotiation and misstate which sale the offer produced.
+      if (!transaction
+        || String(transaction.listing) !== String(offer.listing)
+        || String(transaction.buyer) !== String(offer.buyer)
+        || String(transaction.seller) !== String(offer.seller)) {
+        return res.status(400).json({ message: 'Transaction does not belong to this offer' });
+      }
+    }
+
+    offer.status = 'completed';
+    if (transaction) {
+      offer.transaction = transaction._id;
     }
     await offer.save();
 

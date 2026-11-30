@@ -457,7 +457,21 @@ router.get('/listings', async (req, res) => {
 // DELETE /api/admin/listings/:id - Remove listing (admin override)
 router.delete('/listings/:id', async (req, res) => {
   try {
-    const listing = await Listing.findByIdAndDelete(req.params.id);
+    // Soft delete. A hard delete orphaned transactions, payouts, returns,
+    // carts, vendor rows, offers and reports that still reference the listing,
+    // breaking buyer order history and seller payout views.
+    const listing = await Listing.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          status: 'deleted',
+          available: false,
+          adminDeletedAt: new Date(),
+          adminDeletedBy: req.user._id,
+        },
+      },
+      { new: true },
+    );
     if (!listing) return res.status(404).json({ message: 'Listing not found' });
     res.json({ message: 'Listing removed by admin' });
   } catch (error) {

@@ -17,6 +17,9 @@ router.post('/', auth, async (req, res) => {
     if (!VALID_REASONS.includes(reason)) {
       return res.status(400).json({ message: 'Invalid report reason' });
     }
+    if (!listingId || !isValidObjectId(listingId)) {
+      return res.status(400).json({ message: 'Invalid listing ID' });
+    }
     const Listing = require('../models/Listing');
     const listing = await Listing.findById(listingId);
     if (!listing) {

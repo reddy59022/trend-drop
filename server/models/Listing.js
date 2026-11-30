@@ -134,6 +134,17 @@ const listingSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // Admin removal is a soft delete: order history, vendor rows and payouts must
+  // keep resolving the listing after it is taken out of the catalog.
+  adminDeletedAt: {
+    type: Date,
+    default: null,
+  },
+  adminDeletedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
   // True when seller moderation hid this listing (invalid or missing ship-from
   // address). A valid address restores only rows carrying this marker.
   moderationHidden: {

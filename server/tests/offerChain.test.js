@@ -16,6 +16,7 @@ const app = require('../server');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Offer = require('../models/Offer');
+const Transaction = require('../models/Transaction');
 
 let sellerToken, buyerToken, sellerId, buyerId, listingId;
 const PASS = 'password123';
@@ -449,16 +450,26 @@ describe('Offer Counter-Offer Chain (v14.0)', () => {
         .patch(`/api/offers/${offerRes.body._id}/seller-accept`)
         .set('Authorization', `Bearer ${sellerToken}`);
       
-      const fakeTxnId = new mongoose.Types.ObjectId();
+      // Completion may only link the real order produced by this offer.
+      const txn = await Transaction.create({
+        listing: newListing._id,
+        buyer: buyerId,
+        seller: sellerId,
+        itemPrice: 80,
+        currency: 'USD',
+        paymentBreakdown: { subtotal: 80, totalPaid: 80, sellerEarnings: 72 },
+        status: 'completed',
+      });
       
       const res = await request(app)
         .patch(`/api/offers/${offerRes.body._id}/complete`)
         .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ transactionId: fakeTxnId });
+        .send({ transactionId: txn._id });
       
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('completed');
-      expect(res.body.transaction).toBe(fakeTxnId.toString());
+      expect(res.body.transaction).toBe(txn._id.toString());
+      await Transaction.deleteOne({ _id: txn._id });
     });
   });
 

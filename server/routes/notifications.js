@@ -67,12 +67,15 @@ router.get('/unread-count', auth, async (req, res) => {
 // PUT /api/notifications/read - Mark all notifications as read
 router.put('/read', auth, async (req, res) => {
   try {
-    const user = await User.findById(req.user._id);
-    if (!user) {
+    // Positional atomic update: load-then-save overwrote a notification that
+    // arrived between the read and the write.
+    const result = await User.updateOne(
+      { _id: req.user._id },
+      { $set: { 'notifications.$[].read': true } },
+    );
+    if (!result.matchedCount) {
       return res.status(404).json({ message: 'User not found' });
     }
-    user.notifications.forEach(n => { n.read = true; });
-    await user.save();
     res.json({ message: 'Notifications marked as read', unreadCount: 0 });
   } catch (error) {
     console.error('Mark notifications read error:', error);
@@ -88,16 +91,18 @@ router.put('/:id/read', auth, async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid notification ID' });
     }
-    const user = await User.findById(req.user._id);
-    if (!user) {
+    const exists = await User.exists({ _id: req.user._id });
+    if (!exists) {
       return res.status(404).json({ message: 'User not found' });
     }
-    const notif = user.notifications.id(req.params.id);
-    if (!notif) {
+    const updated = await User.updateOne(
+      { _id: req.user._id, 'notifications._id': req.params.id },
+      { $set: { 'notifications.$.read': true } },
+    );
+    if (!updated.matchedCount) {
       return res.status(404).json({ message: 'Notification not found' });
     }
-    notif.read = true;
-    await user.save();
+    const user = await User.findById(req.user._id).select('notifications.read');
     const unreadCount = user.notifications.filter(n => !n.read).length;
     res.json({ message: 'Notification marked as read', unreadCount });
   } catch (error) {
@@ -114,12 +119,14 @@ router.delete('/:id', auth, async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid notification ID' });
     }
-    const user = await User.findById(req.user._id);
-    if (!user) {
+    const exists = await User.exists({ _id: req.user._id });
+    if (!exists) {
       return res.status(404).json({ message: 'User not found' });
     }
-    user.notifications.pull({ _id: req.params.id });
-    await user.save();
+    await User.updateOne(
+      { _id: req.user._id },
+      { $pull: { notifications: { _id: req.params.id } } },
+    );
     res.json({ message: 'Notification deleted' });
   } catch (error) {
     console.error('Delete notification error:', error);
