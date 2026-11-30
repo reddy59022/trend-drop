@@ -77,13 +77,19 @@ router.post('/', auth, async (req, res) => {
 // DELETE /api/wishlist/:listingId - Remove from wishlist
 router.delete('/:listingId', auth, async (req, res) => {
   try {
-    const wishlist = await Wishlist.findOne({ user: req.user._id });
-    if (wishlist) {
-      // GA-2: guard listing-less legacy entries — `.toString()` on them is
-      // what used to 500 the whole wishlist.
-      wishlist.items = wishlist.items.filter(i => i.listing && i.listing.toString() !== req.params.listingId);
-      await wishlist.save();
+    const { listingId } = req.params;
+    // ATOMIC REMOVAL: un-hearting several cards quickly fires one DELETE per
+    // card. A read-modify-save here lost that race with Mongoose's optimistic
+    // concurrency (VersionError → 500) and the item reappeared; $pull is one
+    // atomic update, so every removal wins and legacy entries with no listing
+    // are left untouched.
+    if (isValidObjectId(listingId)) {
+      await Wishlist.updateOne(
+        { user: req.user._id },
+        { $pull: { items: { listing: listingId } } },
+      );
     }
+    // An id that cannot match removes nothing — same contract as before.
     res.json({ message: 'Removed from wishlist' });
   } catch (error) {
     console.error(error);

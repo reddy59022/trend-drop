@@ -278,10 +278,16 @@ router.post('/:id/leave', auth, async (req, res) => {
       return res.status(404).json({ message: 'Event not found' });
     }
     
-    event.viewers = event.viewers.filter(v => v.toString() !== req.user._id.toString());
-    await event.save();
+    // ATOMIC LEAVE: leaving from two devices (or a retry) used to replace the
+    // viewers array and save(), so the loser hit a VersionError 500. $pull is
+    // one atomic update and is idempotent when the viewer already left.
+    const left = await LiveEvent.findOneAndUpdate(
+      { _id: event._id },
+      { $pull: { viewers: req.user._id } },
+      { new: true },
+    );
     
-    res.json({ viewers: event.viewers.length });
+    res.json({ viewers: left ? left.viewers.length : event.viewers.length });
   } catch (error) {
     res.status(500).json({ message: 'Failed to leave event' });
   }

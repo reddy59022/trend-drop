@@ -116,6 +116,40 @@ describe('Messaging System Tests', () => {
       expect(senderId.toString()).toBe(seller._id.toString());
     });
 
+    test('1.6 Two replies sent at the same instant both persist', async () => {
+      const conversation = await Message.findOne({
+        participants: { $all: [buyer._id, seller._id] },
+        listing: listing._id,
+      });
+
+      // Two tabs (or a double-send) append to the same thread at once. The
+      // old push()+save() lost one message to a VersionError 500.
+      const realFindById = Message.findById.bind(Message);
+      const slowFindById = jest.spyOn(Message, 'findById').mockImplementation((...args) => {
+        const query = realFindById(...args);
+        return new Promise((resolve, reject) => {
+          setTimeout(() => query.then(resolve, reject), 40);
+        });
+      });
+
+      let responses;
+      try {
+        responses = await Promise.all(['Parallel reply A', 'Parallel reply B'].map((text) => request(app)
+          .post(`/api/messages/${conversation._id}`)
+          .set('Authorization', `Bearer ${sellerToken}`)
+          .send({ text })));
+      } finally {
+        slowFindById.mockRestore();
+      }
+
+      responses.forEach((response) => expect(response.status).toBe(200));
+
+      const fresh = await Message.findById(conversation._id);
+      const texts = fresh.messages.map((m) => m.text);
+      expect(texts).toContain('Parallel reply A');
+      expect(texts).toContain('Parallel reply B');
+    });
+
     test('1.3 Cannot message yourself', async () => {
       const res = await request(app)
         .post('/api/messages')
@@ -469,6 +503,42 @@ describe('Messaging System Tests', () => {
         m => m.sender.toString() === buyer._id.toString() && !m.read
       );
       expect(unreadAfter.length).toBe(0);
+    });
+
+    test('6.3 Two devices marking the thread read at once both succeed', async () => {
+      const conversation = await Message.findOne({
+        participants: { $all: [buyer._id, seller._id] },
+        listing: listing._id,
+      });
+      await Message.updateOne(
+        { _id: conversation._id },
+        { $push: { messages: { sender: buyer._id, text: 'Unread for concurrent read test', read: false } } },
+      );
+
+      const realFindById = Message.findById.bind(Message);
+      const slowFindById = jest.spyOn(Message, 'findById').mockImplementation((...args) => {
+        const query = realFindById(...args);
+        return new Promise((resolve, reject) => {
+          setTimeout(() => query.then(resolve, reject), 40);
+        });
+      });
+
+      let responses;
+      try {
+        responses = await Promise.all([1, 2].map(() => request(app)
+          .put(`/api/messages/read/${conversation._id}`)
+          .set('Authorization', `Bearer ${sellerToken}`)));
+      } finally {
+        slowFindById.mockRestore();
+      }
+
+      responses.forEach((response) => expect(response.status).toBe(200));
+
+      const fresh = await Message.findById(conversation._id);
+      const unreadFromBuyer = fresh.messages.filter(
+        (m) => m.sender.toString() === buyer._id.toString() && !m.read,
+      );
+      expect(unreadFromBuyer).toHaveLength(0);
     });
 
     test('6.2 Mark as read on conversation load', async () => {

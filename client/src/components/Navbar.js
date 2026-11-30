@@ -108,6 +108,9 @@ const Navbar = () => {
   const isFirstRender = useRef(true);
   const dropdownRef = useRef(null);
   const prefsRef = useRef(null);
+  const prefsPanelRef = useRef(null);
+  const prefsTriggerRef = useRef(null);
+  const restorePrefsFocus = useRef(false);
   const navRef = useRef(null);
 
   // Publish the navbar's real rendered height as --td-navbar-h.
@@ -244,7 +247,10 @@ const Navbar = () => {
       }
     };
     const handleKey = (e) => {
-      if (e.key === 'Escape') setPrefsOpen(false);
+      if (e.key === 'Escape') {
+        restorePrefsFocus.current = true;
+        setPrefsOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClick);
     document.addEventListener('keydown', handleKey);
@@ -253,6 +259,24 @@ const Navbar = () => {
       document.removeEventListener('keydown', handleKey);
     };
   }, []);
+
+  // The preferences panel is a popover, not a modal (no aria-modal, no focus
+  // trap), but opening it must still move focus in so its name is announced
+  // and Tab continues from its first control rather than through the page
+  // behind it. Closing with Escape or the close button hands focus back to
+  // the trigger that opened it; a click outside leaves focus where the buyer
+  // clicked.
+  useEffect(() => {
+    if (!prefsOpen) return undefined;
+    const trigger = prefsTriggerRef.current;
+    prefsPanelRef.current?.focus();
+    return () => {
+      if (restorePrefsFocus.current) {
+        restorePrefsFocus.current = false;
+        trigger?.focus();
+      }
+    };
+  }, [prefsOpen]);
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -540,6 +564,7 @@ const Navbar = () => {
         <div className="navbar-global-controls">
           <div className="nav-dropdown" ref={prefsRef}>
             <button
+              ref={prefsTriggerRef}
               className="nav-icon-link global-btn prefs-trigger"
               onClick={() => setPrefsOpen(!prefsOpen)}
               title="Region, currency & language"
@@ -552,12 +577,21 @@ const Navbar = () => {
             </button>
 
             {prefsOpen && (
-              <div className="nav-dropdown-menu prefs-panel" role="dialog" aria-label="Region & preferences">
+              <div
+                className="nav-dropdown-menu prefs-panel"
+                role="dialog"
+                aria-label="Region & preferences"
+                ref={prefsPanelRef}
+                tabIndex={-1}
+              >
                 <div className="prefs-header">
                   <span className="dropdown-header">Region & preferences</span>
                   <button
                     className="prefs-close"
-                    onClick={() => setPrefsOpen(false)}
+                    onClick={() => {
+                      restorePrefsFocus.current = true;
+                      setPrefsOpen(false);
+                    }}
                     aria-label="Close preferences"
                   >
                     <FaTimes size={12} />

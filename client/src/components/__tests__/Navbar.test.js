@@ -173,6 +173,23 @@ describe('Navbar preferences panel — one place for every locale control', () =
     fireEvent.click(screen.getByLabelText(/Switch to (light|dark) mode/));
     expect(globalThis.__tdThemeMock.toggleTheme).toHaveBeenCalled();
   });
+
+  test('C5 opening the popover moves focus into it so its name is announced', async () => {
+    renderNavbar();
+    await openPrefs();
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Region & preferences' }));
+  });
+
+  test('C6 Escape closes the popover and returns focus to its trigger', async () => {
+    renderNavbar();
+    const trigger = screen.getByLabelText(/Region & language preferences/);
+    await openPrefs();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByText('Region & preferences')).not.toBeInTheDocument());
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 
 describe('Navbar Shop mega-menu — category navigation', () => {

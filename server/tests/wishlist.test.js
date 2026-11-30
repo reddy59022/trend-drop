@@ -291,6 +291,36 @@ describe('Wishlist Functionality', () => {
       expect(ids).toContain(listing3._id.toString());
       expect(ids).not.toContain(listing2._id.toString());
     });
+    test('4f Concurrent removals all succeed and clear every line', async () => {
+      // The heart grid fires one DELETE per un-hearted card; a read-modify-save
+      // lost that race with a VersionError 500 and the item came back.
+      for (const listing of [listing1, listing2, listing3]) {
+        await request(app)
+          .post('/api/wishlist')
+          .set('Authorization', `Bearer ${buyerToken}`)
+          .send({ listingId: listing._id.toString() });
+      }
+
+      const realFindOne = Wishlist.findOne.bind(Wishlist);
+      const slowFindOne = jest.spyOn(Wishlist, 'findOne').mockImplementation((...args) => {
+        const query = realFindOne(...args);
+        return new Promise((resolve, reject) => {
+          setTimeout(() => query.then(resolve, reject), 40);
+        });
+      });
+
+      try {
+        const responses = await Promise.all([listing1, listing2, listing3].map((listing) => request(app)
+          .delete(`/api/wishlist/${listing._id}`)
+          .set('Authorization', `Bearer ${buyerToken}`)));
+        responses.forEach((response) => expect(response.status).toBe(200));
+      } finally {
+        slowFindOne.mockRestore();
+      }
+
+      const wishlist = await Wishlist.findOne({ user: buyerId });
+      expect(wishlist.items).toHaveLength(0);
+    });
   });
 
   describe('Like endpoint with a pre-existing wishlist entry', () => {

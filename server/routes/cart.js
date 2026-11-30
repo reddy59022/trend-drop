@@ -149,8 +149,16 @@ router.get('/', auth, async (req, res) => {
       const validIds = new Set(validListings.map(l => l._id.toString()));
       const kept = cart.items.filter(item => item.listing && validIds.has(item.listing.toString()));
       if (kept.length !== cart.items.length) {
+        // ATOMIC PRUNE: two tabs loading the bag at once both saw the stale
+        // line and both replaced the items array with save(), so the loser
+        // died with a VersionError 500 ("Failed to fetch cart"). $pull removes
+        // exactly the unavailable lines in one update, and lines with no
+        // listing at all are dropped by the same $nin.
+        await Cart.updateOne(
+          { _id: cart._id },
+          { $pull: { items: { listing: { $nin: validListings.map(l => l._id) } } } },
+        );
         cart.items = kept;
-        await cart.save();
       }
     }
 
@@ -203,28 +211,42 @@ router.post('/items', auth, async (req, res) => {
     }
 
     const cart = await getOrCreateActiveCart(req.user._id);
+    const cartItemFields = 'items.listing';
 
-    // Check if item already in cart
-    const existingItemIndex = cart.items.findIndex(
-      item => item.listing.toString() === listingId.toString()
-    );
+    // ATOMIC LINE WRITE: a double-tapped Add to Bag (or two tabs) used to read
+    // the same cart document and save() it back, so the loser died on
+    // Mongoose's optimistic concurrency (VersionError → 500) and could even
+    // leave a duplicate line. Every write below is one atomic update: set the
+    // quantity when the line exists, otherwise push it only while it still
+    // does not, then fall back to the quantity set if the other request won
+    // the race.
+    let updatedCart = await Cart.findOneAndUpdate(
+      { _id: cart._id, 'items.listing': listingId },
+      { $set: { 'items.$.quantity': numericQuantity } },
+      { new: true },
+    ).populate(cartItemFields);
 
-    if (existingItemIndex >= 0) {
-      cart.items[existingItemIndex].quantity = numericQuantity;
-    } else {
-      cart.items.push({
-        listing: listingId,
-        quantity: numericQuantity,
-        addedAt: new Date(),
-      });
+    if (!updatedCart) {
+      updatedCart = await Cart.findOneAndUpdate(
+        { _id: cart._id, 'items.listing': { $ne: listingId } },
+        { $push: { items: { listing: listingId, quantity: numericQuantity, addedAt: new Date() } } },
+        { new: true },
+      ).populate(cartItemFields);
     }
 
-    await cart.save();
+    if (!updatedCart) {
+      updatedCart = await Cart.findOneAndUpdate(
+        { _id: cart._id, 'items.listing': listingId },
+        { $set: { 'items.$.quantity': numericQuantity } },
+        { new: true },
+      ).populate(cartItemFields);
+    }
 
-    const populatedCart = await Cart.findById(cart._id)
-      .populate('items.listing', 'title price images available sold quantity');
+    if (!updatedCart) {
+      return res.status(404).json({ message: 'Cart not found' });
+    }
 
-    res.json({ cart: populatedCart });
+    res.json({ cart: updatedCart });
   } catch (error) {
     console.error('Add to cart error:', error);
     res.status(500).json({ message: 'Failed to add item to cart' });
@@ -236,20 +258,33 @@ router.delete('/items/:id', auth, async (req, res) => {
   try {
     const { id } = req.params;
 
-    const cart = await Cart.findOne({ user: req.user._id, status: 'active' });
+    // ATOMIC REMOVAL: the bag is cleared from the client by one DELETE per
+    // line fired together after checkout, and a read-modify-save here made
+    // the loser of that race fail with a VersionError 500 — the second
+    // removal never happened, so the bag came back half-cleared. $pull is a
+    // single atomic update, so every concurrent removal wins and legacy
+    // entries with no listing are left alone.
+    if (!isValidObjectId(id)) {
+      // Same contract as before: an id that cannot match removes nothing.
+      const unchanged = await Cart.findOne({ user: req.user._id, status: 'active' })
+        .populate('items.listing', 'title price images');
+      if (!unchanged) {
+        return res.status(404).json({ message: 'Cart not found' });
+      }
+      return res.json({ cart: unchanged });
+    }
+
+    const cart = await Cart.findOneAndUpdate(
+      { user: req.user._id, status: 'active' },
+      { $pull: { items: { listing: id } } },
+      { new: true },
+    ).populate('items.listing', 'title price images');
+
     if (!cart) {
       return res.status(404).json({ message: 'Cart not found' });
     }
 
-    // Legacy entries can have no listing; `.toString()` on one 500s the whole
-    // removal and leaves the user unable to clear the bad line.
-    cart.items = cart.items.filter(item => item.listing && item.listing.toString() !== id);
-    await cart.save();
-
-    const populatedCart = await Cart.findById(cart._id)
-      .populate('items.listing', 'title price images');
-
-    res.json({ cart: populatedCart });
+    res.json({ cart });
   } catch (error) {
     console.error('Remove from cart error:', error);
     res.status(500).json({ message: 'Failed to remove item from cart' });
