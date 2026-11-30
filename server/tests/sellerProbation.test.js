@@ -183,10 +183,77 @@ describe('new-seller probation', () => {
     });
 
     expect(result.flagged).toBe(false);
-    expect(result.reason).toBe('probation_complete');
+    expect(result.reason).toBe('issue_recorded');
     const untouched = await User.findById(seller._id);
     expect(untouched.moderation.status).toBe('clear');
+    expect(untouched.moderation.issueEvidence).toHaveLength(1);
     expect((await Listing.findById(listing._id)).status).toBe('active');
+  });
+
+  it('flags a seller on the fifth buyer issue inside the first twenty orders', async () => {
+    const seller = await createUser('Repeat Issue Seller', sellerReadyFields());
+    const buyer = await createUser('Repeat Issue Buyer');
+    const listing = await createListing(seller._id, { status: 'active' });
+    const orders = [];
+    for (let i = 0; i < 10; i += 1) {
+      orders.push(await createOrder(buyer._id, seller._id, listing._id, { status: 'completed' }));
+    }
+
+    // Orders 6-9: one issue each is recorded without hiding the closet.
+    for (let i = 5; i < 9; i += 1) {
+      const result = await handleBuyerIssue({
+        sellerId: seller._id,
+        issueType: 'return_requested',
+        orderId: orders[i]._id,
+        buyerId: buyer._id,
+        detail: `Repeat issue ${i}`,
+      });
+      expect(result.flagged).toBe(false);
+      expect(result.reason).toBe('issue_recorded');
+    }
+    expect((await User.findById(seller._id)).moderation.requiresAdminReview).toBe(false);
+    expect((await Listing.findById(listing._id)).status).toBe('active');
+
+    // The fifth distinct issue inside the window escalates.
+    const fifth = await handleBuyerIssue({
+      sellerId: seller._id,
+      issueType: 'order_dispute',
+      orderId: orders[9]._id,
+      buyerId: buyer._id,
+      detail: 'Fifth buyer issue',
+    });
+    expect(fifth.flagged).toBe(true);
+    expect(fifth.reason).toBe('threshold_flagged');
+    expect(fifth.issueCount).toBe(5);
+
+    const flagged = await User.findById(seller._id);
+    expect(flagged.moderation.status).toBe('suspicious');
+    expect(flagged.moderation.reason).toBe('buyer_issue_threshold');
+    expect(flagged.moderation.requiresAdminReview).toBe(true);
+    expect(flagged.moderation.review.issueType).toBe('buyer_issue_threshold');
+    expect(flagged.moderation.issueEvidence).toHaveLength(5);
+    expect((await Listing.findById(listing._id)).moderationHidden).toBe(true);
+  });
+
+  it('does not auto-flag a sixth issue raised after the twenty-order window', async () => {
+    const seller = await createUser('Late Repeat Seller', sellerReadyFields());
+    const buyer = await createUser('Late Repeat Buyer');
+    const listing = await createListing(seller._id, { status: 'active' });
+    const orders = [];
+    for (let i = 0; i < 21; i += 1) {
+      orders.push(await createOrder(buyer._id, seller._id, listing._id, { status: 'completed' }));
+    }
+
+    const result = await handleBuyerIssue({
+      sellerId: seller._id,
+      issueType: 'return_requested',
+      orderId: orders[20]._id,
+      buyerId: buyer._id,
+    });
+
+    expect(result.flagged).toBe(false);
+    expect(result.reason).toBe('issue_window_complete');
+    expect((await User.findById(seller._id)).moderation.status).toBe('clear');
   });
 
   it('records each order issue once and stays hidden across duplicates', async () => {

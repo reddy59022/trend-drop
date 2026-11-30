@@ -180,6 +180,9 @@ const userSchema = new mongoose.Schema({
       shippingSetup: { completed: { type: Boolean, default: false }, completedAt: { type: Date, default: null } },
       paymentSetup: { completed: { type: Boolean, default: false }, completedAt: { type: Date, default: null } },
       tipsReview: { completed: { type: Boolean, default: false }, completedAt: { type: Date, default: null } },
+      // Optional enterprise identity step: completed by submitting KYC
+      // documents (routes/verification.js), never by a generic step call.
+      identityVerification: { completed: { type: Boolean, default: false }, completedAt: { type: Date, default: null } },
     },
   },
   // Seller integrity state, managed by the server only. `suspicious` and

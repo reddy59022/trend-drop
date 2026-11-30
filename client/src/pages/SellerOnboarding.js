@@ -5,11 +5,12 @@ import { useNavigate } from 'react-router-dom';
 import api, { acceptLegalDocuments } from '../services/api';
 import { toast } from 'react-toastify';
 import { Link } from 'react-router-dom';
-import { FaUser, FaTag, FaTruck, FaCreditCard, FaBook, FaCheckCircle, FaArrowRight, FaSpinner } from 'react-icons/fa';
+import { FaUser, FaTag, FaTruck, FaCreditCard, FaBook, FaCheckCircle, FaArrowRight, FaIdCard } from 'react-icons/fa';
 
 const STEPS = [
   { key: 'profileSetup', title: 'Profile Setup', description: 'Add a photo and bio so buyers trust you', icon: FaUser },
   { key: 'firstListing', title: 'First Listing', description: 'Create your first listing with photos', icon: FaTag },
+  { key: 'identityVerification', title: 'Identity Verification', description: 'Upload a government ID and selfie so buyers know who they are buying from', icon: FaIdCard },
   { key: 'shippingSetup', title: 'Shipping Setup', description: 'Configure your shipping preferences', icon: FaTruck },
   { key: 'paymentSetup', title: 'Payment Setup', description: 'Connect Stripe or PayPal to receive payments', icon: FaCreditCard },
   { key: 'tipsReview', title: 'Seller Tips', description: 'Learn best practices for successful selling', icon: FaBook },
@@ -99,9 +100,11 @@ const SellerOnboarding = () => {
   };
 
   const getProgress = () => {
-    const total = STEPS.length;
-    const completed = Object.values(onboarding.steps || {}).filter(s => s.completed).length;
-    return Math.round((completed / total) * 100);
+    // Identity verification is optional, so it is shown as a step but does not
+    // hold back onboarding progress.
+    const required = STEPS.filter((step) => step.key !== 'identityVerification');
+    const completed = required.filter((step) => isStepCompleted(step.key)).length;
+    return Math.round((completed / required.length) * 100);
   };
 
   const isStepCompleted = (stepKey) => {
@@ -176,10 +179,20 @@ const SellerOnboarding = () => {
                 </div>
                 <h3>{step.title}</h3>
                 <p>{step.description}</p>
+                {step.key === 'identityVerification' && !completed && !current && (
+                  <Link className="btn btn-secondary" to="/seller/verification">
+                    Upload identity documents
+                  </Link>
+                )}
 
                 {/* Step-specific content */}
                 {current && !completed && (
                   <div className="step-action">
+                    {step.key === 'identityVerification' ? (
+                      <p style={{ fontSize: 13, color: 'var(--td-text-tertiary)' }}>
+                        Private Cloudinary upload: government photo ID, selfie and optional proof of address.
+                      </p>
+                    ) : null}
                     {step.key === 'tipsReview' ? (
                       <div className="tips-preview">
                         {tips.slice(0, 3).map(tip => (
@@ -192,10 +205,14 @@ const SellerOnboarding = () => {
                     ) : null}
                     <button
                       className="btn btn-primary"
-                      onClick={() => completeStep(step.key)}
+                      onClick={() => (
+                        step.key === 'identityVerification'
+                          ? navigate('/seller/verification')
+                          : completeStep(step.key)
+                      )}
                       disabled={completing}
                     >
-                      {completing ? <FaSpinner className="spinning" /> : 'Complete'}
+                      {step.key === 'identityVerification' ? 'Upload documents' : 'Complete'}
                       <FaArrowRight />
                     </button>
                   </div>

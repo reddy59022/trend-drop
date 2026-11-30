@@ -30,6 +30,7 @@ router.get('/onboarding', auth, async (req, res) => {
           shippingSetup: { completed: false, completedAt: null },
           paymentSetup: { completed: false, completedAt: null },
           tipsReview: { completed: false, completedAt: null },
+          identityVerification: { completed: false, completedAt: null },
         },
       };
       await user.save();
@@ -64,6 +65,14 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
     }
 
     const validSteps = ['profileSetup', 'firstListing', 'shippingSetup', 'paymentSetup', 'tipsReview'];
+    if (step === 'identityVerification') {
+      // This step is completed by submitting documents through
+      // /api/verification, which records the timestamp and review state.
+      return res.status(400).json({
+        message: 'Upload your identity documents to complete this step',
+        code: 'IDENTITY_DOCUMENTS_REQUIRED',
+      });
+    }
     if (!validSteps.includes(step)) {
       return res.status(400).json({ message: `Invalid step: ${step}. Valid steps: ${validSteps.join(', ')}` });
     }
@@ -91,6 +100,7 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
           shippingSetup: { completed: false, completedAt: null },
           paymentSetup: { completed: false, completedAt: null },
           tipsReview: { completed: false, completedAt: null },
+          identityVerification: { completed: false, completedAt: null },
         },
       };
     }
@@ -136,6 +146,7 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
           shippingSetup: { completed: false, completedAt: null },
           paymentSetup: { completed: false, completedAt: null },
           tipsReview: { completed: false, completedAt: null },
+          identityVerification: { completed: false, completedAt: null },
         },
       }
     });
@@ -163,9 +174,11 @@ router.get('/onboarding/progress', auth, async (req, res) => {
       return res.json({ progress: 100 });
     }
 
+    // Progress tracks the five required steps; identity verification is an
+    // optional enterprise step and does not hold onboarding open.
     const totalSteps = 5;
     const completedSteps = Object.values(user.onboarding.steps || {}).filter(s => s.completed).length;
-    const progress = Math.round((completedSteps / totalSteps) * 100);
+    const progress = Math.min(100, Math.round((completedSteps / totalSteps) * 100));
 
     res.json({ progress });
   } catch (error) {
@@ -191,6 +204,7 @@ router.post('/onboarding/reset', auth, async (req, res) => {
         shippingSetup: { completed: false, completedAt: null },
         paymentSetup: { completed: false, completedAt: null },
         tipsReview: { completed: false, completedAt: null },
+        identityVerification: { completed: false, completedAt: null },
       },
     };
 

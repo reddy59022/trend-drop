@@ -37,6 +37,7 @@ const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
 const SellerOnboarding = lazy(() => import('./pages/SellerOnboarding'));
+const SellerVerification = lazy(() => import('./pages/SellerVerification'));
 const SellerAnalytics = lazy(() => import('./pages/SellerAnalytics'));
 const CartPage = lazy(() => import('./pages/Cart'));
 const BulkListingManager = lazy(() => import('./pages/BulkListingManager'));
@@ -264,6 +265,7 @@ function App() {
                 <Route path="/cart" element={<CartPage />} />
                 <Route path="/seller-dashboard" element={<ProtectedRoute><SellerDashboard /></ProtectedRoute>} />
                 <Route path="/seller/onboarding" element={<ProtectedRoute><SellerOnboarding /></ProtectedRoute>} />
+                <Route path="/seller/verification" element={<ProtectedRoute><SellerVerification /></ProtectedRoute>} />
                 <Route path="/seller/analytics" element={<ProtectedRoute><SellerAnalytics /></ProtectedRoute>} />
                 <Route path="/seller/listings/bulk" element={<ProtectedRoute><BulkListingManager /></ProtectedRoute>} />
                 <Route path="/saved-searches" element={<ProtectedRoute><SavedSearchesPage /></ProtectedRoute>} />

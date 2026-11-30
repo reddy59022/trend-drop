@@ -312,7 +312,7 @@ const Sell = () => {
           {underReview && (
             <p style={{ margin: 0 }}>
               {adminReviewHold
-                ? 'A buyer raised an issue on one of your first orders. Your listings are hidden from buyers while our trust team reviews the account; no new listings can be published until the review is cleared.'
+                ? 'A buyer raised an issue on one of your first orders, or repeated buyer issues were raised within your first 20 orders. Your listings are hidden while our trust team reviews the account. Verify your identity and request reinstatement.'
                 : 'Your account is under review, so listings are paused. Save a valid ship-from address in Settings or contact support.'}
             </p>
           )}
@@ -329,6 +329,11 @@ const Sell = () => {
             {onboardingMissing.length > 0 && (
               <Link className={shipFromMissing.length > 0 ? 'btn btn-secondary' : 'btn btn-primary'} to="/seller/onboarding">
                 Finish onboarding
+              </Link>
+            )}
+            {adminReviewHold && (
+              <Link className="btn btn-primary" to="/seller/verification">
+                Verify identity and request reinstatement
               </Link>
             )}
           </div>

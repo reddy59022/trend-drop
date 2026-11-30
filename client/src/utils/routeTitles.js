@@ -31,6 +31,7 @@ const ROUTES = [
   // Selling
   ['/seller/listings/bulk', 'Bulk listing manager'],
   ['/seller/onboarding', 'Become a seller'],
+  ['/seller/verification', 'Seller identity verification'],
   ['/seller/analytics', 'Seller analytics'],
   ['/seller-dashboard', 'Seller dashboard'],
   ['/seller-badges', 'Seller badges'],

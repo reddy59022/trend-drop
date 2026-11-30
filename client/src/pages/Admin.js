@@ -22,8 +22,13 @@ import {
   reviewInsuranceClaim,
   getSellerRiskQueue,
   reviewSellerRisk,
+  getAdminIdentityVerifications,
+  getAdminIdentityVerification,
+  reviewAdminIdentityVerification,
+  getAdminReinstatements,
+  reviewAdminReinstatement,
 } from '../services/api';
-import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield } from 'react-icons/fa';
+import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt } from 'react-icons/fa';
 import { formatPrice } from '../utils/helpers';
 
 const Admin = () => {
@@ -40,6 +45,9 @@ const Admin = () => {
   const [insuranceClaims, setInsuranceClaims] = useState([]);
   const [sellerRisk, setSellerRisk] = useState([]);
   const [riskOrderLimit, setRiskOrderLimit] = useState(5);
+  const [identityVerifications, setIdentityVerifications] = useState([]);
+  const [reinstatements, setReinstatements] = useState([]);
+  const [identityDetail, setIdentityDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -81,6 +89,13 @@ const Admin = () => {
         const res = await getSellerRiskQueue({ page, limit: 20 });
         setSellerRisk(res.data.sellers || []);
         setRiskOrderLimit(res.data.probationOrderLimit || 5);
+      } else if (activeTab === 'identity') {
+        const [verificationRes, reinstatementRes] = await Promise.all([
+          getAdminIdentityVerifications({ status: 'pending', limit: 50 }),
+          getAdminReinstatements({ status: 'pending', limit: 50 }),
+        ]);
+        setIdentityVerifications(verificationRes.data.verifications || []);
+        setReinstatements(reinstatementRes.data.requests || []);
       }
     } catch (error) {
       console.error('Admin fetch error:', error);
@@ -252,6 +267,55 @@ const Admin = () => {
     }
   };
 
+  const handleOpenIdentity = async (id) => {
+    try {
+      const res = await getAdminIdentityVerification(id);
+      setIdentityDetail(res.data);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not load verification');
+    }
+  };
+
+  const handleIdentityReview = async (verification, decision) => {
+    const note = window.prompt(
+      decision === 'reject' ? 'Rejection reason (shown to the seller):' : 'Review note (stored in the audit trail):',
+      '',
+    );
+    if (note === null) return;
+    if (decision === 'reject' && !note.trim()) {
+      toast.error('A rejection reason is required');
+      return;
+    }
+    try {
+      const res = await reviewAdminIdentityVerification(verification._id, { decision, note: note.trim() });
+      toast.success(res.data.message || 'Verification updated');
+      setIdentityDetail(null);
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not save the verification decision');
+    }
+  };
+
+  const handleReinstatementReview = async (request, decision) => {
+    const ok = await confirmDialog({
+      title: decision === 'approve' ? 'Reinstate this business?' : 'Decline this request?',
+      message: decision === 'approve'
+        ? 'The seller identity must already be approved. Their hidden listings will be restored.'
+        : 'The seller stays hidden and can submit a new request with corrected documents.',
+      confirmLabel: decision === 'approve' ? 'Reinstate' : 'Decline',
+      danger: decision !== 'approve',
+    });
+    if (!ok) return;
+    const note = window.prompt('Decision note (shown to the seller):', '') || '';
+    try {
+      const res = await reviewAdminReinstatement(request._id, { decision, note });
+      toast.success(res.data.message);
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not save the reinstatement decision');
+    }
+  };
+
   const handleInsuranceReview = async (policyId, status) => {
     const ok = await confirmDialog({
       title: status === 'approved' ? 'Approve insurance claim?' : 'Deny insurance claim?',
@@ -275,6 +339,7 @@ const Admin = () => {
     { id: 'dashboard', label: 'Dashboard', icon: <FaShieldAlt /> },
     { id: 'users', label: 'Users', icon: <FaUsers /> },
     { id: 'risk', label: 'Seller risk', icon: <FaUserShield /> },
+    { id: 'identity', label: 'Identity KYC', icon: <FaIdCard /> },
     { id: 'listings', label: 'Listings', icon: <FaList /> },
     { id: 'reports', label: 'Reports', icon: <FaFlag /> },
     { id: 'transactions', label: 'Transactions', icon: <FaExchangeAlt /> },
@@ -282,7 +347,7 @@ const Admin = () => {
     { id: 'insurance', label: 'Insurance', icon: <FaShieldAlt /> },
   ];
 
-  const visibleTabs = tabs.filter(tab => !['verifications', 'insurance', 'risk'].includes(tab.id) || user?.role === 'admin');
+  const visibleTabs = tabs.filter(tab => !['verifications', 'insurance', 'risk', 'identity'].includes(tab.id) || user?.role === 'admin');
 
   const selectTab = (id) => {
     setActiveTab(id);
@@ -698,7 +763,7 @@ const Admin = () => {
           <div className="glass-card" style={{ padding: 'var(--td-space-md) var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>
             <strong>New-seller probation</strong>
             <p style={{ margin: '6px 0 0', color: 'var(--td-text-tertiary)', fontSize: 14 }}>
-              A buyer issue on any of a seller's first {riskOrderLimit} orders automatically hides all of their listings and blocks new ones. Reinstate only after reviewing the order, buyer evidence and the seller history.
+              A buyer issue on any of a seller's first {riskOrderLimit} orders, or five buyer issues within the first 20 orders, automatically hides all listings and blocks new ones. Prefer reinstatement through a verified identity request on the Identity KYC tab.
             </p>
           </div>
           {loading ? (
@@ -752,6 +817,158 @@ const Admin = () => {
                       </tr>
                     ))
                   )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Identity KYC / reinstatement Tab */}
+      {activeTab === 'identity' && (
+        <div>
+          <div className="glass-card" style={{ padding: 'var(--td-space-md) var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>
+            <strong>Identity verification and reinstatement</strong>
+            <p style={{ margin: '6px 0 0', color: 'var(--td-text-tertiary)', fontSize: 14 }}>
+              Identity documents are stored as private Cloudinary assets. Preview links are signed and expire after 15 minutes.
+              Approve identity first, then decide the reinstatement request; approving restores only the listings moderation hid.
+            </p>
+          </div>
+
+          {identityDetail && (
+            <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 18 }}>Verification detail</h2>
+                <button className="btn btn-sm" onClick={() => setIdentityDetail(null)}><FaTimes /> Close</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12, marginTop: 12, fontSize: 14 }}>
+                <div><strong>Seller</strong><div>{identityDetail.verification.seller?.name}</div><div style={{ color: 'var(--td-text-tertiary)' }}>{identityDetail.verification.seller?.email}</div></div>
+                <div><strong>Legal name</strong><div>{identityDetail.verification.legalName}</div></div>
+                <div><strong>Date of birth</strong><div>{identityDetail.verification.dateOfBirth ? new Date(identityDetail.verification.dateOfBirth).toLocaleDateString() : '—'}</div></div>
+                <div><strong>Document type</strong><div>{identityDetail.verification.documentType}</div></div>
+                <div><strong>Address</strong><div>{[identityDetail.verification.address?.street1, identityDetail.verification.address?.city, identityDetail.verification.address?.state, identityDetail.verification.address?.postalCode, identityDetail.verification.address?.country].filter(Boolean).join(', ')}</div></div>
+                <div><strong>Submitted</strong><div>{identityDetail.verification.submittedAt ? new Date(identityDetail.verification.submittedAt).toLocaleString() : '—'}</div></div>
+              </div>
+              <h3 style={{ marginBottom: 6 }}>Documents</h3>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                {(identityDetail.verification.documents || []).map((doc) => (
+                  <a
+                    key={doc._id}
+                    href={doc.url || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-sm"
+                    style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}
+                  >
+                    <FaFileAlt size={12} /> {doc.kind.replace(/_/g, ' ')}
+                  </a>
+                ))}
+                {(identityDetail.verification.documents || []).every((doc) => !doc.url) && (
+                  <span style={{ color: 'var(--td-text-tertiary)', fontSize: 13 }}>
+                    No preview link available. Check Cloudinary configuration.
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
+                <button className="btn btn-sm" onClick={() => handleIdentityReview(identityDetail.verification, 'approve')} style={{ background: 'rgba(0,200,83,0.1)', color: 'var(--td-success)', border: 'none' }}>
+                  <FaCheck size={12} /> Approve identity
+                </button>
+                <button className="btn btn-sm" onClick={() => handleIdentityReview(identityDetail.verification, 'needs_more_info')} style={{ border: 'none' }}>
+                  Request more information
+                </button>
+                <button className="btn btn-sm" onClick={() => handleIdentityReview(identityDetail.verification, 'reject')} style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
+                  <FaBan size={12} /> Reject
+                </button>
+              </div>
+            </div>
+          )}
+
+          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>Identity submissions awaiting review</h2>
+          {loading ? (
+            <div className="skeleton" style={{ height: 160, borderRadius: 'var(--td-radius-lg)' }} />
+          ) : (
+            <div className="glass-card" style={{ overflow: 'hidden', marginBottom: 'var(--td-space-lg)' }}>
+              <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <caption className="sr-only">Pending identity verifications</caption>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Seller</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Legal name</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Documents</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Submitted</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {identityVerifications.length === 0 ? (
+                    <tr><td colSpan={5} style={{ padding: 28, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No identity submissions waiting</td></tr>
+                  ) : identityVerifications.map((item, i) => (
+                    <tr key={item._id} style={{ borderBottom: '1px solid var(--td-border-light)', background: i % 2 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
+                      <td style={{ padding: '12px 16px' }}>
+                        <div style={{ fontWeight: 600 }}>{item.seller?.name || 'Unknown'}</div>
+                        <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{item.seller?.email}</div>
+                      </td>
+                      <td style={{ padding: '12px 16px' }}>{item.legalName}</td>
+                      <td style={{ padding: '12px 16px' }}>{item.documentCount} file(s) · attempt {item.submissionCount}</td>
+                      <td style={{ padding: '12px 16px' }}>{item.submittedAt ? new Date(item.submittedAt).toLocaleDateString() : '—'}</td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <button className="btn btn-sm" onClick={() => handleOpenIdentity(item._id)}>Review documents</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>Reinstatement requests</h2>
+          {loading ? (
+            <div className="skeleton" style={{ height: 160, borderRadius: 'var(--td-radius-lg)' }} />
+          ) : (
+            <div className="glass-card" style={{ overflow: 'hidden' }}>
+              <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <caption className="sr-only">Pending seller reinstatement requests</caption>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Seller</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Identity</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Flag</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Requested</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reinstatements.length === 0 ? (
+                    <tr><td colSpan={5} style={{ padding: 28, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No reinstatement requests waiting</td></tr>
+                  ) : reinstatements.map((item, i) => (
+                    <tr key={item._id} style={{ borderBottom: '1px solid var(--td-border-light)', background: i % 2 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
+                      <td style={{ padding: '12px 16px' }}>
+                        <div style={{ fontWeight: 600 }}>{item.seller?.name || 'Unknown'}</div>
+                        <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{item.seller?.email}</div>
+                        {item.message && <div style={{ fontSize: 12, marginTop: 4 }}>{item.message}</div>}
+                      </td>
+                      <td style={{ padding: '12px 16px' }}>
+                        {item.verification?.status || 'missing'}
+                        {item.verification?._id && (
+                          <button className="btn btn-sm" style={{ display: 'block', marginTop: 4 }} onClick={() => handleOpenIdentity(item.verification._id)}>
+                            Open KYC
+                          </button>
+                        )}
+                      </td>
+                      <td style={{ padding: '12px 16px' }}>{item.seller?.moderation?.reason || item.seller?.moderation?.status || '—'}</td>
+                      <td style={{ padding: '12px 16px' }}>{new Date(item.createdAt).toLocaleDateString()}</td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button onClick={() => handleReinstatementReview(item, 'approve')} className="btn btn-sm" style={{ background: 'rgba(0,200,83,0.1)', color: 'var(--td-success)', border: 'none' }}>
+                            <FaCheck size={12} /> Reinstate
+                          </button>
+                          <button onClick={() => handleReinstatementReview(item, 'reject')} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
+                            <FaBan size={12} /> Decline
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>

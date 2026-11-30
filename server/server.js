@@ -344,6 +344,8 @@ app.use('/api', requireCurrentLegal);
 
 // API Routes
 app.use('/api/auth', require('./routes/auth'));
+// Seller identity verification (KYC) and reinstatement requests.
+app.use('/api/verification', require('./routes/verification'));
 // Marketplace region endpoints (never region-gated)
 app.use('/api/marketplace', require('./routes/marketplace'));
 // Public feature flags (Feature 2) — never region-gated so blocked-region
@@ -379,6 +381,8 @@ app.use('/api/shop-boost', require('./routes/shopBoost'));
 // Legal counsel policy-pack lifecycle must be mounted before the broader admin
 // router, whose adminAuth middleware would reject legal_counsel users.
 app.use('/api/admin/legal', require('./routes/legalAdmin'));
+// Identity verification review must be mounted before the broader admin router.
+app.use('/api/admin/verifications', require('./routes/verificationAdmin'));
 app.use('/api/admin', require('./routes/admin'));
 // Saved search routes
 app.use('/api/saved-searches', require('./routes/savedSearch'));

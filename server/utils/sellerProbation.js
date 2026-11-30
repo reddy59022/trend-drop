@@ -3,10 +3,11 @@
  *
  * Requirement (enterprise trust & safety):
  *   For a newly joined seller, a buyer issue on any of their first
- *   PROBATION_ORDER_LIMIT orders must automatically flag the seller, hide every
- *   purchasable listing and block further selling until an admin reviews the
- *   account. Issues raised after the probation window do not auto-flag; they
- *   continue through the normal dispute/returns process.
+ *   PROBATION_ORDER_LIMIT (5) orders, OR five distinct buyer issues inside the
+ *   first ISSUE_RATE_ORDER_LIMIT (20) orders, must automatically flag the
+ *   seller, hide every purchasable listing and block further selling until an
+ *   admin reviews the account. Anything beyond that window goes through the
+ *   normal dispute/returns process without auto-flagging.
  *
  * "Buyer issue" = a buyer-initiated return request, order dispute, escrow
  * dispute, or card chargeback. Seller-filed disputes never count.
@@ -22,6 +23,10 @@ const { hideSellerListings } = require('./sellerModeration');
 const { isShipFromComplete } = require('./shipFromAddress');
 
 const PROBATION_ORDER_LIMIT = 5;
+// Repeated-issue threshold: five distinct buyer issues across the first
+// twenty orders is a pattern, not bad luck, and also puts the closet on hold.
+const ISSUE_RATE_ORDER_LIMIT = 20;
+const ISSUE_RATE_THRESHOLD = 5;
 
 // Orders that never happened (cancelled before fulfilment) do not extend or
 // end a seller's probation.
@@ -122,8 +127,8 @@ const handleBuyerIssue = async ({
 
     const orderCount = await orderPosition(sellerId, orderId);
     if (orderCount === null) return { flagged: false, reason: 'order_not_found' };
-    if (orderCount > PROBATION_ORDER_LIMIT) {
-      return { flagged: false, reason: 'probation_complete', orderCount };
+    if (orderCount > ISSUE_RATE_ORDER_LIMIT) {
+      return { flagged: false, reason: 'issue_window_complete', orderCount };
     }
 
     const evidence = Array.isArray(user.moderation?.issueEvidence) ? user.moderation.issueEvidence : [];
@@ -131,16 +136,46 @@ const handleBuyerIssue = async ({
       entry.issueType === issueType && String(entry.orderId) === String(orderId)
     ));
     if (sameIssue) {
-      return { flagged: true, reason: 'duplicate_issue', orderCount };
+      return { flagged: false, reason: 'duplicate_issue', orderCount };
     }
 
     const label = ISSUE_LABELS[issueType];
     const now = new Date();
+    const issueCount = evidence.length + 1;
+    const isProbationIssue = orderCount <= PROBATION_ORDER_LIMIT;
+    const isRepeatedIssue = issueCount >= ISSUE_RATE_THRESHOLD;
+
+    // Outside the first five orders a single issue is recorded but does not
+    // hide the closet. Five issues inside the first twenty orders do.
+    if (!isProbationIssue && !isRepeatedIssue) {
+      user.moderation = {
+        ...(user.moderation?.toObject ? user.moderation.toObject() : (user.moderation || {})),
+        issueEvidence: [
+          ...evidence,
+          {
+            issueType,
+            orderId: orderId || null,
+            buyerId: buyerId || null,
+            detail: String(detail || '').slice(0, 300),
+            at: now,
+          },
+        ].slice(-20),
+      };
+      await user.save();
+      return { flagged: false, reason: 'issue_recorded', orderCount, issueCount };
+    }
+
+    const flagReason = isProbationIssue ? `buyer_issue_${issueType}` : 'buyer_issue_threshold';
+    const reviewIssueType = isProbationIssue ? issueType : 'buyer_issue_threshold';
+    const summary = isProbationIssue
+      ? `${label} on order ${orderCount} of ${PROBATION_ORDER_LIMIT}`
+      : `${issueCount} buyer issues within the first ${ISSUE_RATE_ORDER_LIMIT} orders (latest: ${label} on order ${orderCount})`;
+
     user.moderation = {
       ...(user.moderation?.toObject ? user.moderation.toObject() : (user.moderation || {})),
       status: 'suspicious',
-      reason: `buyer_issue_${issueType}`,
-      detail: `${label} on order ${orderCount} of ${PROBATION_ORDER_LIMIT}: ${String(detail || '').slice(0, 380)}`.slice(0, 500),
+      reason: flagReason,
+      detail: `${summary}: ${String(detail || '').slice(0, 380)}`.slice(0, 500),
       flaggedAt: now,
       flaggedBy: 'system:seller_probation',
       hiddenListingsAt: now,
@@ -149,7 +184,7 @@ const handleBuyerIssue = async ({
       clearedAt: null,
       review: {
         state: 'pending',
-        issueType,
+        issueType: reviewIssueType,
         orderId: orderId || null,
         buyerId: buyerId || null,
         orderNumber: orderCount,
@@ -172,19 +207,27 @@ const handleBuyerIssue = async ({
 
     addSellerNotification(
       user,
-      `Your account is under trust review after a ${label.toLowerCase()} on one of your first ${PROBATION_ORDER_LIMIT} orders. Your listings are hidden from buyers until a TrendDrop reviewer clears the account.`,
+      isProbationIssue
+        ? `Your account is under trust review after a ${label.toLowerCase()} on one of your first ${PROBATION_ORDER_LIMIT} orders. Your listings are hidden from buyers until a TrendDrop reviewer clears the account. Upload identity documents to request reinstatement.`
+        : `Your account is under trust review after ${issueCount} buyer issues within your first ${ISSUE_RATE_ORDER_LIMIT} orders. Your listings are hidden until a TrendDrop reviewer clears the account. Upload identity documents to request reinstatement.`,
       orderId,
     );
     await user.save();
 
     const hiddenListings = await hideSellerListings(user._id);
-    increment('trenddrop_seller_probation_flags_total', { issue_type: issueType });
+    increment('trenddrop_seller_probation_flags_total', { issue_type: reviewIssueType });
 
     console.warn(
-      `[trust] Seller ${user._id} auto-flagged (${issueType}) on order ${orderId || 'n/a'} ` +
-      `(order #${orderCount}); hid ${hiddenListings} listings pending admin review.`,
+      `[trust] Seller ${user._id} auto-flagged (${reviewIssueType}) on order ${orderId || 'n/a'} ` +
+      `(order #${orderCount}, ${issueCount} issue(s)); hid ${hiddenListings} listings pending admin review.`,
     );
-    return { flagged: true, reason: 'probation_flagged', orderCount, hiddenListings };
+    return {
+      flagged: true,
+      reason: isProbationIssue ? 'probation_flagged' : 'threshold_flagged',
+      orderCount,
+      issueCount,
+      hiddenListings,
+    };
   } catch (error) {
     console.error('[trust] Buyer-issue escalation failed:', error.message);
     return { flagged: false, reason: 'error' };
@@ -272,6 +315,8 @@ const upholdSellerFlag = async (user, adminId, note = '') => {
 
 module.exports = {
   PROBATION_ORDER_LIMIT,
+  ISSUE_RATE_ORDER_LIMIT,
+  ISSUE_RATE_THRESHOLD,
   ISSUE_LABELS,
   NON_ORDER_STATUSES,
   countSellerOrders,

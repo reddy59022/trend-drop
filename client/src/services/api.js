@@ -260,6 +260,15 @@ export const autoSuspendUsers = () => api.post('/admin/auto-suspend');
 export const getSellerRiskQueue = (params) => api.get('/admin/sellers/risk', { params });
 export const reviewSellerRisk = (id, data) => withValidResourceId(id, 'seller', () => api.post(`/admin/sellers/${id}/review`, data));
 export const getPendingSellerVerifications = () => api.get('/admin/seller-badges/pending');
+// Identity verification (KYC) and reinstatement appeals
+export const getMyVerification = () => api.get('/verification/me');
+export const submitIdentityVerification = (formData) => api.post('/verification', formData);
+export const requestSellerReinstatement = (data) => api.post('/verification/reinstate', data);
+export const getAdminIdentityVerifications = (params) => api.get('/admin/verifications', { params });
+export const getAdminIdentityVerification = (id) => withValidResourceId(id, 'verification', () => api.get(`/admin/verifications/${id}`));
+export const reviewAdminIdentityVerification = (id, data) => withValidResourceId(id, 'verification', () => api.post(`/admin/verifications/${id}/review`, data));
+export const getAdminReinstatements = (params) => api.get('/admin/verifications/reinstatements', { params });
+export const reviewAdminReinstatement = (id, data) => withValidResourceId(id, 'reinstatement', () => api.post(`/admin/verifications/reinstatements/${id}/review`, data));
 export const reviewSellerBadge = (userId, data) => withValidResourceId(userId, 'user', () => api.put(`/admin/seller-badges/${userId}/verification`, data));
 
 // ====== Transactions ======
