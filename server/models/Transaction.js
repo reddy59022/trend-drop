@@ -68,6 +68,13 @@ const transactionSchema = new mongoose.Schema({
     buyerProtectionPercent: { type: Number, default: 5 },
     tax: { type: Number, default: 0 },
     totalPaid: { type: Number, required: true },
+    // Account credit spent on this order. The card is captured only for the
+    // remainder (cashPaid), so refunds must restore credit to the account and
+    // send only cash back to the original payment method.
+    accountCredit: { type: Number, default: 0, min: 0 },
+    cashPaid: { type: Number, default: 0, min: 0 },
+    accountCreditRestoredAt: { type: Date, default: null },
+    accountCreditRestoredReason: { type: String, default: '' },
 
     // What the seller receives
     platformFee: { type: Number, default: 0 },

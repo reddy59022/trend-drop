@@ -39,6 +39,13 @@ const { sanitizeTransactionForViewer, sanitizeTransactionsForViewer } = require(
 const { boostConfig } = require('../config/boost');
 const { isValidMoneyInput, isPositiveIntegerQuantity, allocateLineLedger } = require('../criticalRules');
 const { sellerSaleTotal, reverseSellerCredits, offsetNegativePending } = require('../utils/balances');
+const {
+  normalizeCredit,
+  debitAccountCredit,
+  restoreReservedCredit,
+  restoreTransactionCredit,
+  splitCreditRefund,
+} = require('../utils/accountCredit');
 const { requirePostageFunded, postageFundingFailure } = require('../utils/postageFunding');
 const { reverseTrackedBoostEntries } = require('../utils/boostLedger');
 const { releasePromoUse } = require('../utils/promoUsage');
@@ -629,6 +636,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
   const revertedOffers = [];
   let captured = false;
   let claimedPromoId = null;
+  let accountCreditApplied = 0;
 
   try {
     const { paymentIntentId, items } = req.body;
@@ -636,6 +644,12 @@ router.post('/confirm-batch', auth, async (req, res) => {
     if (!paymentIntentId || !items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: 'Missing paymentIntentId or items' });
     }
+    const rawCredit = req.body.creditAmount;
+    if (rawCredit !== undefined && rawCredit !== null && rawCredit !== ''
+      && (!Number.isFinite(Number(rawCredit)) || Number(rawCredit) < 0)) {
+      return res.status(400).json({ message: 'creditAmount must be zero or a positive number' });
+    }
+    const requestedCredit = normalizeCredit(rawCredit);
 
     // Deduplicate - check if already processed (include txn ids + order id so
     // the client can route back to the already-created order on retry/3DS
@@ -1029,6 +1043,46 @@ router.post('/confirm-batch', auth, async (req, res) => {
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
 
+    // Account credit is spent against the combined order total. Mixed-currency
+    // carts are refused rather than converted at an implicit rate.
+    if (requestedCredit > 0) {
+      const failCredit = async (message) => {
+        for (const label of purchasedLabels) await refundLabelWithRetry(label.shipmentId);
+        await releasePromoUse(claimedPromoId);
+        await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+        return res.status(400).json({ message });
+      };
+      if (paymentIntent.status !== 'requires_capture') {
+        return failCredit('Account credit requires a newly authorized payment.');
+      }
+      const currencies = [...new Set(orderPlans.map((p) => p.listing.currency || 'USD'))];
+      const accountCurrency = req.user.balance?.currency || 'USD';
+      if (currencies.length !== 1 || currencies[0] !== accountCurrency) {
+        return failCredit('Account credit can only be used when the cart currency matches your account currency.');
+      }
+      const planTotals = orderPlans.map((p) => Math.round((p.totalPaidTotal - (p.discountAmount || 0)) * 100) / 100);
+      const orderTotal = Math.round(planTotals.reduce((sum, value) => sum + value, 0) * 100) / 100;
+      if (requestedCredit > orderTotal) {
+        return failCredit('Account credit cannot exceed the order total.');
+      }
+      const applied = await debitAccountCredit(req.user._id, requestedCredit, accountCurrency);
+      if (!applied) {
+        return failCredit('Not enough account credit for this order.');
+      }
+      accountCreditApplied = applied;
+
+      const totalCents = Math.round(orderTotal * 100);
+      let remaining = Math.round(applied * 100);
+      orderPlans.forEach((plan, index) => {
+        const capacity = Math.round(planTotals[index] * 100);
+        const share = index === orderPlans.length - 1
+          ? Math.min(remaining, capacity)
+          : Math.min(remaining, Math.round((applied * 100 * capacity) / Math.max(1, totalCents)));
+        plan.accountCredit = Math.round(share) / 100;
+        remaining -= share;
+      });
+    }
+
     // ========== PHASE 2: Capture Payment ==========
     // Partial capture (R32.9/R32.10): when the buyer trimmed their cart between
     // authorization and fulfilment, the intent was authorized for MORE than the
@@ -1070,8 +1124,17 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // which would charge the buyer the old authorization for a near-free
       // order. The request also never exceeds the hold (Stripe rejects one).
       const orderTotalCents = authorizedCents > 0 ? Math.min(discountedCents, authorizedCents) : discountedCents;
-      captureResult = await capturePaymentIntent(paymentIntentId, orderTotalCents);
-      captured = true;
+      const creditCents = toUsdCents(accountCreditApplied, orderPlans[0]?.listing?.currency || 'USD');
+      const cashCents = Math.max(0, orderTotalCents - creditCents);
+      if (cashCents === 0) {
+        // Credit covered the entire order: no card money to capture.
+        await releaseAuthorization(paymentIntentId);
+        captureResult = { id: paymentIntentId, status: 'succeeded' };
+        captured = false;
+      } else {
+        captureResult = await capturePaymentIntent(paymentIntentId, cashCents);
+        captured = true;
+      }
     } else {
       captureResult = { id: paymentIntentId, status: 'succeeded' };
       captured = true;
@@ -1129,6 +1192,8 @@ router.post('/confirm-batch', auth, async (req, res) => {
           buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
           tax: 0,
           totalPaid: Math.round((plan.totalPaidTotal - discountAmount) * 100) / 100,
+          accountCredit: plan.accountCredit || 0,
+          cashPaid: Math.round((plan.totalPaidTotal - discountAmount - (plan.accountCredit || 0)) * 100) / 100,
           platformFee: platformFeeTotal,
           platformFeePercent: discountedBreakdown.seller.platformFeePercent,
           // Postage belongs to the platform: the seller is paid only for the
@@ -1498,6 +1563,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
     if (!captured && req.body.paymentIntentId) {
       try { await releaseAuthorization(req.body.paymentIntentId); } catch (e) { console.error('Release rollback failed:', e.message); }
     }
+    if (accountCreditApplied > 0) {
+      try { await restoreReservedCredit(req.user._id, accountCreditApplied); } catch (e) { console.error('Credit rollback failed:', e.message); }
+    }
 
     await reverseSellerCredits(sellerCreditsApplied);
     for (const payout of createdPayouts) {
@@ -1592,12 +1660,19 @@ router.post('/confirm', auth, async (req, res) => {
   const sellerCreditReversals = [];
   let boostFee = 0;
   let createdLabel = null;
+  let accountCreditApplied = 0;
 
   try {
     const { paymentIntentId, listingId } = req.body;
     const shippingAddress = req.body.shippingAddress || req.user.shippingAddress;
 
     if (!paymentIntentId) return res.status(400).json({ message: 'Missing paymentIntentId' });
+    const rawCredit = req.body.creditAmount;
+    if (rawCredit !== undefined && rawCredit !== null && rawCredit !== ''
+      && (!Number.isFinite(Number(rawCredit)) || Number(rawCredit) < 0)) {
+      return res.status(400).json({ message: 'creditAmount must be zero or a positive number' });
+    }
+    const requestedCredit = normalizeCredit(rawCredit);
 
     // R34 GUARD (parity with confirm-batch): an unknown intent id must be a
     // terminal 400 — retrievePaymentIntent's mock-mode fabrication
@@ -1817,6 +1892,29 @@ router.post('/confirm', auth, async (req, res) => {
       await refundOrReleaseIntent(paymentIntent, paymentIntentId);
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
+    if (requestedCredit > 0) {
+      const failCredit = async (message) => {
+        await refundLabelWithRetry(label.shipmentId);
+        await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+        return res.status(400).json({ message });
+      };
+      if (paymentIntent.status !== 'requires_capture') {
+        return failCredit('Account credit requires a newly authorized payment.');
+      }
+      const accountCurrency = req.user.balance?.currency || 'USD';
+      if ((listing.currency || 'USD') !== accountCurrency) {
+        return failCredit('Account credit can only be used when the order currency matches your account currency.');
+      }
+      const orderTotal = Math.round((breakdown.buyer.totalPaid - metaDiscount) * 100) / 100;
+      if (requestedCredit > orderTotal) {
+        return failCredit('Account credit cannot exceed the order total.');
+      }
+      const applied = await debitAccountCredit(req.user._id, requestedCredit, accountCurrency);
+      if (!applied) {
+        return failCredit('Not enough account credit for this order.');
+      }
+      accountCreditApplied = applied;
+    }
     const sellerCredit = postageFunding.sellerEarningsAfterPostage;
     const vendorSplit = await resolveVendorSplit(
       listing._id,
@@ -1841,6 +1939,8 @@ router.post('/confirm', auth, async (req, res) => {
         buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
         tax: 0,
         totalPaid: breakdown.buyer.totalPaid,
+        accountCredit: accountCreditApplied,
+        cashPaid: Math.round((breakdown.buyer.totalPaid - metaDiscount - accountCreditApplied) * 100) / 100,
         platformFee: breakdown.seller.platformFee,
         platformFeePercent: breakdown.seller.platformFeePercent,
         shippingPayout: 0,
@@ -1870,8 +1970,19 @@ router.post('/confirm', auth, async (req, res) => {
       vendorSplits: vendorSplit.splits,
     });
 
-    const captureResult = await capturePaymentIntent(paymentIntentId, captureAmount);
-    captured = true;
+    const creditCents = toUsdCents(accountCreditApplied, listing.currency || 'USD');
+    const cashCents = Math.max(0, orderCents - creditCents);
+    let captureResult;
+    if (accountCreditApplied > 0 && cashCents === 0) {
+      await releaseAuthorization(paymentIntentId);
+      captureResult = { id: paymentIntentId, status: 'succeeded' };
+    } else {
+      captureResult = await capturePaymentIntent(
+        paymentIntentId,
+        accountCreditApplied > 0 ? Math.max(1, cashCents) : captureAmount,
+      );
+      captured = true;
+    }
 
     // Any successful purchase transitions the listing to SOLD (same business
     // rule as confirm-batch — certified by the Relist/Reposh feature). Sellers
@@ -1884,7 +1995,8 @@ router.post('/confirm', auth, async (req, res) => {
     );
 
     if (!inventoryUpdate) {
-      await issueRefund(paymentIntentId);
+      if (captured) await issueRefund(paymentIntentId);
+      else await releaseAuthorization(paymentIntentId);
       // The buyer was refunded, but the label was already bought. Request the
       // carrier refund before marking the transaction closed; otherwise this
       // race permanently leaks platform postage.
@@ -1899,6 +2011,7 @@ router.post('/confirm', auth, async (req, res) => {
       createdTransaction.status = 'refunded';
       createdTransaction.payout.status = 'refunded';
       await createdTransaction.save();
+      await restoreTransactionCredit(createdTransaction, { reason: 'inventory_unavailable' });
       return res.status(400).json({ message: 'Item sold out between authorization and capture. Full refund issued.' });
     }
     inventoryClaimed = true;
@@ -1999,6 +2112,9 @@ router.post('/confirm', auth, async (req, res) => {
     }
     if (captured && req.body.paymentIntentId) {
       try { await issueRefund(req.body.paymentIntentId); } catch (e) {}
+    }
+    if (accountCreditApplied > 0) {
+      try { await restoreReservedCredit(req.user._id, accountCreditApplied); } catch (e) { console.error('Credit rollback failed:', e.message); }
     }
     // Compensate every post-capture failure, not just pre-capture failures.
     // Without this, a seller-credit/notification error after capture leaves a

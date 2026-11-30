@@ -88,6 +88,26 @@ describe('Cart page', () => {
     }));
   });
 
+  test('offers account credit and lets the buyer choose a partial amount', async () => {
+    setAuth(authUser({ balance: { available: 20, pending: 0, currency: 'USD' } }));
+    setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 5 }] });
+    api.get.mockResolvedValue({ data: {} });
+    api.post.mockResolvedValue({ data: {
+      buyer: { itemPrice: 50, shippingCost: 3.99, buyerProtectionFee: 2.5, totalPaid: 56.49 },
+    } });
+    renderPage(<Cart />);
+
+    const toggle = await screen.findByLabelText(/Use account credit/);
+    expect(toggle).toBeInTheDocument();
+    fireEvent.click(toggle);
+
+    const amount = screen.getByLabelText(/Credit to apply/i);
+    expect(amount).toHaveValue(20);
+    fireEvent.change(amount, { target: { value: '5' } });
+    expect(amount).toHaveValue(5);
+    expect(screen.getByText('Account credit')).toBeInTheDocument();
+  });
+
   test('updates the displayed total when a promo is applied', async () => {
     setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1' }] });
     api.get.mockResolvedValue({ data: {} });

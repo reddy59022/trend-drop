@@ -18,6 +18,7 @@ const { increment } = require('../utils/metrics');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { syncOrderFromTransaction } = require('./orderLifecycle');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
+const { restoreTransactionCredit } = require('../utils/accountCredit');
 
 // Transactions created by older checkout paths stored the provider intent only
 // in paymentBreakdown.paymentIntentId. Webhook reconciliation must support both
@@ -655,6 +656,12 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
           );
 
           const sellerEarnings = sellerSaleTotal(transaction.paymentBreakdown);
+          const fullRefund = Number(charge.amount_refunded || 0) / 100
+            >= Math.round(((transaction.paymentBreakdown?.totalPaid || 0) - 0.01) * 100) / 100;
+          if (fullRefund) {
+            await restoreTransactionCredit(transaction, { reason: 'provider_refund' })
+              .catch((e) => console.error('Account credit restore failed:', e.message));
+          }
           await reversePurchasePoints(transaction).catch((e) => console.error('Loyalty reversal failed:', e.message));
           if (sellerEarnings > 0) {
             // A provider refund can arrive before OR after escrow release.

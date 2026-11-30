@@ -12,6 +12,7 @@ const { isValidObjectId } = require('../utils/validators');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
+const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const restoreListingInventory = require('../utils/restoreListingInventory');
@@ -531,6 +532,7 @@ router.put('/:id/receive', auth, async (req, res) => {
     const buyerRefund = responsibility === 'buyer'
       ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
       : Math.round((totalPaid || returnRequest.refundAmount) * 100) / 100;
+    const creditRefund = splitCreditRefund(txn, buyerRefund);
     // Reverse EXACTLY what the sale credited (earnings + shipping
     // reimbursement) — sellerSaleTotal detects the row's ledger shape.
     const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
@@ -548,7 +550,7 @@ router.put('/:id/receive', auth, async (req, res) => {
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
         const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && (responsibility !== 'buyer' || buyerRefund > 0)) {
+        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
           // ONE INTENT CAN FUND SEVERAL TRANSACTIONS (batch checkout). Omitting
           // the amount tells Stripe to refund the WHOLE intent, so returning a
           // single item refunded every other item in that cart while only the
@@ -569,13 +571,15 @@ router.put('/:id/receive', auth, async (req, res) => {
           else txn.payout = { status: 'refunded' };
           await txn.save();
           // buyerRefund is in the transaction's currency; Stripe refunds the USD charge.
-          const refund = await issueRefund(paymentIntentId, buyerRefund > 0 ? buyerRefund : undefined, txn.currency || 'USD');
+          const refund = await issueRefund(paymentIntentId, creditRefund.cash, txn.currency || 'USD');
           // Stripe can accept the call and still reject the refund. Only a
           // provider-accepted result may settle the return.
           applyProviderRefundResult(returnRequest, refund, paymentIntentId);
         } else if (pi.status === 'requires_capture') {
           await releaseAuthorization(paymentIntentId);
           recordProviderSettlement(returnRequest, 'authorization_released');
+        } else if (pi.status === 'succeeded' && creditRefund.cash <= 0) {
+          recordProviderSettlement(returnRequest, 'account_credit_restored');
         } else if (pi.status === 'refunded') {
           recordProviderSettlement(returnRequest, 'already_refunded');
         } else {
@@ -600,6 +604,9 @@ router.put('/:id/receive', auth, async (req, res) => {
         );
         return res.status(502).json({ message: 'Refund could not be processed. Please retry.' });
       }
+      // Credit is restored only after the provider accepted any cash refund,
+      // and the transaction marker makes a retried receive idempotent.
+      await restoreTransactionCredit(txn, { reason: 'return_refund' });
     } else {
       // Legacy rows without a provider reference: nothing can be refunded at
       // Stripe, and the response must say so instead of implying it was.

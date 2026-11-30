@@ -62,6 +62,10 @@ const Cart = () => {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoLoading, setPromoLoading] = useState(false);
   const [promoError, setPromoError] = useState('');
+  // Account credit can cover part or all of the order. The server remains
+  // authoritative for the balance and only captures the cash remainder.
+  const [useAccountCredit, setUseAccountCredit] = useState(false);
+  const [creditAmountInput, setCreditAmountInput] = useState('');
   // Bundle discount state
   const [bundleDiscounts, setBundleDiscounts] = useState([]);
   const [bundleDiscount, setBundleDiscount] = useState(0);
@@ -286,6 +290,7 @@ const Cart = () => {
           paymentIntentId: activePaymentIntentId,
           items: buildItemsPayload(),
           shippingAddress: shippingInfo,
+          creditAmount: useAccountCredit ? Math.round(appliedCredit * 100) / 100 : 0,
         });
 
         // confirm-batch atomically claims the promo usage before capture.
@@ -562,6 +567,16 @@ const Cart = () => {
   const displayTotal = totalDiscountPreferred > 0
     ? Math.max(0, grandTotal - totalDiscountPreferred)
     : grandTotal;
+  const availableCredit = Math.max(0, Number(user?.balance?.available) || 0);
+  const creditCurrency = user?.balance?.currency || user?.currency || 'USD';
+  const cartCurrency = cart[0]?.currency || 'USD';
+  const displayCurrency = currency || cartCurrency;
+  const creditEligible = Boolean(user) && availableCredit > 0
+    && creditCurrency === cartCurrency && creditCurrency === displayCurrency && !guestMode;
+  const enteredCredit = Number(creditAmountInput);
+  const appliedCredit = useAccountCredit && creditEligible
+    ? Math.min(availableCredit, displayTotal, Number.isFinite(enteredCredit) ? Math.max(0, enteredCredit) : 0)
+    : 0;
   // Once the server creates the intent, its USD amount is authoritative for
   // both the summary and the Stripe form. Never fall back to the client
   // estimate after a valid zero-valued server total arrives.
@@ -766,6 +781,54 @@ const Cart = () => {
                     <span style={{ fontWeight: 700, fontSize: 16 }}>Total</span>
                     <span aria-live="polite" style={{ fontWeight: 800, fontSize: 22, color: 'var(--td-primary)' }}>{formatPrice(authoritativeDisplayTotal, serverTotalAmount != null ? 'USD' : (currency || 'USD'))}</span>
                   </div>
+                  {creditEligible && !showForm && (
+                    <div style={{ marginTop: 12, padding: 10, background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)' }}>
+                      <label htmlFor="use-account-credit" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                        <input
+                          id="use-account-credit"
+                          type="checkbox"
+                          checked={useAccountCredit}
+                          onChange={(event) => {
+                            setUseAccountCredit(event.target.checked);
+                            setCreditAmountInput(event.target.checked
+                              ? String(Math.min(availableCredit, displayTotal).toFixed(2))
+                              : '');
+                          }}
+                        />
+                        Use account credit ({formatPrice(availableCredit, creditCurrency)} available)
+                      </label>
+                      {useAccountCredit && (
+                        <div style={{ marginTop: 8 }}>
+                          <label htmlFor="account-credit-amount" style={{ display: 'block', fontSize: 12, color: 'var(--td-text-secondary)', marginBottom: 4 }}>
+                            Credit to apply
+                          </label>
+                          <input
+                            id="account-credit-amount"
+                            className="form-input"
+                            type="number"
+                            min="0"
+                            max={Math.min(availableCredit, displayTotal)}
+                            step="0.01"
+                            inputMode="decimal"
+                            value={creditAmountInput}
+                            onChange={(event) => setCreditAmountInput(event.target.value)}
+                          />
+                          {appliedCredit > 0 && (
+                            <div className="flex-between" style={{ fontSize: 12, color: 'var(--td-success)', marginTop: 6 }}>
+                              <span>Account credit</span>
+                              <span>-{formatPrice(appliedCredit, creditCurrency)}</span>
+                            </div>
+                          )}
+                          {appliedCredit > 0 && (
+                            <div className="flex-between" style={{ fontSize: 12, color: 'var(--td-text-secondary)', marginTop: 2 }}>
+                              <span>Card charge</span>
+                              <span>{formatPrice(Math.max(0, displayTotal - appliedCredit), creditCurrency)}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}

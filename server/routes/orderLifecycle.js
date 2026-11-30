@@ -21,6 +21,7 @@ const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
+const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 
 // ============================================================
 // ITEM-LEVEL BOOST FEE LEDGER (reversal/collection)
@@ -558,6 +559,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
     // buyer refund and still cancelled the order.
     const paymentIntentId = claimed.payout?.transactionId || claimed.paymentBreakdown?.paymentIntentId;
     const refundAmount = Math.round((claimed.paymentBreakdown?.totalPaid || 0) * 100) / 100;
+    const creditRefund = splitCreditRefund(claimed, refundAmount);
     let stripeRefundResult = null;
     try {
       const { retrievePaymentIntent, releaseAuthorization, issueRefund } = require('../config/payments');
@@ -566,9 +568,14 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
         if (pi.status === 'requires_capture') {
           // Payment only authorized (not yet captured) — release the hold.
           stripeRefundResult = await releaseAuthorization(paymentIntentId);
+        } else if (creditRefund.cash <= 0) {
+          // Checkout was funded entirely by account credit; nothing to refund
+          // to the card, and the credit is restored below.
+          stripeRefundResult = { status: 'skipped', reason: 'paid_with_account_credit' };
         } else {
-          // Payment captured — issue a FULL refund.
-          stripeRefundResult = await issueRefund(paymentIntentId, refundAmount, claimed.currency || 'USD');
+          // Card was charged only the cash remainder; the credit portion goes
+          // back to the buyer's account balance instead of the card.
+          stripeRefundResult = await issueRefund(paymentIntentId, creditRefund.cash, claimed.currency || 'USD');
         }
         if (stripeRefundResult && stripeRefundResult.status && !['succeeded', 'pending', 'cancelled', 'canceled'].includes(stripeRefundResult.status)) {
           throw new Error(`Stripe refund not accepted (status: ${stripeRefundResult.status})`);
@@ -604,6 +611,10 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
     // label must be refunded. A provider failure is retried by cron and never
     // blocks the buyer's refund.
     await refundTransactionLabel(claimed);
+
+    // Return any account credit spent at checkout exactly once. The marker on
+    // the transaction makes idempotent cancel retries safe.
+    await restoreTransactionCredit(claimed, { reason: 'cancellation' });
 
     // ---- STEP 3: LEDGER UNWIND (no gain, no loss for anyone) -------------
     // Reverse EXACTLY what the sale credited (earnings + shipping
@@ -646,7 +657,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
         type: 'refund',
         listing: claimed.listing,
         transaction: claimed._id,
-        message: `Order cancelled. Full refund of ${refundAmount} ${claimed.currency} has been processed to your original payment method.`,
+        message: `Order cancelled. Full refund of ${refundAmount} ${claimed.currency} has been processed to your account credit and original payment method.`,
       });
       await buyer.save();
     }
@@ -679,7 +690,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
     await syncOrderFromTransaction(claimed, 'refunded', refundAmount);
 
     res.json({
-      message: `Order cancelled. Full refund of ${refundAmount} ${claimed.currency} has been processed to your original payment method.`,
+      message: `Order cancelled. Full refund of ${refundAmount} ${claimed.currency} has been processed to your account credit and original payment method.`,
       transaction: claimed,
       refundAmount,
       refundType: 'full',
