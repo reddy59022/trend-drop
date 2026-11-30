@@ -6,6 +6,12 @@
  * deliverable URL: only a short-lived signed URL minted for an authorized
  * admin can open them. The mock/test path stores an inert `test://` URL so the
  * suite never touches the network.
+ *
+ * PDFs are stored as image resources (Cloudinary converts the pages) and are
+ * signed as rendered PNG pages. This account plan denies direct PDF delivery,
+ * so signing the original PDF returns 401 "deny or ACL failure"; rendering
+ * each page to PNG through the authenticated transformation keeps the document
+ * legible for reviewers without making the original publicly downloadable.
  */
 const crypto = require('crypto');
 
@@ -47,6 +53,7 @@ const uploadVerificationDocument = async (file) => {
       format,
       mimeType: file.mimetype,
       size: file.size,
+      pages: 1,
     };
   }
 
@@ -54,21 +61,40 @@ const uploadVerificationDocument = async (file) => {
   const dataUri = `data:${file.mimetype};base64,${Buffer.from(file.buffer).toString('base64')}`;
   const result = await cloudinary.uploader.upload(dataUri, {
     folder: KYC_FOLDER,
-    resource_type: 'auto',
+    // Image resource covers photos and PDFs; Cloudinary renders PDF pages on
+    // delivery. Explicit type avoids an unexpected raw/auto classification.
+    resource_type: 'image',
     type: 'authenticated',
-    // No transformations: identity documents must stay legible.
+    // No destructive transformation: identity documents must stay legible.
     tags: ['kyc', 'identity'],
     context: 'sensitive=identity_document',
   });
+
+  let pages = Number(result.pages) || 1;
+  if (file.mimetype === 'application/pdf' && pages === 1) {
+    // The upload response does not always include the page count. The Admin
+    // API does; without it a multi-page passport scan would only be reviewable
+    // on page one.
+    try {
+      const meta = await cloudinary.api.resource(result.public_id, {
+        resource_type: 'image',
+        type: 'authenticated',
+      });
+      pages = Math.max(1, Number(meta.pages) || 1);
+    } catch (error) {
+      console.error('Could not read PDF page count:', error.message);
+    }
+  }
 
   return {
     // Never a public delivery URL: authenticated assets require signing.
     url: '',
     publicId: result.public_id,
-    resourceType: result.resource_type || 'image',
+    resourceType: 'image',
     format: result.format || format,
     mimeType: file.mimetype,
     size: result.bytes || file.size,
+    pages,
   };
 };
 
@@ -82,6 +108,8 @@ const signedVerificationDocumentUrl = (document, ttlSeconds = SIGNED_URL_TTL_SEC
   if (!isCloudinaryConfigured()) return '';
 
   const { cloudinary } = require('../config/cloudinary');
+  const isPdf = document.mimeType === 'application/pdf' || document.format === 'pdf';
+  const page = Math.max(1, Number(document.page) || 1);
   try {
     return cloudinary.url(document.publicId, {
       resource_type: document.resourceType || 'image',
@@ -89,6 +117,9 @@ const signedVerificationDocumentUrl = (document, ttlSeconds = SIGNED_URL_TTL_SEC
       sign_url: true,
       secure: true,
       expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+      // Direct PDF delivery is denied for this Cloudinary plan. A signed
+      // authenticated PNG render of the requested page is reviewable inline.
+      ...(isPdf ? { transformation: [{ page }], format: 'png' } : {}),
     });
   } catch (error) {
     console.error('Could not sign KYC document URL:', error.message);

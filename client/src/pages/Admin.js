@@ -861,6 +861,7 @@ const Admin = () => {
                     style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}
                   >
                     <FaFileAlt size={12} /> {doc.kind.replace(/_/g, ' ')}
+                    {doc.pages > 1 ? ` (page ${doc.page} of ${doc.pages})` : ''}
                   </a>
                 ))}
                 {(identityDetail.verification.documents || []).every((doc) => !doc.url) && (

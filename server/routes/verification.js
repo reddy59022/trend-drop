@@ -146,7 +146,12 @@ router.post('/', auth, uploadKycDocuments, validateKycDocuments, async (req, res
         const file = files[kind]?.[0];
         if (!file) continue;
         const stored = await uploadVerificationDocument(file);
-        uploaded.push({ kind, ...stored });
+        // A multi-page PDF is one stored asset but one reviewable page per
+        // record, so a reviewer can open every page through its own signed URL.
+        const pageCount = Math.min(Math.max(1, Number(stored.pages) || 1), 10);
+        for (let page = 1; page <= pageCount; page += 1) {
+          uploaded.push({ kind, ...stored, page });
+        }
       }
     } catch (uploadError) {
       // Do not leave orphaned identity files behind if a later upload fails.
@@ -156,8 +161,13 @@ router.post('/', auth, uploadKycDocuments, validateKycDocuments, async (req, res
     }
 
     const verification = existing || new SellerVerification({ seller: req.user._id });
-    // Replace previous documents only after the new ones are stored.
-    await Promise.all((verification.documents || []).map((doc) => deleteVerificationDocument(doc)));
+    // Replace previous documents only after the new ones are stored. Several
+    // page records can share one Cloudinary asset, so destroy each asset once.
+    const previousAssets = new Map();
+    for (const doc of verification.documents || []) {
+      if (doc.publicId) previousAssets.set(`${doc.resourceType}:${doc.publicId}`, doc);
+    }
+    await Promise.all([...previousAssets.values()].map((doc) => deleteVerificationDocument(doc)));
 
     verification.set({
       status: 'pending',

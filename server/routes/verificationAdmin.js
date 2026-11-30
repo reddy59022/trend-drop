@@ -211,6 +211,8 @@ router.get('/:id', async (req, res) => {
           kind: doc.kind,
           mimeType: doc.mimeType,
           size: doc.size,
+          page: doc.page || 1,
+          pages: doc.pages || 1,
           uploadedAt: doc.uploadedAt,
           // Short-lived signed URL; the asset itself is authenticated.
           url: signedVerificationDocumentUrl(doc),

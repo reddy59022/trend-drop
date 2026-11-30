@@ -25,6 +25,9 @@ const verificationDocumentSchema = new mongoose.Schema({
   format: { type: String, default: '' },
   mimeType: { type: String, default: '' },
   size: { type: Number, default: 0 },
+  // PDFs are stored once and reviewed page by page; images use page 1 of 1.
+  page: { type: Number, default: 1 },
+  pages: { type: Number, default: 1 },
   uploadedAt: { type: Date, default: Date.now },
 }, { _id: true });
 
