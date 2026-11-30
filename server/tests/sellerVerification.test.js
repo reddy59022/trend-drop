@@ -259,6 +259,13 @@ describe('reinstatement appeals', () => {
     expect(requestRow).toBeTruthy();
     expect(requestRow.verification.status).toBe('approved');
 
+    const pendingQueue = await request(app)
+      .get('/api/admin/verifications/reinstatements?status=pending')
+      .set('Authorization', `Bearer ${tokenFor(admin._id)}`);
+    const pendingRow = pendingQueue.body.requests.find((r) => String(r._id) === String(first.body.reinstatement._id));
+    expect(pendingRow.canReinstate).toBe(true);
+    expect(pendingRow.reinstateBlockedReason).toBe('');
+
     const reinstated = await request(app)
       .post(`/api/admin/verifications/reinstatements/${first.body.reinstatement._id}/review`)
       .set('Authorization', `Bearer ${tokenFor(admin._id)}`)
@@ -273,8 +280,59 @@ describe('reinstatement appeals', () => {
 
     const storedRequest = await SellerReinstatementRequest.findById(first.body.reinstatement._id);
     expect(storedRequest.status).toBe('approved');
+    const history = await request(app)
+      .get('/api/admin/verifications/reinstatements?status=approved')
+      .set('Authorization', `Bearer ${tokenFor(admin._id)}`);
+    const historyRow = history.body.requests.find((r) => String(r._id) === String(first.body.reinstatement._id));
+    expect(historyRow).toBeTruthy();
+    expect(historyRow.canReinstate).toBe(false);
     expect(String(storedRequest.reviewedBy)).toBe(String(admin._id));
     expect(cleared.notifications.some((n) => /review is complete/i.test(n.message))).toBe(true);
+  });
+
+  it('lets a seller withdraw a pending request and submit a replacement', async () => {
+    const { seller } = await flaggedSeller();
+    const sellerToken = tokenFor(seller._id);
+    expect((await submitDocuments(sellerToken)).status).toBe(201);
+
+    const first = await request(app)
+      .post('/api/verification/reinstate')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({ message: 'First attempt' });
+    expect(first.status).toBe(201);
+
+    const pendingMe = await request(app)
+      .get('/api/verification/me')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(pendingMe.body.canCancelReinstatement).toBe(true);
+    expect(pendingMe.body.canRequestReenable).toBe(false);
+
+    const cancelled = await request(app)
+      .post('/api/verification/reinstate/cancel')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.reinstatement.status).toBe('cancelled');
+    expect(cancelled.body.reinstatement.decisionNote).toMatch(/withdrawn by seller/i);
+
+    const afterCancel = await request(app)
+      .get('/api/verification/me')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(afterCancel.body.canCancelReinstatement).toBe(false);
+    expect(afterCancel.body.canRequestReenable).toBe(true);
+
+    const duplicateCancel = await request(app)
+      .post('/api/verification/reinstate/cancel')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(duplicateCancel.status).toBe(409);
+    expect(duplicateCancel.body.code).toBe('NO_PENDING_REINSTATEMENT');
+
+    const replacement = await request(app)
+      .post('/api/verification/reinstate')
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({ message: 'Corrected context' });
+    expect(replacement.status).toBe(201);
+    expect(String(replacement.body.reinstatement._id)).not.toBe(String(first.body.reinstatement._id));
+    expect(replacement.body.reinstatement.status).toBe('pending');
   });
 
   it('refuses to reinstate before the identity is approved', async () => {
@@ -287,6 +345,13 @@ describe('reinstatement appeals', () => {
       .set('Authorization', `Bearer ${tokenFor(seller._id)}`)
       .send({ message: 'Appeal' });
     expect(requestRes.status).toBe(201);
+
+    const pendingQueue = await request(app)
+      .get('/api/admin/verifications/reinstatements?status=pending')
+      .set('Authorization', `Bearer ${tokenFor(admin._id)}`);
+    const pendingRow = pendingQueue.body.requests.find((r) => String(r._id) === String(requestRes.body.reinstatement._id));
+    expect(pendingRow.canReinstate).toBe(false);
+    expect(pendingRow.reinstateBlockedReason).toMatch(/Approve the seller identity verification/i);
 
     const res = await request(app)
       .post(`/api/admin/verifications/reinstatements/${requestRes.body.reinstatement._id}/review`)

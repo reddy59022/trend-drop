@@ -264,6 +264,7 @@ export const getPendingSellerVerifications = () => api.get('/admin/seller-badges
 export const getMyVerification = () => api.get('/verification/me');
 export const submitIdentityVerification = (formData) => api.post('/verification', formData);
 export const requestSellerReinstatement = (data) => api.post('/verification/reinstate', data);
+export const cancelSellerReinstatement = () => api.post('/verification/reinstate/cancel');
 export const getAdminIdentityVerifications = (params) => api.get('/admin/verifications', { params });
 export const getAdminIdentityVerification = (id) => withValidResourceId(id, 'verification', () => api.get(`/admin/verifications/${id}`));
 export const reviewAdminIdentityVerification = (id, data) => withValidResourceId(id, 'verification', () => api.post(`/admin/verifications/${id}/review`, data));

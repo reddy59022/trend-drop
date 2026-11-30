@@ -71,12 +71,20 @@ router.get('/me', auth, async (req, res) => {
 
     const flagged = isUnderReview(user);
     const hasUsableVerification = ['pending', 'approved'].includes(verification?.status);
+    let requestBlockedReason = '';
+    if (flagged && request?.status !== 'pending' && !hasUsableVerification) {
+      requestBlockedReason = ['rejected', 'needs_more_info'].includes(verification?.status)
+        ? 'Resubmit corrected identity documents before requesting reinstatement.'
+        : 'Upload your identity documents before requesting reinstatement.';
+    }
     res.json({
       verification: serializeVerification(verification),
       reinstatement: serializeRequest(request),
       flagged,
       requiresAdminReview: Boolean(user?.moderation?.requiresAdminReview),
       canRequestReenable: flagged && hasUsableVerification && request?.status !== 'pending',
+      canCancelReinstatement: request?.status === 'pending',
+      requestBlockedReason,
       documents: {
         required: REQUIRED_DOCUMENT_KINDS,
         optional: OPTIONAL_DOCUMENT_KINDS,
@@ -270,6 +278,40 @@ router.post('/reinstate', auth, async (req, res) => {
     }
     console.error('Reinstatement request error:', error);
     res.status(500).json({ message: 'Could not submit the reinstatement request' });
+  }
+});
+
+// POST /api/verification/reinstate/cancel - seller withdraws a pending appeal
+router.post('/reinstate/cancel', auth, async (req, res) => {
+  try {
+    // findOneAndUpdate is the atomic guard: a double-click or a race with an
+    // admin decision can only move the request out of pending once.
+    const cancelled = await SellerReinstatementRequest.findOneAndUpdate(
+      { seller: req.user._id, status: 'pending' },
+      {
+        $set: {
+          status: 'cancelled',
+          reviewedAt: new Date(),
+          decisionNote: 'Withdrawn by seller',
+        },
+      },
+      { new: true },
+    );
+
+    if (!cancelled) {
+      return res.status(409).json({
+        code: 'NO_PENDING_REINSTATEMENT',
+        message: 'No reinstatement request is awaiting review',
+      });
+    }
+
+    return res.json({
+      message: 'Reinstatement request withdrawn. You can submit a new request when ready.',
+      reinstatement: serializeRequest(cancelled),
+    });
+  } catch (error) {
+    console.error('Cancel reinstatement request error:', error);
+    return res.status(500).json({ message: 'Could not withdraw the reinstatement request' });
   }
 });
 

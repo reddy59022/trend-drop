@@ -84,14 +84,35 @@ router.get('/reinstatements', async (req, res) => {
         .sort({ createdAt: 1 })
         .skip((page - 1) * limit)
         .limit(limit)
-        .populate('seller', 'name email createdAt moderation')
+        .populate('seller', 'name email role createdAt moderation')
         .populate('verification', 'status legalName submittedAt')
         .lean(),
       SellerReinstatementRequest.countDocuments({ status }),
     ]);
 
+    // The decision is only safe when identity is approved, the account is
+    // still on hold and it is not suspended. Surface the reason so the UI can
+    // disable the button instead of letting an admin hit a guaranteed 409.
     res.json({
-      requests: items,
+      requests: items.map((item) => {
+        const seller = item.seller;
+        let reinstateBlockedReason = '';
+        if (item.status === 'pending') {
+          if (!seller) reinstateBlockedReason = 'Seller account is unavailable.';
+          else if (item.verification?.status !== 'approved') {
+            reinstateBlockedReason = 'Approve the seller identity verification before reinstating.';
+          } else if (seller.role === 'suspended') {
+            reinstateBlockedReason = 'Unsuspend the account before reinstating the business.';
+          } else if (!isUnderReview(seller)) {
+            reinstateBlockedReason = 'Seller is no longer under review.';
+          }
+        }
+        return {
+          ...item,
+          canReinstate: item.status === 'pending' && !reinstateBlockedReason,
+          reinstateBlockedReason,
+        };
+      }),
       total,
       page,
       pages: Math.ceil(total / limit),

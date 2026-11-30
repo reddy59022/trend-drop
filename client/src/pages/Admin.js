@@ -47,6 +47,8 @@ const Admin = () => {
   const [riskOrderLimit, setRiskOrderLimit] = useState(5);
   const [identityVerifications, setIdentityVerifications] = useState([]);
   const [reinstatements, setReinstatements] = useState([]);
+  const [reinstatementFilter, setReinstatementFilter] = useState('pending');
+  const [reinstatementActionId, setReinstatementActionId] = useState('');
   const [identityDetail, setIdentityDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -59,7 +61,7 @@ const Admin = () => {
       return;
     }
     fetchData();
-  }, [user, navigate, activeTab, page]); // eslint-disable-line
+  }, [user, navigate, activeTab, page, reinstatementFilter]); // eslint-disable-line
 
   const fetchData = async () => {
     setLoading(true);
@@ -92,7 +94,7 @@ const Admin = () => {
       } else if (activeTab === 'identity') {
         const [verificationRes, reinstatementRes] = await Promise.all([
           getAdminIdentityVerifications({ status: 'pending', limit: 50 }),
-          getAdminReinstatements({ status: 'pending', limit: 50 }),
+          getAdminReinstatements({ status: reinstatementFilter, limit: 50 }),
         ]);
         setIdentityVerifications(verificationRes.data.verifications || []);
         setReinstatements(reinstatementRes.data.requests || []);
@@ -297,6 +299,10 @@ const Admin = () => {
   };
 
   const handleReinstatementReview = async (request, decision) => {
+    if (decision === 'approve' && !request.canReinstate) {
+      toast.error(request.reinstateBlockedReason || 'This request cannot be approved yet');
+      return;
+    }
     const ok = await confirmDialog({
       title: decision === 'approve' ? 'Reinstate this business?' : 'Decline this request?',
       message: decision === 'approve'
@@ -307,12 +313,15 @@ const Admin = () => {
     });
     if (!ok) return;
     const note = window.prompt('Decision note (shown to the seller):', '') || '';
+    setReinstatementActionId(request._id);
     try {
       const res = await reviewAdminReinstatement(request._id, { decision, note });
       toast.success(res.data.message);
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not save the reinstatement decision');
+    } finally {
+      setReinstatementActionId('');
     }
   };
 
@@ -922,13 +931,30 @@ const Admin = () => {
             </div>
           )}
 
-          <h2 style={{ fontSize: 18, margin: '0 0 10px' }}>Reinstatement requests</h2>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', margin: '0 0 10px' }}>
+            <h2 style={{ fontSize: 18, margin: 0 }}>Reinstatement requests</h2>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              Status
+              <select
+                aria-label="Filter reinstatement requests"
+                className="input"
+                value={reinstatementFilter}
+                onChange={(e) => { setReinstatementFilter(e.target.value); setPage(1); }}
+                style={{ width: 130, fontSize: 13, padding: '6px 8px' }}
+              >
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+                <option value="cancelled">Withdrawn</option>
+              </select>
+            </label>
+          </div>
           {loading ? (
             <div className="skeleton" style={{ height: 160, borderRadius: 'var(--td-radius-lg)' }} />
           ) : (
             <div className="glass-card" style={{ overflow: 'hidden' }}>
               <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-                <caption className="sr-only">Pending seller reinstatement requests</caption>
+                <caption className="sr-only">{reinstatementFilter} seller reinstatement requests</caption>
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
                     <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Seller</th>
@@ -940,7 +966,7 @@ const Admin = () => {
                 </thead>
                 <tbody>
                   {reinstatements.length === 0 ? (
-                    <tr><td colSpan={5} style={{ padding: 28, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No reinstatement requests waiting</td></tr>
+                    <tr><td colSpan={5} style={{ padding: 28, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No {reinstatementFilter} reinstatement requests</td></tr>
                   ) : reinstatements.map((item, i) => (
                     <tr key={item._id} style={{ borderBottom: '1px solid var(--td-border-light)', background: i % 2 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
                       <td style={{ padding: '12px 16px' }}>
@@ -959,14 +985,48 @@ const Admin = () => {
                       <td style={{ padding: '12px 16px' }}>{item.seller?.moderation?.reason || item.seller?.moderation?.status || '—'}</td>
                       <td style={{ padding: '12px 16px' }}>{new Date(item.createdAt).toLocaleDateString()}</td>
                       <td style={{ padding: '12px 16px' }}>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button onClick={() => handleReinstatementReview(item, 'approve')} className="btn btn-sm" style={{ background: 'rgba(0,200,83,0.1)', color: 'var(--td-success)', border: 'none' }}>
-                            <FaCheck size={12} /> Reinstate
-                          </button>
-                          <button onClick={() => handleReinstatementReview(item, 'reject')} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
-                            <FaBan size={12} /> Decline
-                          </button>
-                        </div>
+                        {item.status === 'pending' ? (
+                          <>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button
+                                onClick={() => handleReinstatementReview(item, 'approve')}
+                                className="btn btn-sm"
+                                disabled={!item.canReinstate || reinstatementActionId === item._id}
+                                title={item.reinstateBlockedReason || 'Approve the seller identity first'}
+                                style={{ background: item.canReinstate ? 'rgba(0,200,83,0.1)' : undefined, color: item.canReinstate ? 'var(--td-success)' : undefined, border: 'none' }}
+                              >
+                                <FaCheck size={12} /> Reinstate
+                              </button>
+                              <button
+                                onClick={() => handleReinstatementReview(item, 'reject')}
+                                className="btn btn-sm"
+                                disabled={reinstatementActionId === item._id}
+                                style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}
+                              >
+                                <FaBan size={12} /> Decline
+                              </button>
+                            </div>
+                            {!item.canReinstate && (
+                              <div style={{ marginTop: 6, fontSize: 12, color: 'var(--td-text-tertiary)' }}>
+                                {item.reinstateBlockedReason}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div>
+                            <span className={`badge badge-${item.status === 'approved' ? 'success' : item.status === 'rejected' ? 'error' : 'warning'}`}>
+                              {item.status}
+                            </span>
+                            {item.reviewedAt && (
+                              <div style={{ marginTop: 4, fontSize: 12, color: 'var(--td-text-tertiary)' }}>
+                                Decided {new Date(item.reviewedAt).toLocaleDateString()}
+                              </div>
+                            )}
+                            {item.decisionNote && (
+                              <div style={{ marginTop: 4, fontSize: 12 }}>{item.decisionNote}</div>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

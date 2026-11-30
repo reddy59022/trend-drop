@@ -184,6 +184,26 @@ test.describe('38 · Flagged seller KYC and reinstatement', () => {
       expect((await reinstatementPosted).status()).toBe(201);
       await expect(sellerPage.getByText(/Reinstatement request under review/i)).toBeVisible();
 
+      // The seller can withdraw a pending appeal, then submit a replacement.
+      await sellerPage.getByRole('button', { name: 'Withdraw request', exact: true }).click();
+      const withdrawDialog = sellerPage.getByRole('alertdialog');
+      await expect(withdrawDialog).toBeVisible();
+      const withdrawn = sellerPage.waitForResponse(
+        (r) => r.url().endsWith('/api/verification/reinstate/cancel') && r.request().method() === 'POST',
+      );
+      await withdrawDialog.getByRole('button', { name: 'Withdraw request', exact: true }).click();
+      expect((await withdrawn).status()).toBe(200);
+      await expect(sellerPage.getByText(/You withdrew your last request/i)).toBeVisible();
+
+      const replacementRequest = sellerPage.getByRole('button', { name: /Request business reinstatement/i });
+      await expect(replacementRequest).toBeEnabled();
+      const replacementPosted = sellerPage.waitForResponse(
+        (r) => r.url().endsWith('/api/verification/reinstate') && r.request().method() === 'POST',
+      );
+      await replacementRequest.click();
+      expect((await replacementPosted).status()).toBe(201);
+      await expect(sellerPage.getByText(/Reinstatement request under review/i)).toBeVisible();
+
       // ---------------------------------------------------------------
       // 3. Admin reviews the private documents and approves identity.
       // ---------------------------------------------------------------
@@ -192,6 +212,13 @@ test.describe('38 · Flagged seller KYC and reinstatement', () => {
       await login(adminPage, { email: 'e2e-admin@trenddrop.test', password: 'E2ePass123!' });
       await adminPage.goto('/admin');
       await adminPage.getByRole('tab', { name: /Identity KYC/i }).click();
+
+      const blockedReinstate = adminPage
+        .getByRole('row')
+        .filter({ has: adminPage.getByRole('button', { name: 'Reinstate', exact: true }) })
+        .getByRole('button', { name: 'Reinstate', exact: true });
+      await expect(blockedReinstate).toBeDisabled();
+      await expect(adminPage.getByText(/Approve the seller identity verification before reinstating/i)).toBeVisible();
 
       const reviewDocuments = adminPage
         .getByRole('row')
@@ -234,6 +261,12 @@ test.describe('38 · Flagged seller KYC and reinstatement', () => {
       await confirmDialog.getByRole('button', { name: 'Reinstate', exact: true }).click();
       expect((await reinstatementReviewed).status()).toBe(200);
       await expect(adminPage.getByText(/Seller reinstated/i)).toBeVisible();
+
+      // Decided requests remain auditable in the history filter.
+      await adminPage.getByLabel('Filter reinstatement requests').selectOption('approved');
+      const historyRow = adminPage.getByRole('row').filter({ hasText: 'E2E Seller Two' });
+      await expect(historyRow.getByText('approved', { exact: true })).toBeVisible();
+      await expect(historyRow.getByRole('button', { name: 'Reinstate', exact: true })).toHaveCount(0);
 
       // ---------------------------------------------------------------
       // 5. Seller sees verified identity and the listing is live again.

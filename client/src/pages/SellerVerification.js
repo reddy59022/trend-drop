@@ -2,8 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
-  FaIdCard, FaCheckCircle, FaClock, FaExclamationTriangle, FaUpload, FaLock, FaArrowLeft,
+  FaIdCard, FaCheckCircle, FaClock, FaExclamationTriangle, FaUpload, FaLock, FaArrowLeft, FaRedo,
 } from 'react-icons/fa';
+import { useConfirm } from '../context/ConfirmContext';
 import api from '../services/api';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -50,9 +51,11 @@ const emptyForm = {
 };
 
 const SellerVerification = () => {
+  const confirmDialog = useConfirm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [requesting, setRequesting] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
   const [state, setState] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [files, setFiles] = useState({});
@@ -133,6 +136,29 @@ const SellerVerification = () => {
     }
   };
 
+  const withdrawReinstatement = async () => {
+    const ok = await confirmDialog({
+      title: 'Withdraw reinstatement request?',
+      message: 'Your request will leave the review queue. You can submit a new one with updated context when ready.',
+      confirmLabel: 'Withdraw request',
+      danger: true,
+    });
+    if (!ok) return;
+
+    setWithdrawing(true);
+    try {
+      const res = await api.post('/verification/reinstate/cancel');
+      toast.success(res.data.message || 'Reinstatement request withdrawn');
+      await load();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not withdraw the request');
+      // An admin may have decided it concurrently; refresh the real state.
+      await load();
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="page-container" style={{ display: 'flex', justifyContent: 'center', padding: 60 }}>
@@ -145,6 +171,7 @@ const SellerVerification = () => {
   const status = STATUS_COPY[verification.status] || STATUS_COPY.not_submitted;
   const canSubmit = !['pending', 'approved'].includes(verification.status);
   const reinstatement = state?.reinstatement;
+  const canStartReinstatement = !reinstatement || ['rejected', 'cancelled'].includes(reinstatement.status);
 
   return (
     <div className="page-container" style={{ maxWidth: 860, margin: '0 auto' }}>
@@ -185,16 +212,40 @@ const SellerVerification = () => {
               </p>
 
               {reinstatement?.status === 'pending' ? (
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--td-warning, #f59e0b)' }}>
-                  <FaClock /> Reinstatement request under review
+                <div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--td-warning, #f59e0b)' }}>
+                    <FaClock /> Reinstatement request under review
+                  </div>
+                  {['rejected', 'needs_more_info'].includes(verification.status) && (
+                    <p style={{ color: 'var(--td-error)', margin: '8px 0 0' }}>
+                      Your appeal stays open, but identity review needs corrected documents. Resubmit below so a reviewer can approve it.
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={withdrawReinstatement}
+                    disabled={withdrawing}
+                    style={{ marginTop: 10 }}
+                  >
+                    {withdrawing ? 'Withdrawing…' : 'Withdraw request'}
+                  </button>
                 </div>
               ) : reinstatement?.status === 'rejected' ? (
                 <div style={{ color: 'var(--td-error)', marginBottom: 12 }}>
                   Your last request was declined.{reinstatement.decisionNote ? ` ${reinstatement.decisionNote}` : ''}
                 </div>
+              ) : reinstatement?.status === 'cancelled' ? (
+                <div style={{ color: 'var(--td-text-tertiary)', marginBottom: 12 }}>
+                  You withdrew your last request. Submit a new one when you are ready.
+                </div>
+              ) : reinstatement?.status === 'approved' ? (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', color: 'var(--td-success)', marginBottom: 12 }}>
+                  <FaCheckCircle /> Reinstatement approved
+                </div>
               ) : null}
 
-              {!reinstatement || reinstatement.status === 'rejected' ? (
+              {canStartReinstatement ? (
                 <>
                   <label htmlFor="appeal-message" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
                     Message to the reviewer (optional)
@@ -215,16 +266,41 @@ const SellerVerification = () => {
                     onClick={requestReinstatement}
                     disabled={requesting || !state.canRequestReenable}
                   >
-                    {requesting ? 'Submitting…' : 'Request business reinstatement'}
+                    {requesting
+                      ? 'Submitting…'
+                      : reinstatement?.status === 'rejected'
+                        ? <><FaRedo size={12} /> Submit a new reinstatement request</>
+                        : 'Request business reinstatement'}
                   </button>
                   {!state.canRequestReenable && (
                     <p style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--td-text-tertiary)' }}>
-                      Upload your identity documents first. Approved identity is required before a business can be reinstated.
+                      {state.requestBlockedReason || 'Upload your identity documents first. Identity verification is required before a business can be reinstated.'}
                     </p>
                   )}
                 </>
               ) : null}
             </div>
+          </div>
+        </div>
+      )}
+
+      {!state?.flagged && reinstatement?.status === 'pending' && (
+        <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-md)', display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+          <FaClock style={{ color: 'var(--td-warning, #f59e0b)', fontSize: 22, marginTop: 2 }} />
+          <div style={{ flex: 1 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>Reinstatement request pending</h2>
+            <p style={{ color: 'var(--td-text-tertiary)', margin: '6px 0 10px' }}>
+              Your account is not paused, but an earlier reinstatement request is still in the review queue.
+              Withdraw it to keep your record accurate, or leave it for a reviewer to close.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={withdrawReinstatement}
+              disabled={withdrawing}
+            >
+              {withdrawing ? 'Withdrawing…' : 'Withdraw request'}
+            </button>
           </div>
         </div>
       )}
