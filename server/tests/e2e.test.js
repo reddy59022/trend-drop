@@ -8,6 +8,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Offer = require('../models/Offer');
 const Transaction = require('../models/Transaction');
@@ -28,7 +29,8 @@ const testUserIds = [];
 const testListingIds = [];
 
 async function createUser(name, email) {
-  const u = await User.create({ name, email: email.toLowerCase(), password: PASS, emailVerified: true, authProvider: 'email', country: 'US', currency: 'USD', shippingAddress: { fullName: name, street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' }, balance: { available: 500, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' }, stats: { totalSales: 0, totalPurchases: 0, strikes: 0 } });
+  const u = await User.create({
+    ...sellerReadyFields(), name, email: email.toLowerCase(), password: PASS, emailVerified: true, authProvider: 'email', country: 'US', currency: 'USD', shippingAddress: { fullName: name, street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' }, balance: { available: 500, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' }, stats: { totalSales: 0, totalPurchases: 0, strikes: 0 } });
   testUserIds.push(u._id);
   const jwt = require('jsonwebtoken');
   const t = jwt.sign({ id: u._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' });
@@ -123,7 +125,8 @@ describe('RULE 1: Auth', () => {
     expect(r.status).toBe(200); expect(r.body.user).toBeDefined();
   });
   test('1m Login blocked for unverified', async () => {
-    const e = mkEmail('unv'); await User.create({ name: 'U', email: e.toLowerCase(), password: PASS, emailVerified: false, authProvider: 'email' });
+    const e = mkEmail('unv'); await User.create({
+    ...sellerReadyFields(), name: 'U', email: e.toLowerCase(), password: PASS, emailVerified: false, authProvider: 'email' });
     const r = await request(app).post('/api/auth/login').send({ email: e, password: PASS }); expect(r.status).toBe(403);
   });
   test('1n Wrong password', async () => {

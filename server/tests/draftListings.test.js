@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const jwt = require('jsonwebtoken');
 
@@ -18,6 +19,7 @@ beforeAll(async () => {
   const seedBase = `draft_${Date.now()}_`;
   
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Draft Seller',
     email: `${seedBase}seller@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
@@ -28,6 +30,7 @@ beforeAll(async () => {
   sellerToken = jwt.sign({ id: seller._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     name: 'Draft Buyer', email: `${seedBase}buyer@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Buyer', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },

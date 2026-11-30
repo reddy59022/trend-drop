@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 // Add lightweight client‑side image compression library
 import imageCompression from 'browser-image-compression';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { toast } from 'react-toastify';
@@ -290,6 +290,47 @@ const Sell = () => {
   const platformFee = calculatePlatformFee(listingPrice);
   const boostFee = enableBoost ? calculateBoostFee(listingPrice, selectedBoostTier) : 0;
   const sellerEarnings = calculateSellerEarnings(listingPrice, selectedBoostTier);
+
+  // Sellers ship from their own address and must finish onboarding first, so
+  // the form is replaced by the exact next step instead of letting the seller
+  // fill everything in only to be refused at Publish.
+  const shipFrom = user?.shippingAddress || {};
+  const shipFromMissing = ['fullName', 'street1', 'city', 'state', 'postalCode']
+    .filter((key) => !String(shipFrom[key] || '').trim());
+  const requiredSetupSteps = ['profileSetup', 'shippingSetup', 'paymentSetup', 'tipsReview'];
+  const onboardingMissing = requiredSetupSteps.filter((step) => !user?.onboarding?.steps?.[step]?.completed);
+  const underReview = ['suspicious', 'spam'].includes(user?.moderation?.status);
+
+  if (user && (underReview || shipFromMissing.length > 0 || onboardingMissing.length > 0)) {
+    return (
+      <div className="page-container" style={{ maxWidth: 640, margin: '0 auto' }}>
+        <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <FaExclamationTriangle /> Finish seller setup first
+        </h1>
+        <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {underReview && (
+            <p style={{ margin: 0 }}>Your account is under review, so listings are paused. Save a valid ship-from address in Settings or contact support.</p>
+          )}
+          {shipFromMissing.length > 0 && (
+            <p style={{ margin: 0 }}>Add your full ship-from address. Your items ship from your own address, never a TrendDrop warehouse.</p>
+          )}
+          {onboardingMissing.length > 0 && (
+            <p style={{ margin: 0 }}>Finish the seller onboarding steps: profile, shipping, payout and seller tips.</p>
+          )}
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+            {shipFromMissing.length > 0 && (
+              <Link className="btn btn-primary" to="/settings">Add ship-from address</Link>
+            )}
+            {onboardingMissing.length > 0 && (
+              <Link className={shipFromMissing.length > 0 ? 'btn btn-secondary' : 'btn btn-primary'} to="/seller/onboarding">
+                Finish onboarding
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-container" style={{ maxWidth: 800, margin: '0 auto' }}>

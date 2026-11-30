@@ -15,6 +15,7 @@ const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -34,9 +35,10 @@ let s1Token, s2Token, bToken;
 
 async function makeUser(name, email, country, currency) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name, email: email.toLowerCase(), password: PASS, emailVerified: true,
     authProvider: 'email', country, currency,
-    shippingAddress: { fullName: name, street1: '1 St', city: 'C', state: 'S', postalCode: '11111', country },
+    shippingAddress: { fullName: name, street1: '1 Main St', city: 'Austin', state: 'CA', postalCode: '11111', country },
     balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency },
     stats: { totalSales: 5, totalPurchases: 0, strikes: 0 },
   });

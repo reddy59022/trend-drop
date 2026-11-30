@@ -19,7 +19,18 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../services/api');
-jest.mock('../../context/AuthContext', () => ({ __esModule: true, useAuth: () => ({ user: { _id: 'seller1', name: 'S' } }) }));
+jest.mock('../../context/AuthContext', () => ({
+  __esModule: true,
+  useAuth: () => ({
+    user: {
+      _id: 'seller1',
+      name: 'S',
+      shippingAddress: { fullName: 'S', street1: '9 Seller Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' },
+      onboarding: { steps: { profileSetup: { completed: true }, shippingSetup: { completed: true }, paymentSetup: { completed: true }, tipsReview: { completed: true } } },
+      moderation: { status: 'clear' },
+    },
+  }),
+}));
 jest.mock('../../context/ThemeContext', () => ({ __esModule: true, useTheme: () => ({ currency: 'USD', theme: 'dark' }) }));
 jest.mock('../../context/CartContext', () => ({ __esModule: true, useCart: () => ({ cart: [], addToCart: jest.fn() }) }));
 jest.mock('../../context/ConfirmContext', () => ({ __esModule: true, useConfirm: () => ({ confirm: jest.fn().mockResolvedValue(true) }) }));

@@ -22,7 +22,17 @@ beforeAll(async () => {
   const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/trend-drop-test';
   if (mongoose.connection.readyState === 0) await mongoose.connect(uri);
 
-  seller = await User.create({ name: 'BundleSeller', email: `bundle_seller_${Date.now()}@test.com`, password: 'password123', emailVerified: true, country: 'US', currency: 'USD' });
+  seller = await User.create({
+    name: 'BundleSeller',
+    email: `bundle_seller_${Date.now()}@test.com`,
+    password: 'password123',
+    emailVerified: true,
+    country: 'US',
+    currency: 'USD',
+    // The seller ships from their own address; checkout refuses a listing
+    // whose seller has no origin.
+    shippingAddress: { fullName: 'BundleSeller', street1: '9 Seller Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' },
+  });
   testUserIds.push(seller._id);
   buyer = await User.create({ name: 'BundleBuyer', email: `bundle_buyer_${Date.now()}@test.com`, password: 'password123', emailVerified: true, country: 'US', currency: 'USD' });
   testUserIds.push(buyer._id);

@@ -3,6 +3,7 @@ const request = require('supertest');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -21,6 +22,7 @@ beforeAll(async () => {
   const seedBase = `ledger_${Date.now()}_`;
   
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Ledger Seller', email: `${seedBase}seller@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Seller', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
@@ -33,6 +35,7 @@ beforeAll(async () => {
   sellerToken = jwt.sign({ id: seller._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     name: 'Ledger Buyer', email: `${seedBase}buyer@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Buyer', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },

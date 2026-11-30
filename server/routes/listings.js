@@ -17,6 +17,13 @@ const {
 const { hasActiveShopBoost, applyShopBoostToSeller } = require('../services/shopBoostService');
 const { parseAutoRespondBody, buildAutoRespondForCreate } = require('../services/autoRespondService');
 const { getWishlistUserIds, notifyWishlisters } = require('../services/wishlistAlerts');
+const {
+  requireSellerReady,
+  blockFlaggedSeller,
+  loadSellerReadiness,
+  sendSellerNotReady,
+  markFirstListingComplete,
+} = require('../utils/sellerReadiness');
 
 const LISTING_LIST_FIELDS = 'title price originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost shipsFrom';
 const USER_PUBLIC_FIELDS = 'name avatar';
@@ -462,7 +469,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
   }
 });
 
-router.post('/', auth, upload.array('images', 10), async (req, res) => {
+router.post('/', auth, requireSellerReady, upload.array('images', 10), async (req, res) => {
   try {
     const {
       title, description, price, originalPrice,
@@ -576,6 +583,8 @@ router.post('/', auth, upload.array('images', 10), async (req, res) => {
       autoRespond: arBuild.autoRespond,
     });
 
+    await markFirstListingComplete(req.user._id);
+
     // Feature 3 — if the seller has an active shop boost, the new listing
     // joins the shop boost (basic tier, highest priority) automatically.
     if (await hasActiveShopBoost(req.user._id)) {
@@ -594,7 +603,7 @@ router.post('/', auth, upload.array('images', 10), async (req, res) => {
 });
 
 // Helper to process the PUT request body handling both multipart and JSON
-router.put('/:id', auth, (req, res, next) => {
+router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
   // Check if content type is multipart/form-data (has file uploads)
   if (req.headers['content-type'] && req.headers['content-type'].includes('multipart/form-data')) {
     upload.array('images', 10)(req, res, (err) => {
@@ -683,6 +692,13 @@ router.put('/:id', auth, (req, res, next) => {
     if (available !== undefined) {
       const b = toBool(available);
       if (b !== undefined) updateData.available = b;
+    }
+
+    // Publishing (edit or un-draft) goes through the same readiness gate as
+    // creation: no live listing without onboarding and a real ship-from.
+    if (updateData.status === 'active' || updateData.available === true) {
+      const readiness = await loadSellerReadiness(req.user._id);
+      if (!readiness.ready) return sendSellerNotReady(res, readiness);
     }
 
     if (price !== undefined && price !== null && price !== '') {
@@ -1250,7 +1266,7 @@ router.patch('/:id/sold', auth, async (req, res) => {
 
 // POST /api/listings/:id/relist - Seller relists a previously sold item (Poshmark "Reposh" style)
 // POST /api/listings/:id/relist - Seller relists a previously sold item (Poshmark "Reposh" style)
-router.post('/:id/relist', auth, async (req, res) => {
+router.post('/:id/relist', auth, requireSellerReady, async (req, res) => {
   try {
     const source = await Listing.findById(req.params.id);
     if (!source) {

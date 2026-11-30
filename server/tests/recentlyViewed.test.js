@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const RecentlyViewed = require('../models/RecentlyViewed');
 const jwt = require('jsonwebtoken');
@@ -20,6 +21,7 @@ beforeAll(async () => {
   const seedBase = `recent_${Date.now()}_`;
   
   user = await User.create({
+    ...sellerReadyFields(),
     name: 'Recent View User', email: `${seedBase}test@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'User', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },

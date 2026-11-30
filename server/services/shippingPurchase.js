@@ -14,37 +14,44 @@ const normalizeBuyerAddress = (address, fallbackName) => ({
   fullName: address?.fullName || fallbackName,
 });
 
-// Platform fulfilment origin. TrendDrop buys the label, so an order must still
-// be shippable when a seller never entered a ship-from address (demo closets,
-// sellers who skipped onboarding). Without this fallback label purchase threw
-// "The seller address is incomplete" AFTER the buyer authorized, so every order
-// from that seller failed. Override per deployment with PLATFORM_SHIP_FROM_*.
-const platformShipFromAddress = (fallbackCountry) => ({
-  fullName: process.env.PLATFORM_SHIP_FROM_NAME || 'TrendDrop Fulfillment',
-  street1: process.env.PLATFORM_SHIP_FROM_STREET1 || '1120 NW Marshall St',
-  street2: process.env.PLATFORM_SHIP_FROM_STREET2 || '',
-  city: process.env.PLATFORM_SHIP_FROM_CITY || 'Portland',
-  state: process.env.PLATFORM_SHIP_FROM_STATE || 'OR',
-  postalCode: process.env.PLATFORM_SHIP_FROM_POSTAL_CODE || '97209',
-  country: (process.env.PLATFORM_SHIP_FROM_COUNTRY || fallbackCountry || 'US').toUpperCase(),
-});
-
+// A seller ships from their own address; the platform never substitutes its
+// own origin. A missing address is a trust failure, not something to paper
+// over, so this throws a typed error the checkout routes turn into a clear
+// 409 and a paused closet instead of buying a label from the wrong place.
 const sellerParcelAddress = (seller, fallbackCountry) => {
   const stored = seller?.shippingAddress || {};
   const street1 = stored.street1 || stored.street;
   const city = stored.city;
-  if (street1 && city) {
-    return {
-      fullName: stored.fullName || seller.name,
-      street1,
-      street2: stored.street2,
-      city,
-      state: stored.state,
-      postalCode: stored.postalCode || stored.zip,
-      country: stored.country || fallbackCountry,
-    };
+  const postalCode = stored.postalCode || stored.zip;
+  const country = (stored.country || fallbackCountry || 'US').toUpperCase();
+
+  const missing = [];
+  if (!street1) missing.push('street');
+  if (!city) missing.push('city');
+  if (['US', 'CA'].includes(country) && !stored.state) missing.push('state');
+  if (!postalCode) missing.push('postal code');
+
+  if (missing.length > 0) {
+    const error = new Error(
+      'This seller has not registered a complete ship-from address, so the order cannot be shipped. Their closet is paused until they add one.',
+    );
+    error.code = 'SELLER_SHIP_FROM_MISSING';
+    error.status = 409;
+    error.retryable = false;
+    error.missing = missing;
+    throw error;
   }
-  return platformShipFromAddress(fallbackCountry);
+
+  return {
+    fullName: stored.fullName || seller.name,
+    street1,
+    street2: stored.street2,
+    city,
+    state: stored.state,
+    postalCode,
+    country,
+    ...(stored.phone ? { phone: stored.phone } : {}),
+  };
 };
 
 const refundPurchasedLabels = async (labels = [], reason = 'purchase_failed') => {

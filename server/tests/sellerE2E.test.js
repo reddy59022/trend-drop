@@ -27,6 +27,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
@@ -53,6 +54,7 @@ function jid(user) { return user._id.toString(); }
 
 async function createUser(name, email) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name,
     email: email.toLowerCase(),
     password: PASS,

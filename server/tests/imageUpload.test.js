@@ -16,10 +16,12 @@ function createTempFile(name, size) {
 async function getAuthToken() {
   const mongoose = require('mongoose');
   const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
   // Create a user with a unique email for each test run to avoid duplicate key errors
   const dummyId = new mongoose.Types.ObjectId();
   const uniqueEmail = `testuser_${Date.now()}@example.com`;
   await User.create({
+    ...sellerReadyFields(),
     _id: dummyId,
     name: 'TestUser',
     email: uniqueEmail,
@@ -28,7 +30,7 @@ async function getAuthToken() {
     authProvider: 'email',
     country: 'US',
     currency: 'USD',
-    shippingAddress: { fullName: 'Test', street1: '1 St', city: 'City', state: 'CA', postalCode: '12345', country: 'US' },
+    shippingAddress: { fullName: 'Test Seller', street1: '1 Main St', city: 'Austin', state: 'CA', postalCode: '12345', country: 'US' },
     balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
     stats: { totalSales: 0, totalPurchases: 0, strikes: 0 },
   });

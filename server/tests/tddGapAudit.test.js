@@ -31,6 +31,7 @@ const jwt = require('jsonwebtoken');
 const app = require('../server.js');
 const api = request(app);
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Wishlist = require('../models/Wishlist');
 const Offer = require('../models/Offer');
@@ -43,6 +44,7 @@ beforeAll(async () => {
   const seed = `gap_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   seller = await User.create({
+    ...sellerReadyFields(),
     _id: new mongoose.Types.ObjectId(),
     name: 'Gap Seller',
     email: `${seed}s@test.com`,
@@ -55,6 +57,7 @@ beforeAll(async () => {
   sellerToken = jwt.sign({ id: seller._id }, secret, { expiresIn: '1h' });
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     _id: new mongoose.Types.ObjectId(),
     name: 'Gap Buyer',
     email: `${seed}b@test.com`,
@@ -67,6 +70,7 @@ beforeAll(async () => {
   buyerToken = jwt.sign({ id: buyer._id }, secret, { expiresIn: '1h' });
 
   liker = await User.create({
+    ...sellerReadyFields(),
     _id: new mongoose.Types.ObjectId(),
     name: 'Gap Liker',
     email: `${seed}l@test.com`,
@@ -390,6 +394,7 @@ describe('GA-5/GA-6: bulk offer claim guards', () => {
 
   test('GA-6: only likers can claim the exclusive offer', async () => {
     const outsider = await User.create({
+    ...sellerReadyFields(),
       _id: new mongoose.Types.ObjectId(),
       name: 'Outsider Claimer',
       email: `gap_out_${Date.now()}_${Math.random().toString(36).slice(2, 8)}@test.com`,
@@ -655,6 +660,7 @@ describe('R1: relist catalog integrity', () => {
     // The /api/users registration endpoint does not exist in this codebase, so
     // we create the user directly via the model and sign a token ourselves.
     const buyerUser = await User.create({
+    ...sellerReadyFields(),
       _id: new mongoose.Types.ObjectId(),
       name: 'R2-Liker',
       email: `r2liker_${Date.now()}_${Math.random()
@@ -717,6 +723,7 @@ describe('R1: relist catalog integrity', () => {
     // The /api/users registration endpoint does not exist in this codebase,
     // so we create the user directly via the model and sign a token.
     const nonLikerUser = await User.create({
+    ...sellerReadyFields(),
       _id: new mongoose.Types.ObjectId(),
       name: 'R3-NonLiker',
       email: `r3nonliker_${Date.now()}_${Math.random()

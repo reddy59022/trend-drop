@@ -8,6 +8,7 @@ const app = require('../server');
 const { initializeWebSocket, getIO, sendNotificationToUser, sendMessageNotification, isUserOnline, getOnlineUsers, broadcastToAll, userSocketMap } = require('../websocket');
 const { io: ioClient } = require('socket.io-client');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
 const jwt = require('jsonwebtoken');
@@ -24,6 +25,7 @@ beforeAll(async () => {
   }
 
   const user1 = await User.create({
+    ...sellerReadyFields(),
     name: 'WS User 1', email: `ws1_${Date.now()}@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
@@ -33,6 +35,7 @@ beforeAll(async () => {
   user1Token = jwt.sign({ id: user1._id }, JWT_SECRET, { expiresIn: '30d' });
 
   const user2 = await User.create({
+    ...sellerReadyFields(),
     name: 'WS User 2', email: `ws2_${Date.now()}@test.com`, password: 'password123',
     country: 'GB', currency: 'GBP', emailVerified: true, authProvider: 'email',
     balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'GBP' },

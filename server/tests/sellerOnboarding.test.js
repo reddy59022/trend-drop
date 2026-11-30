@@ -99,7 +99,30 @@ describe('Seller Onboarding Flow', () => {
       expect(res.body.onboarding.steps.firstListing.completed).toBe(true);
     });
 
-    test('ONB.6 Complete shipping setup step', async () => {
+    test('ONB.6 Shipping setup requires a saved ship-from address', async () => {
+      const blocked = await request(app)
+        .post('/api/users/me/onboarding/complete-step')
+        .set('Authorization', `Bearer ${sellerToken}`)
+        .send({ step: 'shippingSetup' });
+
+      expect(blocked.status).toBe(428);
+      expect(blocked.body.code).toBe('SHIP_FROM_REQUIRED');
+
+      const saved = await request(app)
+        .put('/api/auth/profile')
+        .set('Authorization', `Bearer ${sellerToken}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Onboarding Seller',
+            street1: '9 Seller Rd',
+            city: 'Austin',
+            state: 'TX',
+            postalCode: '78702',
+            country: 'US',
+          },
+        });
+      expect(saved.status).toBe(200);
+
       const res = await request(app)
         .post('/api/users/me/onboarding/complete-step')
         .set('Authorization', `Bearer ${sellerToken}`)
@@ -132,6 +155,12 @@ describe('Seller Onboarding Flow', () => {
 
   describe('Onboarding Completion', () => {
     test('ONB.9 Complete all steps marks onboarding as done', async () => {
+      // Shipping setup requires a real ship-from address first.
+      await request(app)
+        .put('/api/auth/profile')
+        .set('Authorization', `Bearer ${sellerToken}`)
+        .send({ shippingAddress: { fullName: 'Onboarding Seller', street1: '9 Seller Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' } });
+
       // Complete all 5 steps
       await request(app)
         .post('/api/users/me/onboarding/complete-step')
@@ -164,6 +193,11 @@ describe('Seller Onboarding Flow', () => {
     });
 
     test('ONB.10 Completed onboarding has timestamp', async () => {
+      await request(app)
+        .put('/api/auth/profile')
+        .set('Authorization', `Bearer ${sellerToken}`)
+        .send({ shippingAddress: { fullName: 'Onboarding Seller', street1: '9 Seller Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' } });
+
       // Complete all steps
       await request(app)
         .post('/api/users/me/onboarding/complete-step')

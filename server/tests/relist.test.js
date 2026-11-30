@@ -3,6 +3,7 @@ const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../server.js');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const jwt = require('jsonwebtoken');
 
@@ -18,6 +19,7 @@ describe('Relist / Reposh Feature', () => {
     seed = `rel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
     const seller = await User.create({
+    ...sellerReadyFields(),
       _id: new mongoose.Types.ObjectId(),
       name: 'Relist Seller',
       email: `${seed}@test.com`,
@@ -110,6 +112,7 @@ describe('Relist / Reposh Feature', () => {
 
   test('REL.6 - Only the seller can relist their own item', async () => {
     const other = await User.create({
+    ...sellerReadyFields(),
       _id: new mongoose.Types.ObjectId(),
       name: 'Other User',
       email: `other_${seed}@test.com`,

@@ -55,6 +55,7 @@ const {
   refundLabelWithRetry,
 } = require('../services/shippingPurchase');
 const { deleteTransactionsWithNotifications } = require('../utils/transactionNotifications');
+const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
 
 // Flat per-sale boost fee: price × tier.feePercent / 100
 // Charged ONLY upon successful sale (never upfront)
@@ -262,6 +263,19 @@ router.post('/create-intent', auth, async (req, res) => {
       const seller = await User.findById(listing.seller);
       const sellerCountry = listing.shipsFrom || seller?.country || 'US';
       const toCountry = buyerCountry || shippingAddress?.country || req.user.country || 'US';
+
+      // Refuse before the buyer authorizes: an item whose seller has no
+      // ship-from address can never be fulfilled, and the closet needs to be
+      // paused so nobody else tries either.
+      if (!seller?.shippingAddress?.street1 && !seller?.shippingAddress?.street) {
+        if (seller) await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+        return res.status(409).json({
+          code: 'SELLER_SHIP_FROM_MISSING',
+          message: 'This seller has not registered a ship-from address, so the item cannot ship. Their closet has been paused and your card was not charged.',
+          retryable: false,
+          failedItem: item.listingId,
+        });
+      }
 
       // Feature 2 — international-shipping gate: when the flag is disabled,
       // cross-border purchases are rejected BEFORE any intent is created
@@ -532,6 +546,16 @@ router.post('/guest-intent', async (req, res) => {
 
     const sellerCountry = seller?.country || listing.shipsFrom || 'US';
     const toCountry = (shippingAddress && shippingAddress.country) || buyerCountry || 'US';
+
+    if (!seller?.shippingAddress?.street1 && !seller?.shippingAddress?.street) {
+      if (seller) await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+      return res.status(409).json({
+        code: 'SELLER_SHIP_FROM_MISSING',
+        message: 'This seller has not registered a ship-from address, so the item cannot ship. Their closet has been paused and your card was not charged.',
+        retryable: false,
+      });
+    }
+
     if (!isInternationalAllowed(sellerCountry, toCountry)) {
       return res.status(400).json({
         supported: false,
@@ -782,7 +806,23 @@ router.post('/confirm-batch', auth, async (req, res) => {
       const shippingCostTotal = Math.round(breakdown.buyer.shippingCost * 100) / 100;
       const totalPaidTotal = Math.round((itemSubtotal + shippingCostTotal + protectionTotal) * 100) / 100;
 
-      const sellerAddress = sellerParcelAddress(seller, sellerCountry);
+      // No platform fallback: a seller without their own origin cannot ship.
+      // Pause the closet and release the buyer's hold instead of buying a
+      // label from an address the item is not at.
+      let sellerAddress;
+      try {
+        sellerAddress = sellerParcelAddress(seller, sellerCountry);
+      } catch (addressError) {
+        if (addressError.code === 'SELLER_SHIP_FROM_MISSING' && seller) {
+          await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+        }
+        return releaseAuthOnFailure(res, 409, {
+          code: addressError.code || 'SELLER_SHIP_FROM_MISSING',
+          message: addressError.message,
+          failedItem: item.listingId,
+          retryable: false,
+        });
+      }
 
       orderPlans.push({
         listing, seller, sellerCountry, toCountry, salePrice, breakdown,
@@ -1660,7 +1700,21 @@ router.post('/confirm', auth, async (req, res) => {
       });
     }
 
-    const sellerAddress = sellerParcelAddress(seller, sellerCountry);
+    let sellerAddress;
+    try {
+      sellerAddress = sellerParcelAddress(seller, sellerCountry);
+    } catch (addressError) {
+      if (addressError.code === 'SELLER_SHIP_FROM_MISSING' && seller) {
+        await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+      }
+      if (paymentIntent.status === 'succeeded') await issueRefund(paymentIntentId);
+      else await releaseAuthorization(paymentIntentId);
+      return res.status(409).json({
+        code: addressError.code || 'SELLER_SHIP_FROM_MISSING',
+        message: addressError.message,
+        retryable: false,
+      });
+    }
 
     // Platform-purchased postage, before capture. If this fails the buyer's
     // authorization is released below and no order is written.

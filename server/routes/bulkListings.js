@@ -6,13 +6,19 @@ const multer = require('multer');
 const csvParser = require('csv-parser');
 const fs = require('fs');
 const path = require('path');
+const {
+  requireSellerReady,
+  blockFlaggedSeller,
+  loadSellerReadiness,
+  sendSellerNotReady,
+} = require('../utils/sellerReadiness');
 
 // Multer for CSV file upload
 const upload = multer({ dest: 'uploads/', limits: { fileSize: 5 * 1024 * 1024 } });
 
 // ===================== BULK STATUS UPDATE =====================
 // PATCH /api/listings/bulk-status - Update status for multiple listings
-router.patch('/bulk-status', auth, async (req, res) => {
+router.patch('/bulk-status', auth, blockFlaggedSeller, async (req, res) => {
   try {
     const { listingIds, status } = req.body;
     
@@ -24,6 +30,11 @@ router.patch('/bulk-status', auth, async (req, res) => {
       return res.status(400).json({ message: 'Invalid status. Must be: active, draft, or sold' });
     }
     
+    if (status === 'active') {
+      const readiness = await loadSellerReadiness(req.user._id);
+      if (!readiness.ready) return sendSellerNotReady(res, readiness);
+    }
+
     const update = { status };
     if (status === 'sold') {
       update.sold = true;
@@ -51,7 +62,7 @@ router.patch('/bulk-status', auth, async (req, res) => {
 
 // ===================== BULK PRICE UPDATE =====================
 // PATCH /api/listings/bulk-price - Update price for multiple listings
-router.patch('/bulk-price', auth, async (req, res) => {
+router.patch('/bulk-price', auth, blockFlaggedSeller, async (req, res) => {
   try {
     const { listingIds, price } = req.body;
     
@@ -109,7 +120,7 @@ router.delete('/bulk', auth, async (req, res) => {
 
 // ===================== BULK BOOST ACTIVATION =====================
 // POST /api/listings/bulk-boost - Activate boost for multiple listings
-router.post('/bulk-boost', auth, async (req, res) => {
+router.post('/bulk-boost', auth, blockFlaggedSeller, async (req, res) => {
   try {
     const { listingIds, tier = 'standard', durationHours = 168 } = req.body;
     
@@ -152,7 +163,7 @@ router.post('/bulk-boost', auth, async (req, res) => {
 
 // ===================== CSV IMPORT =====================
 // POST /api/listings/bulk-import - Import listings from CSV
-router.post('/bulk-import', auth, upload.single('csv'), async (req, res) => {
+router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'CSV file is required' });

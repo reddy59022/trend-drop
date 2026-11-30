@@ -134,6 +134,12 @@ const listingSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // True when seller moderation hid this listing (invalid or missing ship-from
+  // address). A valid address restores only rows carrying this marker.
+  moderationHidden: {
+    type: Boolean,
+    default: false,
+  },
   sold: {
     type: Boolean,
     default: false,

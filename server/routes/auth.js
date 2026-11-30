@@ -14,6 +14,18 @@ const { isCountryPolicyPublished } = require('../config/legalRuntime');
 const { currencies } = require('../config/currencies');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
+const {
+  validateShipFrom,
+  isShipFromBlank,
+  hasStoredShipFrom,
+  mergeShipFrom,
+} = require('../utils/shipFromAddress');
+const {
+  flagSellerForShipFrom,
+  clearShipFromFlag,
+  INVALID_ADDRESS_REASON,
+  MISSING_ADDRESS_REASON,
+} = require('../utils/sellerModeration');
 
 // Helper: Generate JWT + user response
 // Always signs with the SAME secret the auth middleware verifies with
@@ -58,6 +70,9 @@ const serializeUser = (user) => ({
   isVerified: user.isVerified,
   socialLinks: user.socialLinks,
   store: user.store,
+  // The seller UI needs both to decide whether listing tools are available.
+  onboarding: user.onboarding,
+  moderation: user.moderation,
 });
 
 const userResponse = (user, token) => ({
@@ -884,6 +899,8 @@ router.get('/me', auth, async (req, res) => {
       store: user.store,
       legalConsent: user.legalConsent,
       ageConfirmed: user.ageConfirmed,
+      onboarding: user.onboarding,
+      moderation: user.moderation,
     });
   } catch (error) {
     console.error(error);
@@ -963,6 +980,55 @@ router.put('/profile', auth, async (req, res) => {
         || Array.isArray(req.body.shippingAddress))) {
       return res.status(400).json({ message: 'shippingAddress must be an object' });
     }
+
+    // A seller ships from their own address, so the ship-from address is a
+    // required, update-only field once it exists. Clearing it is refused;
+    // submitting an undeliverable replacement takes the closet offline until a
+    // valid address is saved (invalid data must never reach the carrier).
+    let shippingUpdate = null;
+    if (req.body.shippingAddress !== undefined) {
+      const hasCurrent = hasStoredShipFrom(user.shippingAddress || {});
+      const merged = mergeShipFrom(user.shippingAddress || {}, req.body.shippingAddress);
+      if (req.body.shippingAddress && isShipFromBlank(req.body.shippingAddress) && hasCurrent) {
+        return res.status(409).json({
+          code: 'SHIP_FROM_ADDRESS_REQUIRED',
+          message: 'Your ship-from address cannot be removed. Update it instead.',
+        });
+      }
+      if (hasCurrent && merged.removals.length > 0) {
+        return res.status(409).json({
+          code: 'SHIP_FROM_ADDRESS_REQUIRED',
+          message: 'Your ship-from address cannot be removed. Update it instead.',
+          fields: merged.removals,
+        });
+      }
+      if (!isShipFromBlank(req.body.shippingAddress)) {
+        const validation = validateShipFrom(merged.address, {
+          fallbackCountry: user.country || 'US',
+        });
+        if (!validation.ok) {
+          if (hasCurrent) {
+            const flag = await flagSellerForShipFrom(user, {
+              reason: INVALID_ADDRESS_REASON,
+              detail: validation.errors.map((error) => error.field).join(','),
+            });
+            return res.status(422).json({
+              code: 'SHIP_FROM_ADDRESS_INVALID',
+              message: 'That ship-from address is not deliverable. Your listings are hidden until you save a valid address.',
+              errors: validation.errors,
+              moderation: { status: flag.status },
+              listingsHidden: flag.hiddenListings,
+            });
+          }
+          return res.status(400).json({
+            code: 'SHIP_FROM_ADDRESS_INVALID',
+            message: 'Enter a complete ship-from address.',
+            errors: validation.errors,
+          });
+        }
+        shippingUpdate = validation.address;
+      }
+    }
     // Nested objects are merged (not replaced) below, so they must be plain
     // objects: spreading an array/string would write numeric keys into a typed
     // subdocument and fail casting on save.
@@ -975,10 +1041,21 @@ router.put('/profile', auth, async (req, res) => {
     }
 
     allowed.forEach(field => {
+      if (field === 'shippingAddress') return;
       if (req.body[field] !== undefined) {
         user[field] = req.body[field];
       }
     });
+
+    if (shippingUpdate) {
+      user.shippingAddress = {
+        ...(user.shippingAddress?.toObject ? user.shippingAddress.toObject() : (user.shippingAddress || {})),
+        ...shippingUpdate,
+      };
+      if (!user.onboarding) user.onboarding = {};
+      if (!user.onboarding.steps) user.onboarding.steps = {};
+      user.onboarding.steps.shippingSetup = { completed: true, completedAt: new Date() };
+    }
 
     // Merge nested objects (socialLinks, store, payoutMethod) instead of replacing
     if (req.body.socialLinks && typeof req.body.socialLinks === 'object') {
@@ -991,8 +1068,22 @@ router.put('/profile', auth, async (req, res) => {
       user.payoutMethod = { ...(user.payoutMethod || {}), ...req.body.payoutMethod };
     }
 
-    await user.save();
-    res.json(user);
+    // A valid replacement clears a ship-from flag and restores the listings it
+    // hid. `spam` is reserved for manual review and is never auto-cleared.
+    let listingsRestored = 0;
+    const canClear = shippingUpdate
+      && user.moderation?.status === 'suspicious'
+      && [INVALID_ADDRESS_REASON, MISSING_ADDRESS_REASON].includes(user.moderation?.reason);
+    if (canClear) {
+      const cleared = await clearShipFromFlag(user);
+      listingsRestored = cleared.restoredListings;
+    } else {
+      await user.save();
+    }
+
+    const payload = user.toObject ? user.toObject() : user;
+    if (listingsRestored > 0) payload.listingsRestored = listingsRestored;
+    res.json(payload);
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });

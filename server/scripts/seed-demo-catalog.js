@@ -295,7 +295,15 @@ const main = async () => {
         isVerified: true,
         currency: 'USD',
         language: 'en',
-        onboarding: { completed: true, currentStep: 5, completedAt: new Date() },
+        onboarding: {
+          completed: true,
+          currentStep: 5,
+          completedAt: new Date(),
+          steps: Object.fromEntries(
+            ['profileSetup', 'firstListing', 'shippingSetup', 'paymentSetup', 'tipsReview']
+              .map((step) => [step, { completed: true, completedAt: new Date() }]),
+          ),
+        },
       });
       console.log(`created demo seller ${DEMO_SELLER.name} <${DEMO_SELLER.email}>`);
     } else {

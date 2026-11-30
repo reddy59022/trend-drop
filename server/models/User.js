@@ -182,6 +182,19 @@ const userSchema = new mongoose.Schema({
       tipsReview: { completed: { type: Boolean, default: false }, completedAt: { type: Date, default: null } },
     },
   },
+  // Seller integrity state, managed by the server only. `suspicious` and
+  // `spam` take a closet offline: listings are hidden and new ones cannot be
+  // published until a reviewer (or a valid ship-from address) clears it.
+  moderation: {
+    status: { type: String, enum: ['clear', 'suspicious', 'spam'], default: 'clear' },
+    reason: { type: String, default: '' },
+    detail: { type: String, default: '' },
+    flaggedAt: { type: Date, default: null },
+    flaggedBy: { type: String, default: '' },
+    clearedAt: { type: Date, default: null },
+    hiddenListingsAt: { type: Date, default: null },
+    invalidShipFromAttempts: { type: Number, default: 0 },
+  },
   // Seller balance / payout info
   balance: {
     available: { type: Number, default: 0 },

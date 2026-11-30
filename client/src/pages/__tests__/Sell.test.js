@@ -47,6 +47,23 @@ describe('Sell page', () => {
     expect(screen.getByPlaceholderText('https://youtube.com/watch?v=... or Instagram/Facebook reel URL')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Next: Add Details/ })).toBeDisabled();
   });
+  test('replaces the form with setup steps when the seller has no ship-from address', () => {
+    prime();
+    setAuth(authUser({ shippingAddress: { country: 'US' }, onboarding: { steps: {} } }));
+    renderPage(<Sell />);
+    expect(screen.getByText('Finish seller setup first')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Add ship-from address/i })).toHaveAttribute('href', '/settings');
+    expect(screen.getByRole('link', { name: /Finish onboarding/i })).toHaveAttribute('href', '/seller/onboarding');
+  });
+
+  test('keeps the form closed while the account is under review', () => {
+    prime();
+    setAuth(authUser({ moderation: { status: 'suspicious' } }));
+    renderPage(<Sell />);
+    expect(screen.getByText(/Your account is under review/i)).toBeInTheDocument();
+    expect(screen.queryByText('List an Item')).not.toBeInTheDocument();
+  });
+
   test('stepper navigates to the details form with all key fields', async () => {
     prime();
     renderPage(<Sell />);

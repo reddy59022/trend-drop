@@ -16,6 +16,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -29,6 +30,7 @@ let sellerToken, buyerToken, sellerId, buyerId;
 
 async function createUser(name, email) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name, email: email.toLowerCase(), password: PASS, emailVerified: true,
     authProvider: 'email', country: 'US', currency: 'USD',
     shippingAddress: { fullName: name, street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },

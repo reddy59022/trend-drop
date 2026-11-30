@@ -1,9 +1,9 @@
 /**
  * Checkout recovery regressions.
  *
- * 1. A seller with no ship-from address (demo closets, sellers who skipped
- *    onboarding) used to fail label purchase AFTER the buyer authorized:
- *    "The seller address is incomplete". The order could never be placed.
+ * 1. Checkout never substitutes a platform ship-from address. A seller who
+ *    has no address of their own fails closed: the hold is released, the
+ *    closet is paused and no order is written.
  * 2. A failed fulfilment releases (cancels) the authorization, but the client
  *    reused that client secret on the next attempt, so Stripe answered
  *    payment_intent_unexpected_state ("status canceled") and every retry was
@@ -119,8 +119,8 @@ afterAll(async () => {
   ]);
 });
 
-describe('seller ship-from fallback', () => {
-  test('a seller with an address keeps using it', () => {
+describe('seller ship-from origin', () => {
+  test('a seller with an address ships from it', () => {
     const address = sellerParcelAddress({
       name: 'Addressed Seller',
       shippingAddress: { street1: '9 Seller Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' },
@@ -130,30 +130,36 @@ describe('seller ship-from fallback', () => {
     expect(address.postalCode).toBe('78702');
   });
 
-  test('a seller with no address falls back to the platform fulfilment origin', () => {
-    const address = sellerParcelAddress({ name: 'Maison Vela' }, 'US');
-    expect(address.fullName).toBeTruthy();
-    expect(address.street1).toBeTruthy();
-    expect(address.city).toBeTruthy();
-    expect(address.postalCode).toBeTruthy();
-    expect(address.country).toBe('US');
+  test('a seller with no address gets no platform origin', () => {
+    expect(() => sellerParcelAddress({ name: 'Maison Vela' }, 'US')).toThrow(/ship-from/i);
   });
 });
 
 describe('order placement after a failed attempt', () => {
-  test('an addressless seller still gets a label and the order places', async () => {
+  test('an addressless seller is refused before the buyer authorizes', async () => {
     const { user: seller } = await createUser('AddresslessSeller', { withAddress: false });
     const { user: buyer, token: buyerToken } = await createUser('AddresslessBuyer');
     expect(seller.shippingAddress?.street1).toBeFalsy();
     const listing = await createListing(seller._id);
 
-    const intent = await authorize(buyerToken, listing._id);
-    await confirm(buyerToken, intent.paymentIntentId);
+    const res = await request(app)
+      .post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        items: [{ listingId: listing._id.toString(), quantity: 1 }],
+        shippingAddress: FRISCO,
+        buyerCountry: 'US',
+      });
 
-    const res = await placeOrder(buyerToken, intent.paymentIntentId, listing._id);
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
     const txn = await Transaction.findOne({ buyer: buyer._id, listing: listing._id });
-    expect(txn).toBeTruthy();
+    expect(txn).toBeNull();
+
+    const paused = await Listing.findById(listing._id);
+    expect(paused.status).toBe('draft');
+    expect(paused.available).toBe(false);
+    expect((await User.findById(seller._id)).moderation.status).toBe('suspicious');
   });
 
   test('a retry after a released authorization mints a fresh intent and succeeds', async () => {

@@ -3,6 +3,7 @@ const request = require('supertest');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const jwt = require('jsonwebtoken');
@@ -21,6 +22,7 @@ beforeAll(async () => {
   const seedBase = `concurrent_${Date.now()}_`;
   
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Concurrent Seller',
     email: `${seedBase}seller@test.com`,
     password: 'password123',
@@ -35,6 +37,7 @@ beforeAll(async () => {
   sellerToken = jwt.sign({ id: seller._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer1 = await User.create({
+    ...sellerReadyFields(),
     name: 'Buyer 1',
     email: `${seedBase}buyer1@test.com`,
     password: 'password123',
@@ -49,6 +52,7 @@ beforeAll(async () => {
   buyer1Token = jwt.sign({ id: buyer1._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer2 = await User.create({
+    ...sellerReadyFields(),
     name: 'Buyer 2',
     email: `${seedBase}buyer2@test.com`,
     password: 'password123',

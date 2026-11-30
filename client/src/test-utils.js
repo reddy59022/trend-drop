@@ -11,6 +11,11 @@ import React from 'react';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
+const SETUP_STEPS = ['profileSetup', 'firstListing', 'shippingSetup', 'paymentSetup', 'tipsReview'];
+
+// The Sell page refuses to open for a seller without onboarding and a real
+// ship-from address, so the default test user is a ready seller. Tests about
+// the gate pass their own shippingAddress/onboarding overrides.
 export const authUser = (overrides = {}) => ({
   _id: 'user123',
   id: 'user123',
@@ -18,6 +23,19 @@ export const authUser = (overrides = {}) => ({
   email: 'test@example.com',
   role: 'user',
   avatar: '',
+  shippingAddress: {
+    fullName: 'Test User',
+    street1: '123 Main St',
+    city: 'Austin',
+    state: 'TX',
+    postalCode: '78701',
+    country: 'US',
+  },
+  onboarding: {
+    completed: true,
+    steps: Object.fromEntries(SETUP_STEPS.map((step) => [step, { completed: true }])),
+  },
+  moderation: { status: 'clear' },
   ...overrides,
 });
 

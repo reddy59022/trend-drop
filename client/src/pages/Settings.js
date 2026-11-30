@@ -119,7 +119,9 @@ function Settings() {
         store: formData.store || {},
       });
       toast.success('Profile updated!');
-    } catch (err) { toast.error('Failed to update profile'); }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update profile');
+    }
     setLoading(false);
   };
 
@@ -194,21 +196,24 @@ function Settings() {
 
         {activeTab === 'shipping' && (
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--td-space-md)' }}>
+            <p className="form-hint" style={{ margin: 0 }}>
+              This is where your items ship from, so it must be your own address. It is required before you can list an item. Once saved you can update it, but it cannot be removed.
+            </p>
             <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-fullName">Full Name</label>
-            <input id="set-shippingAddress-fullName" name="shippingAddress.fullName" value={formData.shippingAddress.fullName} onChange={handleChange} className="form-input" placeholder="Recipient name" /></div>
+            <input id="set-shippingAddress-fullName" name="shippingAddress.fullName" value={formData.shippingAddress.fullName} onChange={handleChange} className="form-input" placeholder="Recipient name" required aria-required="true" /></div>
             <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-street1">Street Address</label>
-            <input id="set-shippingAddress-street1" name="shippingAddress.street1" value={formData.shippingAddress.street1} onChange={handleChange} className="form-input" placeholder="Street address" /></div>
+            <input id="set-shippingAddress-street1" name="shippingAddress.street1" value={formData.shippingAddress.street1} onChange={handleChange} className="form-input" placeholder="Street address" required aria-required="true" /></div>
             <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-street2">Apt/Suite (Optional)</label>
             <input id="set-shippingAddress-street2" name="shippingAddress.street2" value={formData.shippingAddress.street2} onChange={handleChange} className="form-input" placeholder="Apt, Suite, etc." /></div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-city">City</label>
-            <input id="set-shippingAddress-city" name="shippingAddress.city" value={formData.shippingAddress.city} onChange={handleChange} className="form-input" placeholder="City" /></div>
+            <input id="set-shippingAddress-city" name="shippingAddress.city" value={formData.shippingAddress.city} onChange={handleChange} className="form-input" placeholder="City" required aria-required="true" /></div>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-state">State</label>
-            <input id="set-shippingAddress-state" name="shippingAddress.state" value={formData.shippingAddress.state} onChange={handleChange} className="form-input" placeholder="State/Province" /></div>
+            <input id="set-shippingAddress-state" name="shippingAddress.state" value={formData.shippingAddress.state} onChange={handleChange} className="form-input" placeholder="State/Province" required={['US', 'CA'].includes(formData.shippingAddress.country)} aria-required={['US', 'CA'].includes(formData.shippingAddress.country)} /></div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-postalCode">ZIP Code</label>
-            <input id="set-shippingAddress-postalCode" name="shippingAddress.postalCode" value={formData.shippingAddress.postalCode} onChange={handleChange} className="form-input" placeholder="ZIP" /></div>
+            <input id="set-shippingAddress-postalCode" name="shippingAddress.postalCode" value={formData.shippingAddress.postalCode} onChange={handleChange} className="form-input" placeholder="ZIP" required aria-required="true" /></div>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-country">Country</label>
             <select id="set-shippingAddress-country" name="shippingAddress.country" value={formData.shippingAddress.country} onChange={handleChange} className="form-input">{countries.map(c => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}</select></div>
             </div>

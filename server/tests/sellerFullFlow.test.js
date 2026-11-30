@@ -18,6 +18,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -38,6 +39,7 @@ const testOrderIds = [];
 
 async function createUser(name, email, overrides = {}) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name,
     email: email.toLowerCase(),
     password: PASS,

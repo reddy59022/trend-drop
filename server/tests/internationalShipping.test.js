@@ -15,6 +15,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -45,17 +46,19 @@ beforeAll(async () => {
     await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/trenddrop_test');
   }
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'IntlSeller', email: mkEmail('seller'), password: 'password123',
     emailVerified: true, country: 'US', currency: 'USD',
-    shippingAddress: { fullName: 'IntlSeller', street1: '1 St', city: 'C', state: 'CA', postalCode: '90210', country: 'US' },
+    shippingAddress: { fullName: 'IntlSeller', street1: '1 Main St', city: 'Austin', state: 'CA', postalCode: '90210', country: 'US' },
   });
   testUserIds.push(seller._id);
   sellerToken = jwt.sign({ id: seller._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     name: 'IntlBuyer', email: mkEmail('buyer'), password: 'password123',
     emailVerified: true, country: 'US', currency: 'USD',
-    shippingAddress: { fullName: 'IntlBuyer', street1: '2 St', city: 'C', state: 'NY', postalCode: '10001', country: 'US' },
+    shippingAddress: { fullName: 'IntlBuyer', street1: '2 Main St', city: 'Austin', state: 'NY', postalCode: '10001', country: 'US' },
   });
   testUserIds.push(buyer._id);
   buyerToken = jwt.sign({ id: buyer._id }, JWT_SECRET, { expiresIn: '30d' });

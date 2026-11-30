@@ -201,10 +201,12 @@ describe('PG · Payment flow enforces the international-shipping flag', () => {
   test('PG.10 flag OFF: a legacy row with no origin or profile country falls back to US', async () => {
     // Listings written before shipsFrom existed, and sellers who never supplied
     // a country, must not become unbuyable: both fall back to the platform
-    // default (US) that the schema and the UI already assume.
+    // default (US) that the schema and the UI already assume. The seller still
+    // needs their own ship-from address; that is independent of the country.
     const legacySeller = await User.create({
       name: 'PG Legacy Seller', email: mkEmail('legacy'), password: 'password123',
       emailVerified: true, authProvider: 'email',
+      shippingAddress: { fullName: 'PG Legacy Seller', street1: '9 Legacy Rd', city: 'Austin', state: 'TX', postalCode: '78702', country: 'US' },
       balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
       stats: { totalSales: 5, totalPurchases: 0, strikes: 0 },
       createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000),

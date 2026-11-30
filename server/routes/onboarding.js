@@ -3,6 +3,12 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const User = require('../models/User');
 const { CURRENT_VERSIONS } = require('../config/legal');
+const { isShipFromComplete } = require('../utils/shipFromAddress');
+
+// Publishing the first listing completes `firstListing`, so requiring that
+// step to finish onboarding would deadlock a new seller. Every other step is
+// required before the account counts as onboarded.
+const REQUIRED_STEPS = ['profileSetup', 'shippingSetup', 'paymentSetup', 'tipsReview'];
 
 // GET /api/users/me/onboarding - Get current user's onboarding status (mounted at /api/users/me)
 router.get('/onboarding', auth, async (req, res) => {
@@ -89,6 +95,15 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
       };
     }
 
+    // Shipping onboarding is only complete once the seller has a real address
+    // to ship from - the platform never supplies one.
+    if (step === 'shippingSetup' && !isShipFromComplete(user.shippingAddress || {})) {
+      return res.status(428).json({
+        code: 'SHIP_FROM_REQUIRED',
+        message: 'Save your ship-from address in Settings before completing shipping setup.',
+      });
+    }
+
     // Mark step as complete
     user.onboarding.steps[step] = {
       completed: true,
@@ -99,8 +114,9 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
     const completedSteps = Object.values(user.onboarding.steps).filter(s => s.completed).length;
     user.onboarding.currentStep = completedSteps;
 
-    // Check if all steps complete
-    user.onboarding.completed = completedSteps === validSteps.length;
+    // Check if all required steps complete (firstListing is completed by
+    // publishing, which is gated on onboarding being complete).
+    user.onboarding.completed = REQUIRED_STEPS.every((name) => user.onboarding.steps[name]?.completed);
     if (user.onboarding.completed) {
       user.onboarding.completedAt = new Date();
     }

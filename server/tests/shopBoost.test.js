@@ -10,6 +10,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const ShopBoost = require('../models/ShopBoost');
 const Transaction = require('../models/Transaction');
@@ -26,9 +27,10 @@ const testListingIds = [];
 
 async function makeUser(name, email) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name, email: email.toLowerCase(), password: 'password123', emailVerified: true,
     authProvider: 'email', country: 'US', currency: 'USD',
-    shippingAddress: { fullName: name, street1: '1 St', city: 'C', state: 'CA', postalCode: '90210', country: 'US' },
+    shippingAddress: { fullName: name, street1: '1 Main St', city: 'Austin', state: 'CA', postalCode: '90210', country: 'US' },
   });
   testUserIds.push(u._id);
   const token = jwt.sign({ id: u._id }, JWT_SECRET, { expiresIn: '30d' });

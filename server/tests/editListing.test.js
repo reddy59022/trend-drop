@@ -2,12 +2,14 @@ const request = require('supertest');
 const mongoose = require('mongoose');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 
 const PASS = 'password123';
 
 async function createUser(name, email) {
   const u = await User.create({
+    ...sellerReadyFields(),
     name, email: email.toLowerCase(), password: PASS,
     emailVerified: true, authProvider: 'email',
     country: 'US', currency: 'USD',

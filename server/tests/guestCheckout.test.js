@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const jwt = require('jsonwebtoken');
@@ -23,6 +24,7 @@ beforeAll(async () => {
 
   // Create seller
   const seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Guest Seller',
     email: `guest_seller_${Date.now()}@test.com`,
     password: 'password123',
@@ -510,6 +512,7 @@ describe('Guest checkout end to end (no account anywhere in the flow)', () => {
     expect(intent.status).toBe(200);
 
     const stranger = await User.create({
+    ...sellerReadyFields(),
       name: 'Stranger', email: `stranger_${stamp}@test.com`, password: 'password123',
       country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email', ageConfirmed: true,
     });
@@ -521,6 +524,7 @@ describe('Guest checkout end to end (no account anywhere in the flow)', () => {
     expect(denied.status).toBe(403);
 
     const owner = await User.create({
+    ...sellerReadyFields(),
       name: 'Owner', email: guestEmail, password: 'password123',
       country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email', ageConfirmed: true,
     });

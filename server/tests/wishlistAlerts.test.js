@@ -6,6 +6,7 @@ const request = require('supertest');
 const jwt = require('jsonwebtoken');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Wishlist = require('../models/Wishlist');
 const PriceHistory = require('../models/PriceHistory');
@@ -16,6 +17,7 @@ const created = { users: [], listings: [] };
 
 const makeUser = async (label) => {
   const user = await User.create({
+    ...sellerReadyFields(),
     name: `${label} User`,
     email: `${label}_${Date.now()}_${Math.random().toString(36).slice(2)}@test.com`,
     password: 'password123',

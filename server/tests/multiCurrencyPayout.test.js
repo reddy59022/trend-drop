@@ -3,6 +3,7 @@ const request = require('supertest');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
@@ -29,6 +30,7 @@ beforeAll(async () => {
   const seedBase = `multi_${Date.now()}_`;
   
   admin = await User.create({
+    ...sellerReadyFields(),
     name: 'Admin', email: `${seedBase}admin@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email', role: 'admin',
     shippingAddress: { fullName: 'Admin', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
@@ -38,6 +40,7 @@ beforeAll(async () => {
   adminToken = jwt.sign({ id: admin._id }, JWT_SECRET, { expiresIn: '30d' });
 
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Test Seller', email: `${seedBase}seller@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, isVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Seller', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
@@ -49,6 +52,7 @@ beforeAll(async () => {
   sellerToken = jwt.sign({ id: seller._id }, JWT_SECRET, { expiresIn: '30d' });
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     name: 'Test Buyer', email: `${seedBase}buyer@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Buyer', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
@@ -333,6 +337,7 @@ describe('Multi-Currency Comprehensive Payout & Financial Tests', () => {
 
   test('11a. Multi-seller batch: each seller gets correct portion', async () => {
     const seller2Res = await User.create({
+    ...sellerReadyFields(),
       name: 'Seller 2', email: `${Date.now()}_seller2@test.com`, password: 'password123',
       country: 'GB', currency: 'GBP', emailVerified: true, authProvider: 'email',
       shippingAddress: { fullName: 'Seller 2', street1: '123 St', city: 'London', state: 'England', postalCode: 'SW1A 1AA', country: 'GB' },

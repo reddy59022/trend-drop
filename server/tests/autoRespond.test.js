@@ -14,6 +14,7 @@ const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../server');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Offer = require('../models/Offer');
 const jwt = require('jsonwebtoken');
@@ -27,6 +28,7 @@ const testUserIds = [];
 const testListingIds = [];
 
 const mk = (name, email) => User.create({
+    ...sellerReadyFields(),
   name, email: mkEmail(email), password: 'password123', emailVerified: true,
   country: 'US', currency: 'USD',
 });

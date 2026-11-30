@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
+const { sellerReadyFields } = require('./support/sellerReady');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
@@ -25,6 +26,7 @@ beforeAll(async () => {
   const seedBase = `shipping_${Date.now()}_`;
 
   seller = await User.create({
+    ...sellerReadyFields(),
     name: 'Shipping Seller', email: `${seedBase}seller@test.com`, password: 'password123',
     country: 'US', currency: 'USD', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Seller', street1: '123 St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
@@ -35,6 +37,7 @@ beforeAll(async () => {
   sellerId = seller._id;
 
   buyer = await User.create({
+    ...sellerReadyFields(),
     name: 'Shipping Buyer', email: `${seedBase}buyer@test.com`, password: 'password123',
     country: 'GB', currency: 'GBP', emailVerified: true, authProvider: 'email',
     shippingAddress: { fullName: 'Buyer', street1: '456 St', city: 'London', state: 'England', postalCode: 'SW1A 1AA', country: 'GB' },
