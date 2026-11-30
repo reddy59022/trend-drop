@@ -15,8 +15,9 @@
  *   PART 2 — the behavioural hole the audit found. POST /api/loyalty/earn used
  *   to mint points from a CLIENT-SUPPLIED purchaseAmount with no proof of
  *   purchase, and POST /api/loyalty/redeem converted points to a discount.
- *   Both are closed now; purchase points are awarded only by order settlement.
- *   These tests pin that no client request can mint or redeem value.
+ *   /earn is closed now; purchase points are awarded only by order settlement.
+ *   /redeem may convert only a balance that was actually earned, into account
+ *   credit at a fixed rebate rate.
  */
 
 const fs = require('fs');
@@ -141,16 +142,18 @@ describe('MONEY PATH AUDIT — loyalty points are server-awarded only', () => {
     expect(after.body.points).toBe(0);
   });
 
-  test('redeeming cannot convert unearned points into a discount', async () => {
+  test('redeeming cannot convert unearned points into value', async () => {
     const u = await makeUser('AuditLoy3', `auditloy3_${Date.now()}@test.com`);
 
     const res = await request(app)
       .post('/api/loyalty/redeem')
       .set('Authorization', `Bearer ${u.token}`)
       .send({ amount: 100 });
-    expect(res.status).toBe(410);
+    expect(res.status).toBe(400);
 
     const after = await request(app).get('/api/loyalty').set('Authorization', `Bearer ${u.token}`);
     expect(after.body.points).toBe(0);
+    const fresh = await User.findById(u.user._id).lean();
+    expect(fresh.balance.available).toBe(0);
   });
 });

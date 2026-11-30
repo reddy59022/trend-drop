@@ -150,15 +150,15 @@ describe('ZD9 — loyalty earn is closed and redeem cannot mint value', () => {
     expect(r.status).toBe(400);
   });
 
-  test('redeem is closed even when the balance would cover it', async () => {
+  test('redeem rejects more than the earned balance', async () => {
     const u = await makeUser('ZDLoyR4', `zdloyr4_${Date.now()}@test.com`);
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 50 });
-    expect(r.status).toBe(410);
+    expect(r.status).toBe(400);
   });
 
-  test('earn then redeem cannot create a discount', async () => {
+  test('a closed earn leaves nothing to redeem', async () => {
     const u = await makeUser('ZDLoyR5', `zdloyr5_${Date.now()}@test.com`);
     const e = await request(app).post('/api/loyalty/earn')
       .set('Authorization', 'Bearer ' + u.token)
@@ -167,7 +167,7 @@ describe('ZD9 — loyalty earn is closed and redeem cannot mint value', () => {
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 200 });
-    expect(r.status).toBe(410);
+    expect(r.status).toBe(400);
   });
 });
 

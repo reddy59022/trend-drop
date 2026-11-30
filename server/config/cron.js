@@ -21,6 +21,7 @@ const Offer = require('../models/Offer');
 
 const { orderStates, timeWindows } = require('./orderLifecycle');
 const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings, chargeSellerPostage, sellerSaleTotal } = require('../utils/balances');
+const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { claimTransaction } = require('../utils/claims');
 const { releaseSellerSettlement } = require('../utils/settlement');
 const { retrievePaymentIntent, findPaymentIntent, issueRefund, releaseAuthorization } = require('./payments');
@@ -552,7 +553,9 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
     }
     const returnClawbackAmount = sellerSaleTotal(claimed.paymentBreakdown);
     if (!returnRequest.sellerLedgerClawedBack && returnClawbackAmount > 0) {
-      await clawbackSellerEarnings(claimed.seller, returnClawbackAmount);
+      for (const share of allocateAcrossVendors(claimed, returnClawbackAmount)) {
+        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+      }
       returnRequest.sellerLedgerClawedBack = true;
       await returnRequest.save();
     }

@@ -101,6 +101,7 @@ function normalizePayout(docLike) {
   let salePrice = round2(num(doc.salePrice));
   let commissionAmount = round2(num(doc.commissionAmount));
   let payoutAmount = round2(num(doc.payoutAmount));
+  let vendorShareAmount = round2(num(doc.vendorShareAmount));
   // A stored zero is real money (postage funding can consume the whole seller
   // credit). Only inferred values may be backfilled; never turn zero into a
   // payout the platform never credited.
@@ -148,13 +149,17 @@ function normalizePayout(docLike) {
   // The platform's actual cut = gross − seller payout, derived in integer
   // cents. Aggregating this per payout guarantees
   // totalSales === totalCommission + totalPayouts EXACTLY (no float ghost).
-  const legs = exactPayoutLegs(salePrice, payoutAmount);
-  const platformCut = legs.platformCut;
+  // Co-vendor shares are seller money, not platform commission. Derive the
+  // platform cut with both seller legs removed so totals stay exact.
+  const platformCut = fromCents(
+    toCents(salePrice) - toCents(payoutAmount) - toCents(vendorShareAmount),
+  );
 
   return {
     salePrice: round2(salePrice),
     commissionAmount: round2(commissionAmount),
     payoutAmount: round2(payoutAmount),
+    vendorShareAmount: round2(vendorShareAmount),
     platformCut,
   };
 }
@@ -186,6 +191,7 @@ router.get('/dashboard', auth, async (req, res) => {
       doc.salePrice = n.salePrice;
       doc.commissionAmount = n.commissionAmount;
       doc.payoutAmount = n.payoutAmount;
+      doc.vendorShareAmount = n.vendorShareAmount;
       doc.platformCut = n.platformCut;
       return doc;
     });
@@ -224,12 +230,14 @@ router.get('/dashboard', auth, async (req, res) => {
     // Sum each leg in whole cents across payouts; round ONCE at the end.
     const payoutGrossCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.salePrice, p.currency)), 0);
     const payoutNetCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.payoutAmount, p.currency)), 0);
+    const vendorPayoutCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.vendorShareAmount || 0, p.currency)), 0);
 
     const totalSales = fromCents(payoutGrossCents);
     const totalSalesCount = completedPayouts.length;
-    const totalPayouts = fromCents(payoutNetCents); // seller money from documented payouts
+    const totalPayouts = fromCents(payoutNetCents + vendorPayoutCents); // all seller money
+    const totalVendorPayouts = fromCents(vendorPayoutCents);
     // Platform cut DERIVED in cents — exact by construction, never a float sum.
-    const totalCommission = fromCents(payoutGrossCents - payoutNetCents);
+    const totalCommission = fromCents(payoutGrossCents - payoutNetCents - vendorPayoutCents);
 
     // Completed earnings = realized seller payout from completed payouts only.
     const totalEarnings = fromCents(completedPayouts.reduce(
@@ -285,6 +293,7 @@ router.get('/dashboard', auth, async (req, res) => {
       pendingCount: pendingPayouts.length + orphanTxns.length,
       // Audit / accuracy fields (used by tests; not exposed to sellers in UI)
       totalPayouts,
+      totalVendorPayouts,
       pendingFromTransactions,
       salesWithoutPayoutRecord: orphanSaleTotal,
       reconciledTotalSales,

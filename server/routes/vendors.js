@@ -3,6 +3,7 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 const Vendor = require('../models/Vendor');
+const Listing = require('../models/Listing');
 
 // GET /api/vendors - Get user vendor listings
 router.get('/', auth, async (req, res) => {
@@ -47,7 +48,7 @@ router.post('/', auth, async (req, res) => {
     const vendor = await Vendor.create({
       listing: listingId,
       sellers: [{ seller: req.user._id, commission: numericCommission, isPrimary: true }],
-      sharedInventory: 0
+      sharedInventory: Math.max(0, Number(listing.quantity) || 0)
     });
 
     res.status(201).json(vendor);
@@ -138,15 +139,25 @@ router.put('/shared-inventory', auth, async (req, res) => {
       return res.status(400).json({ message: 'Quantity must be an integer of 0 or more' });
     }
 
-    const vendor = await Vendor.findOneAndUpdate(
-      { listing: listingId, 'sellers.seller': req.user._id },
-      { sharedInventory: numericQty },
-      { new: true }
-    );
-
+    const vendor = await Vendor.findOne({ listing: listingId, 'sellers.seller': req.user._id });
     if (!vendor) {
       return res.status(404).json({ message: 'Vendor listing not found' });
     }
+
+    // `Vendor.sharedInventory` is a team-facing view of the listing's stock,
+    // not a second pile of inventory. Previously this endpoint changed only the
+    // vendor row, so checkout kept selling units the vendor had marked gone.
+    const listing = await Listing.findByIdAndUpdate(
+      listingId,
+      { $set: { quantity: numericQty, available: numericQty > 0, sold: false } },
+      { new: true },
+    );
+    if (!listing) {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+
+    vendor.sharedInventory = numericQty;
+    await vendor.save();
 
     res.json(vendor);
   } catch (error) {

@@ -14,6 +14,7 @@ const Report = require('../models/Report');
 const Offer = require('../models/Offer');
 const SellerBadge = require('../models/SellerBadge');
 const { clawbackSellerEarnings, sellerSaleTotal } = require('../utils/balances');
+const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { claimTransaction } = require('../utils/claims');
 const { findPaymentIntent, retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
@@ -620,7 +621,9 @@ router.post('/transactions/:id/refund', async (req, res) => {
     // concurrent sale/payout balance update.
     // Reverse EXACTLY what the sale credited (earnings + shipping
     // reimbursement) — sellerSaleTotal detects the row's ledger shape.
-    await clawbackSellerEarnings(txn.seller, sellerSaleTotal(txn.paymentBreakdown));
+    for (const share of allocateAcrossVendors(txn, sellerSaleTotal(txn.paymentBreakdown))) {
+      if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+    }
 
     // Restore the exact quantity sold. Restoring one unit for a bulk
     // transaction strands inventory and leaves quantitySold inconsistent.

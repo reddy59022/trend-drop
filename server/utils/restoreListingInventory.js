@@ -1,5 +1,6 @@
 const Listing = require('../models/Listing');
 const User = require('../models/User');
+const Vendor = require('../models/Vendor');
 
 // Restore inventory for a cancelled, refunded, or returned order.
 //
@@ -39,7 +40,7 @@ async function restoreListingInventory(listingId, { quantity = 0, quantitySold =
     set.status = 'active';
   }
 
-  return Listing.findOneAndUpdate(
+  const updated = await Listing.findOneAndUpdate(
     { _id: listingId, status: { $ne: 'deleted' } },
     {
       ...(Object.keys(inc).length ? { $inc: inc } : {}),
@@ -47,6 +48,17 @@ async function restoreListingInventory(listingId, { quantity = 0, quantitySold =
     },
     { new: true },
   );
+
+  // Keep the vendor team's stock view in step with the authoritative listing
+  // quantity. This is display state; checkout always claims the listing row.
+  if (updated) {
+    await Vendor.updateOne(
+      { listing: listingId },
+      { $set: { sharedInventory: Math.max(0, updated.quantity || 0) } },
+    ).catch(() => {});
+  }
+
+  return updated;
 }
 
 module.exports = restoreListingInventory;

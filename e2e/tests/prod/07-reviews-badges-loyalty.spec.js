@@ -111,8 +111,8 @@ test.describe('07 · Reviews, badges, loyalty (production)', () => {
     expect(hist.status).toBe(200);
   });
 
-  test('loyalty redemption is closed until checkout can apply it', async () => {
+  test('loyalty redemption cannot exceed the earned balance', async () => {
     const r = await api.req('post', '/api/loyalty/redeem', { token: jordanToken, body: { amount: 99999999 } });
-    expect(r.status).toBe(410);
+    expect(r.status).toBe(400);
   });
 });

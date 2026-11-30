@@ -35,17 +35,71 @@ router.post('/earn', auth, async (req, res) => {
   });
 });
 
-// POST /api/loyalty/redeem - Closed until points can be applied atomically to
-// a checkout total. Returning a discount here without debiting the order used
-// to hand out value that no payment ever collected.
+// POST /api/loyalty/redeem - Convert earned points into account credit.
+// Points are only ever granted by a completed purchase, so this is a rebate,
+// not a mint. The debit is atomic and the credit is applied in cents.
+const crypto = require('crypto');
+const User = require('../models/User');
+const { tierForPoints } = require('../services/loyaltyAwards');
+const POINTS_PER_DOLLAR = 100;
+
 router.post('/redeem', auth, async (req, res) => {
   const amount = Number(req.body?.amount);
   if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) {
     return res.status(400).json({ message: 'Invalid redeem amount' });
   }
-  res.status(410).json({
-    message: 'Point redemption is not available yet. Points remain on your account.',
-  });
+
+  const redemptionId = crypto.randomUUID();
+  let loyalty;
+  try {
+    loyalty = await LoyaltyProgram.findOneAndUpdate(
+      { user: req.user._id, points: { $gte: amount } },
+      {
+        $inc: { points: -amount },
+        $push: {
+          pointsHistory: {
+            amount: -amount,
+            reason: 'redemption',
+            redemptionId,
+          },
+        },
+      },
+      { new: true },
+    );
+  } catch (error) {
+    return res.status(500).json({ message: 'Failed to redeem points' });
+  }
+
+  if (!loyalty) {
+    return res.status(400).json({ message: 'Insufficient points' });
+  }
+
+  const credit = Math.round((amount / POINTS_PER_DOLLAR) * 100) / 100;
+  try {
+    await User.updateOne(
+      { _id: req.user._id },
+      { $inc: { 'balance.available': credit } },
+    );
+  } catch (error) {
+    // The debit happened first; restore it so a balance write failure cannot
+    // silently consume the member's points.
+    await LoyaltyProgram.updateOne(
+      { user: req.user._id },
+      {
+        $inc: { points: amount },
+        $pull: { pointsHistory: { redemptionId } },
+      },
+    ).catch(() => {});
+    return res.status(500).json({ message: 'Failed to credit your account' });
+  }
+
+  const tier = tierForPoints(loyalty.points);
+  if (loyalty.tier !== tier) {
+    loyalty.tier = tier;
+    await loyalty.save();
+  }
+
+  return res.json({ credit, points: loyalty.points, tier });
 });
 
 // GET /api/loyalty/history - Get points history

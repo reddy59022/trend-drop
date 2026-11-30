@@ -12,6 +12,7 @@ const {
   getWebhookSecret,
 } = require('../config/payments');
 const { clawbackSellerEarnings, reverseEscrowHold, sellerSaleTotal, settleLostChargeback } = require('../utils/balances');
+const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { increment } = require('../utils/metrics');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { syncOrderFromTransaction } = require('./orderLifecycle');
@@ -629,9 +630,13 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
             // clawback after payout release. Using the wrong side either takes
             // unrelated seller funds or leaves the seller overpaid.
             if (wasReleased) {
-              await clawbackSellerEarnings(transaction.seller, sellerEarnings);
+              for (const share of allocateAcrossVendors(transaction, sellerEarnings)) {
+                if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+              }
             } else {
-              await reverseEscrowHold(transaction.seller, sellerEarnings);
+              for (const share of allocateAcrossVendors(transaction, sellerEarnings)) {
+                if (share.amount > 0) await reverseEscrowHold(share.seller, share.amount);
+              }
             }
           }
           const restoredQuantity = Number.isInteger(transaction.quantity) && transaction.quantity > 0

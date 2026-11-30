@@ -13,11 +13,15 @@ let buyer;
 let listing;
 let transaction;
 let buyerToken;
+const RUN = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
 beforeAll(async () => {
   if (mongoose.connection.readyState !== 1) await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/trenddrop_test');
-  seller = await User.create({ name: 'Payout Seller', email: `payout-seller-${Date.now()}@test.com`, password: 'password123', emailVerified: true, authProvider: 'email' });
-  buyer = await User.create({ name: 'Payout Buyer', email: `payout-buyer-${Date.now()}@test.com`, password: 'password123', emailVerified: true, authProvider: 'email' });
+  // Use a domain no other suite's cleanup pattern matches: a broad `@test.com`
+  // cleanup in a parallel shard used to delete this buyer mid-test, turning the
+  // intended 403 authorization assertion into a 401 missing-user failure.
+  seller = await User.create({ name: 'Payout Seller', email: `payout-seller-${RUN}@payout-auth.invalid`, password: 'password123', emailVerified: true, authProvider: 'email' });
+  buyer = await User.create({ name: 'Payout Buyer', email: `payout-buyer-${RUN}@payout-auth.invalid`, password: 'password123', emailVerified: true, authProvider: 'email' });
   buyerToken = jwt.sign({ id: buyer._id }, SECRET, { expiresIn: '30d' });
   listing = await Listing.create({ seller: seller._id, title: 'Payout auth item', description: 'test', price: 100, category: 'Women', condition: 'Good', quantity: 0, quantitySold: 1, sold: true, available: false });
   transaction = await Transaction.create({

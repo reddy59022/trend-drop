@@ -58,6 +58,8 @@ const {
 const { deleteTransactionsWithNotifications } = require('../utils/transactionNotifications');
 const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
 const { sellerPlatformFeePercent } = require('../services/subscriptionEntitlements');
+const { resolveVendorSplit } = require('../services/vendorPayouts');
+const Vendor = require('../models/Vendor');
 
 // Flat per-sale boost fee: price × tier.feePercent / 100
 // Charged ONLY upon successful sale (never upfront)
@@ -703,6 +705,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // ========== PHASE 1: Validate + Build (NO DB WRITES) ==========
     const orderPlans = [];
     const sellerFeeCache = new Map();
+    const vendorSellerCache = new Map();
 
     for (const item of items) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -1100,6 +1103,15 @@ router.post('/confirm-batch', auth, async (req, res) => {
         ? paymentIntent.metadata.appliedPromoId
         : null;
 
+      // Vendor split is resolved from the listing's vendor team, never from
+      // the client. Co-vendor commissions come out of the seller proceeds and
+      // the primary seller absorbs the remainder.
+      const vendorSplit = await resolveVendorSplit(
+        listing._id,
+        sellerCreditAfterPostage,
+        listing.seller,
+      );
+
       const txn = await Transaction.create({
         listing: listing._id,
         buyer: req.user._id,
@@ -1150,6 +1162,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
         offer: offer ? offer._id : null,
         negotiatedPrice: isNegotiated ? salePrice : null,
         isNegotiated: isNegotiated,
+        vendorSplits: vendorSplit.splits,
       });
 
       createdTransactions.push(txn);
@@ -1200,6 +1213,10 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // Rollback metadata: restore the EXACT quantity taken and revert any
       // boost-fee ledger entry written for this item.
       inventoryChanges.push({ listingId: listing._id, updated, qty: plan.qty });
+      await Vendor.updateOne(
+        { listing: listing._id },
+        { $set: { sharedInventory: Math.max(0, updated.quantity || 0) } },
+      ).catch(console.error);
 
       const payout = await Payout.create({
         seller: listing.seller,
@@ -1208,7 +1225,14 @@ router.post('/confirm-batch', auth, async (req, res) => {
         salePrice: discountedSubtotal,
         commissionRate: discountedBreakdown.seller.platformFeePercent / 100,
         commissionAmount: platformFeeTotal,
-        payoutAmount: sellerCreditAfterPostage,
+        payoutAmount: vendorSplit.primary.amount,
+        vendorShareAmount: vendorSplit.vendorShareAmount,
+        vendorSplits: vendorSplit.vendors.map((share) => ({
+          seller: share.seller,
+          amount: share.amount,
+          commissionPercent: share.commissionPercent,
+          status: 'pending',
+        })),
         status: 'pending',
         // ZERO-LEAKAGE IDEMPOTENCY: store the payment intent so confirm-batch
         // dedupe actually finds it (R1 critical fix — prevents double charge).
@@ -1223,11 +1247,28 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // payoutAmount and the reimbursement is not part of the sale split.
       sellerBalanceUpdates.push({
         sellerDoc: seller,
-        earnings: sellerCreditAfterPostage,
+        earnings: vendorSplit.primary.amount,
         listingId: listing._id,
         transactionId: txn._id,
         sellerCurrency: breakdown.sellerCurrency,
       });
+
+      for (const share of vendorSplit.vendors) {
+        const key = String(share.seller);
+        let vendorSellerDoc = vendorSellerCache.get(key);
+        if (vendorSellerDoc === undefined) {
+          vendorSellerDoc = await User.findById(share.seller);
+          vendorSellerCache.set(key, vendorSellerDoc);
+        }
+        if (!vendorSellerDoc) continue;
+        sellerBalanceUpdates.push({
+          sellerDoc: vendorSellerDoc,
+          earnings: share.amount,
+          listingId: listing._id,
+          transactionId: txn._id,
+          sellerCurrency: breakdown.sellerCurrency,
+        });
+      }
     }
 
     // ========== PHASE 4: Update seller balances + notifications ==========
@@ -1548,6 +1589,7 @@ router.post('/confirm', auth, async (req, res) => {
   let inventoryClaimed = false;
   let boostFeeRecorded = false;
   let sellerCredited = false;
+  const sellerCreditReversals = [];
   let boostFee = 0;
   let createdLabel = null;
 
@@ -1776,6 +1818,11 @@ router.post('/confirm', auth, async (req, res) => {
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
     const sellerCredit = postageFunding.sellerEarningsAfterPostage;
+    const vendorSplit = await resolveVendorSplit(
+      listing._id,
+      sellerCredit,
+      listing.seller,
+    );
 
     // Item-level boost fee ledger (this listing only)
     await recordBoostFeeOwed(listing._id, boostFee, 1);
@@ -1820,6 +1867,7 @@ router.post('/confirm', auth, async (req, res) => {
       status: 'paid',
       payout: { status: 'pending', transactionId: paymentIntentId },
       autoTracking: { enabled: true, lastChecked: new Date(), nextCheck: new Date(Date.now() + 86400000), attempts: 0 },
+      vendorSplits: vendorSplit.splits,
     });
 
     const captureResult = await capturePaymentIntent(paymentIntentId, captureAmount);
@@ -1854,21 +1902,29 @@ router.post('/confirm', auth, async (req, res) => {
       return res.status(400).json({ message: 'Item sold out between authorization and capture. Full refund issued.' });
     }
     inventoryClaimed = true;
+    await Vendor.updateOne(
+      { listing: listingId },
+      { $set: { sharedInventory: Math.max(0, inventoryUpdate.quantity || 0) } },
+    ).catch(console.error);
 
-    if (seller) {
+    for (const share of vendorSplit.splits) {
+      const shareSeller = String(share.seller) === String(listing.seller)
+        ? seller
+        : await User.findById(share.seller);
+      if (!shareSeller || share.amount <= 0) continue;
       // ATOMIC credit — concurrent purchases of the same seller's items must
       // never race on document versioning (spurious 500 + refund churn).
       await User.updateOne(
-        { _id: seller._id },
-        {              // SHIPPING REIMBURSEMENT (round 4): earnings + the shipping
-              $inc: { 'balance.pending': sellerCredit },
+        { _id: shareSeller._id },
+        {
+          $inc: { 'balance.pending': share.amount },
           $push: {
             notifications: {
               $each: [saleNotification({
                 from: req.user._id,
                 listing: listing._id,
                 transaction: createdTransaction._id,
-                message: `Item sold! You'll earn ${sellerCredit} ${breakdown.sellerCurrency}. Shipping label ready.`,
+                message: `Item sold! You'll earn ${share.amount} ${breakdown.sellerCurrency}. Shipping label ready.`,
               })],
               $position: 0,
             },
@@ -1876,6 +1932,7 @@ router.post('/confirm', auth, async (req, res) => {
         }
       );
       sellerCredited = true;
+      sellerCreditReversals.push({ sellerId: shareSeller._id, amount: share.amount });
     }
 
     try {
@@ -1888,7 +1945,14 @@ router.post('/confirm', auth, async (req, res) => {
           salePrice: breakdown.buyer.itemPrice,
           commissionRate: breakdown.seller.platformFeePercent / 100,
           commissionAmount: breakdown.seller.platformFee,
-          payoutAmount: sellerCredit,
+          payoutAmount: vendorSplit.primary.amount,
+          vendorShareAmount: vendorSplit.vendorShareAmount,
+          vendorSplits: vendorSplit.vendors.map((share) => ({
+            seller: share.seller,
+            amount: share.amount,
+            commissionPercent: share.commissionPercent,
+            status: 'pending',
+          })),
           status: 'pending',
           // R1 idempotency: tie payout to payment intent for dedupe
           paymentIntentId,
@@ -1940,15 +2004,15 @@ router.post('/confirm', auth, async (req, res) => {
     // Without this, a seller-credit/notification error after capture leaves a
     // refunded buyer with a sold listing and a live transaction, while a boost
     // fee remains owed for a sale that never completed.
-    if (sellerCredited && createdTransaction?.seller) {
-      try {
-        await User.updateOne(
-          { _id: createdTransaction.seller },
-          // Reverse EXACTLY what was credited (earnings + shipping
-          // reimbursement) — sellerSaleTotal detects the row's ledger shape.
-          { $inc: { 'balance.pending': -(sellerSaleTotal(createdTransaction.paymentBreakdown) || 0) } },
-        );
-      } catch (e) { console.error('Seller credit rollback failed:', e.message); }
+    if (sellerCredited && sellerCreditReversals.length > 0) {
+      for (const credit of sellerCreditReversals) {
+        try {
+          await User.updateOne(
+            { _id: credit.sellerId },
+            { $inc: { 'balance.pending': -credit.amount } },
+          );
+        } catch (e) { console.error('Seller credit rollback failed:', e.message); }
+      }
     }
     if (inventoryClaimed && req.body.listingId) {
       try {

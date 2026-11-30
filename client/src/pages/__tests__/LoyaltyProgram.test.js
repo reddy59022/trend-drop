@@ -66,4 +66,19 @@ describe('LoyaltyProgram page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+  test('converts earned points into account credit', async () => {
+    api.get.mockResolvedValue({ data: {
+      points: 150,
+      tier: 'Silver',
+      pointsHistory: [{ amount: 150, reason: 'purchase', createdAt: '2026-09-17T00:00:00.000Z' }],
+    } });
+    api.post.mockResolvedValue({ data: { credit: 1.5, points: 50, tier: 'Silver' } });
+
+    renderPage(<LoyaltyProgram />);
+    fireEvent.change(await screen.findByLabelText(/Redeem points as account credit/i), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: /Convert to credit/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/loyalty/redeem', { amount: 100 }));
+  });
+
 });

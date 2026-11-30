@@ -281,7 +281,7 @@ describe('ZD9 — loyalty redeem guards (no negative or over-balance redemption)
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 999999 });
-    expect(r.status).toBe(410);
+    expect(r.status).toBe(400);
   });
 });
 

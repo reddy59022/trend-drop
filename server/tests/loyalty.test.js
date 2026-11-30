@@ -65,7 +65,7 @@ describe('v57.0 Customer Loyalty Program', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
-  test('v57.5 - redemption is closed until it can be applied to a checkout', async () => {
+  test('v57.5 - redeeming below a tier threshold credits the account and recalculates the tier', async () => {
     await LoyaltyProgram.deleteOne({ user: user._id });
     await LoyaltyProgram.create({ user: user._id, points: 5000, tier: 'Gold', pointsHistory: [] });
     const res = await request(app)
@@ -73,10 +73,13 @@ describe('v57.0 Customer Loyalty Program', () => {
       .set('Authorization', `Bearer ${userToken}`)
       .send({ amount: 1 });
 
-    expect(res.status).toBe(410);
+    expect(res.status).toBe(200);
+    expect(res.body.points).toBe(4999);
+    expect(res.body.credit).toBe(0.01);
+    expect(res.body.tier).toBe('Silver');
     const loyalty = await LoyaltyProgram.findOne({ user: user._id });
-    expect(loyalty.points).toBe(5000);
-    expect(loyalty.tier).toBe('Gold');
+    expect(loyalty.points).toBe(4999);
+    expect(loyalty.tier).toBe('Silver');
   });
 
   test('v57.6 - concurrent client earns mint nothing', async () => {

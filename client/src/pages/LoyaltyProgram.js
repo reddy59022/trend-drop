@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaGem, FaHistory, FaGift, FaStar } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
 import { displayDate } from '../utils/helpers';
 
@@ -10,6 +11,8 @@ const LoyaltyProgram = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [loyalty, setLoyalty] = useState(null);
+  const [redeemAmount, setRedeemAmount] = useState('100');
+  const [redeeming, setRedeeming] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -36,6 +39,30 @@ const LoyaltyProgram = () => {
       case 'Platinum': return 'var(--td-primary)';
       case 'Gold': return 'var(--td-warning)';
       default: return 'var(--td-success)';
+    }
+  };
+
+  const handleRedeem = async (event) => {
+    event.preventDefault();
+    const points = Number(redeemAmount);
+    if (!Number.isInteger(points) || points <= 0) {
+      toast.error('Enter a whole number of points');
+      return;
+    }
+    if (points > (loyalty?.points || 0)) {
+      toast.error('You do not have that many points');
+      return;
+    }
+    setRedeeming(true);
+    try {
+      const res = await api.post('/loyalty/redeem', { amount: points });
+      toast.success(`$${Number(res.data.credit).toFixed(2)} added to your account credit`);
+      setRedeemAmount('100');
+      fetchData();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to redeem points');
+    } finally {
+      setRedeeming(false);
     }
   };
 
@@ -90,6 +117,32 @@ const LoyaltyProgram = () => {
             <p>Points are awarded by TrendDrop when an order completes — never by a page request.</p>
           </div>
         </div>
+
+        <form onSubmit={handleRedeem} style={{ marginTop: 20, display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
+          <div>
+            <label htmlFor="loyalty-redeem-points" className="form-label">Redeem points as account credit</label>
+            <input
+              id="loyalty-redeem-points"
+              type="number"
+              min="1"
+              step="1"
+              max={loyalty?.points || 0}
+              className="form-input"
+              value={redeemAmount}
+              onChange={(event) => setRedeemAmount(event.target.value)}
+            />
+            <small style={{ color: 'var(--td-text-secondary)', display: 'block', marginTop: 4 }}>
+              100 points = $1.00 account credit
+            </small>
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={redeeming || !(loyalty?.points > 0)}
+          >
+            {redeeming ? 'Converting…' : 'Convert to credit'}
+          </button>
+        </form>
       </div>
 
       <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>

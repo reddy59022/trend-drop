@@ -1,5 +1,5 @@
 /**
- * Paying a completed order's escrowed earnings to its seller.
+ * Paying a completed order's escrowed earnings to its sellers.
  *
  * Several code paths reach this state — completion, a return that the buyer
  * never shipped, and a new-seller hold that has matured — and each of them used
@@ -13,12 +13,17 @@
  * the balance change), so this helper is safe to call on a retry, on an
  * overlapping cron run, or from a path that cannot tell whether an earlier
  * attempt already paid.
+ *
+ * Vendor sales release each member's recorded share. The primary seller's
+ * settlement key stays the transaction id for backward compatibility; a
+ * co-vendor gets `<transaction>:<seller>` so one member cannot block another.
  */
 const User = require('../models/User');
 const Payout = require('../models/Payout');
 const { releaseSellerEarnings, settlementAlreadyApplied, round2, sellerSaleTotal } = require('./balances');
 const { timeWindows } = require('../config/orderLifecycle');
 const { awardPurchasePoints } = require('../services/loyaltyAwards');
+const { vendorSplitForTransaction } = require('../services/vendorPayouts');
 
 /**
  * Credit a transaction's seller earnings (minus the rolling reserve) to their
@@ -30,12 +35,11 @@ const { awardPurchasePoints } = require('../services/loyaltyAwards');
  * @param {string} [options.message]     seller notification text; defaults to
  *                                       the standard "payment released" notice
  * @returns {Promise<{paid: boolean, reason: string}>}
- *   `paid` is true only when THIS call moved the money; `reason` is one of
- *   'released', 'already_released', 'nothing_to_pay', 'seller_missing'.
+ *   `paid` is true only when THIS call moved the primary seller's money.
  */
 const releaseSellerSettlement = async (txn, { now = Date.now(), message = null } = {}) => {
-  const seller = await User.findById(txn.seller);
-  if (!seller) {
+  const primarySeller = await User.findById(txn.seller);
+  if (!primarySeller) {
     // Never finalize a paid sale without a seller ledger to credit: leave the
     // caller's state untouched so finance can repair the account and retry.
     return { paid: false, reason: 'seller_missing' };
@@ -60,40 +64,62 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
     return { paid: false, reason: 'nothing_to_pay' };
   }
 
-  const reserveAmount = round2(sellerTake * timeWindows.SELLER_RESERVE_PERCENT);
-  const availableAmount = round2(sellerTake - reserveAmount);
+  const split = vendorSplitForTransaction(txn, sellerTake);
+  let primaryPaid = false;
 
-  const release = await releaseSellerEarnings(seller._id, {
-    earnings: sellerTake,
-    availableAmount,
-    reserveAmount,
-    settlementKey: txn._id,
-    reserveRelease: {
-      amount: reserveAmount,
-      releaseDate: new Date(now + timeWindows.SELLER_RESERVE_HOLD_DAYS),
-      transactionId: txn._id,
-    },
-  });
-  const paid = !settlementAlreadyApplied(release);
+  for (const share of split.splits) {
+    if (!share.seller || share.amount <= 0) continue;
+    const isPrimary = share.seller === String(txn.seller);
+    const seller = isPrimary ? primarySeller : await User.findById(share.seller);
+    if (!seller) continue;
 
-  if (paid) {
-    await User.updateOne(
-      { _id: seller._id },
-      {
-        $push: {
-          notifications: {
-            $each: [{
-              type: 'sale',
-              listing: txn.listing,
-              transaction: txn._id,
-              message: message || `Payment of ${availableAmount} ${txn.currency} released; ${reserveAmount} ${txn.currency} held in reserve.`,
-            }],
-            $position: 0,
+    const reserveAmount = round2(share.amount * timeWindows.SELLER_RESERVE_PERCENT);
+    const availableAmount = round2(share.amount - reserveAmount);
+    const settlementKey = isPrimary ? String(txn._id) : `${txn._id}:${share.seller}`;
+
+    const release = await releaseSellerEarnings(seller._id, {
+      earnings: share.amount,
+      availableAmount,
+      reserveAmount,
+      settlementKey,
+      reserveRelease: {
+        amount: reserveAmount,
+        releaseDate: new Date(now + timeWindows.SELLER_RESERVE_HOLD_DAYS),
+        transactionId: txn._id,
+      },
+    });
+    const paid = !settlementAlreadyApplied(release);
+    if (isPrimary) primaryPaid = paid;
+
+    if (paid) {
+      const note = message || `Payment of ${availableAmount} ${txn.currency} released; ${reserveAmount} ${txn.currency} held in reserve.`;
+      await User.updateOne(
+        { _id: seller._id },
+        {
+          $push: {
+            notifications: {
+              $each: [{
+                type: 'sale',
+                listing: txn.listing,
+                transaction: txn._id,
+                message: note,
+              }],
+              $position: 0,
+            },
           },
         },
-      },
-    );
+      );
+    }
   }
+
+  const primaryShare = split.primary?.amount ?? sellerEarnings;
+  const vendorSplits = split.vendors.map((share) => ({
+    seller: share.seller,
+    amount: share.amount,
+    commissionPercent: share.commissionPercent,
+    status: 'completed',
+    paidAt: new Date(now),
+  }));
 
   // The ledger row is normally written when the order completed; upsert so a
   // transaction that lost it still ends up accounted for, and so a row that was
@@ -102,20 +128,25 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
   await Payout.findOneAndUpdate(
     { transaction: txn._id },
     {
-      $set: { status: 'completed', paidAt: new Date(now) },
+      $set: {
+        status: 'completed',
+        paidAt: new Date(now),
+        payoutAmount: primaryShare,
+        vendorShareAmount: split.vendorShareAmount,
+        vendorSplits,
+      },
       $setOnInsert: {
         seller: txn.seller,
         listing: txn.listing,
         salePrice: txn.paymentBreakdown?.subtotal || txn.itemPrice || 0,
         commissionRate: (txn.paymentBreakdown?.platformFeePercent ?? 8) / 100,
         commissionAmount: txn.paymentBreakdown?.platformFee || 0,
-        payoutAmount: sellerEarnings,
       },
     },
     { upsert: true },
   );
 
-  return { paid, reason: paid ? 'released' : 'already_released' };
+  return { paid: primaryPaid, reason: primaryPaid ? 'released' : 'already_released' };
 };
 
 module.exports = { releaseSellerSettlement };

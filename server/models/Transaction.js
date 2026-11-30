@@ -182,6 +182,16 @@ const transactionSchema = new mongoose.Schema({
     transactionId: { type: String, default: '' },
   },
   // Offer negotiation linking
+  // Vendor settlement split recorded at purchase time. Each entry is a real
+  // seller's share of the sale's proceeds; the primary seller absorbs the
+  // remainder after co-vendor commissions. Legacy rows have none and settle
+  // entirely to `seller`.
+  vendorSplits: [{
+    seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    amount: { type: Number, required: true, min: 0 },
+    commissionPercent: { type: Number, default: 0, min: 0, max: 100 },
+    isPrimary: { type: Boolean, default: false },
+  }],
   offer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Offer',

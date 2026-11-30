@@ -12,6 +12,7 @@ const { isValidObjectId } = require('../utils/validators');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
+const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
@@ -610,7 +611,9 @@ router.put('/:id/receive', auth, async (req, res) => {
     try {
       const seller = await User.findById(txn.seller).select('_id').lean();
       if (seller) {
-        await clawbackSellerEarnings(seller._id, sellerEarnings);
+        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        }
         // Legacy returns approved before label-cost recovery existed: charge
         // now so the seller-fault labels are not a permanent platform loss.
         if (responsibility !== 'buyer' && !(returnRequest.postageChargedToSeller > 0)) {

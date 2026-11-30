@@ -33,6 +33,21 @@ const payoutSchema = new mongoose.Schema({
     type: Number,
     required: true,
   },
+  // The seller's primary share vs. the co-vendors' share of this transaction.
+  // `payoutAmount` is what THIS seller receives; `vendorShareAmount` is money
+  // paid to other vendor members, recorded so reconciliation does not mistake
+  // it for platform commission.
+  vendorShareAmount: {
+    type: Number,
+    default: 0,
+  },
+  vendorSplits: [{
+    seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    amount: { type: Number, required: true, min: 0 },
+    commissionPercent: { type: Number, default: 0 },
+    status: { type: String, enum: ['pending', 'completed', 'refunded'], default: 'pending' },
+    paidAt: { type: Date, default: null },
+  }],
   // Payout status
   status: {
     type: String,

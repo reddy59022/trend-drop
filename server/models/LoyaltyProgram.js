@@ -11,6 +11,9 @@ const loyaltySchema = new mongoose.Schema({
     // The sale that granted purchase points. Awards are keyed by transaction
     // so a retried settlement cannot grant the same purchase twice.
     transaction: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction' },
+    // Correlates a redemption debit with its account-credit credit so a
+    // failed credit can restore exactly this ledger entry.
+    redemptionId: { type: String },
     createdAt: { type: Date, default: Date.now }
   }],
   anniversaryRewards: [{

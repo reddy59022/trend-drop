@@ -15,6 +15,7 @@ const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings,
 const { claimTransaction } = require('../utils/claims');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { refundTransactionLabel } = require('../services/shippingPurchase');
+const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
@@ -62,7 +63,13 @@ const markPayoutRefunded = async (txn) => {
   try {
     await Payout.updateMany(
       { transaction: txn._id, status: { $ne: 'refunded' } },
-      { $set: { status: 'refunded', refundedAt: new Date() } }
+      {
+        $set: {
+          status: 'refunded',
+          refundedAt: new Date(),
+          'vendorSplits.$[].status': 'refunded',
+        },
+      }
     );
   } catch (e) { console.error('Failed to mark payout refunded:', e.message); }
 };
@@ -1378,7 +1385,9 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     if (seller) {
       // ATOMIC (round 25): the available→pending split is computed server-side
       // inside one update, so concurrent refunds can never over-refund.
-      await clawbackSellerEarnings(seller._id, sellerEarnings);
+      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+      }
       if (responsibility !== 'buyer' && !(returnDoc?.postageChargedToSeller > 0)) {
         const outboundPostage = Math.max(0,
           (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
@@ -1527,7 +1536,9 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     const seller = await User.findById(txn.seller);
     if (seller) {
       // ATOMIC (round 25): server-side split, no lost updates.
-      await clawbackSellerEarnings(seller._id, sellerEarnings);
+      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+      }
       if (responsibility !== 'buyer' && !(returnDoc?.postageChargedToSeller > 0)) {
         const outboundPostage = Math.max(0,
           (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
@@ -1715,7 +1726,9 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       const seller = await User.findById(txn.seller);
       if (seller) {
         // ATOMIC (round 25): server-side split, no lost updates.
-        await clawbackSellerEarnings(seller._id, sellerEarnings);
+        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        }
         seller.notifications.unshift({
           type: 'sale',
           listing: txn.listing,
