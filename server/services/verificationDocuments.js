@@ -17,6 +17,10 @@ const crypto = require('crypto');
 
 const KYC_FOLDER = 'trend-drop/kyc';
 const SIGNED_URL_TTL_SECONDS = 15 * 60;
+// Every page becomes a separate review record. More than this is almost never
+// a genuine identity document and would bury a reviewer; reject it instead of
+// silently truncating the remaining pages.
+const MAX_KYC_PDF_PAGES = 10;
 
 const isCloudinaryConfigured = () => Boolean(
   process.env.CLOUDINARY_CLOUD_NAME
@@ -24,7 +28,13 @@ const isCloudinaryConfigured = () => Boolean(
   && process.env.CLOUDINARY_API_SECRET,
 );
 
-const useMockStorage = () => process.env.NODE_ENV === 'test' || !isCloudinaryConfigured();
+// The Playwright harness runs as production with placeholder Cloudinary keys;
+// its explicit E2E_IN_MEMORY flag must never make a real identity upload.
+const useMockStorage = () => (
+  process.env.NODE_ENV === 'test'
+  || process.env.E2E_IN_MEMORY === '1'
+  || !isCloudinaryConfigured()
+);
 
 const extensionFor = (file) => {
   const byMime = {
@@ -147,6 +157,7 @@ const deleteVerificationDocument = async (document) => {
 module.exports = {
   KYC_FOLDER,
   SIGNED_URL_TTL_SECONDS,
+  MAX_KYC_PDF_PAGES,
   isCloudinaryConfigured,
   uploadVerificationDocument,
   signedVerificationDocumentUrl,

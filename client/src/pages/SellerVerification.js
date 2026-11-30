@@ -306,7 +306,8 @@ const SellerVerification = () => {
 
           <h3 style={{ marginBottom: 6 }}>Documents</h3>
           <p style={{ color: 'var(--td-text-tertiary)', marginTop: 0, fontSize: 13 }}>
-            JPEG, PNG, WebP, HEIC or PDF, up to 8 MB each. Files are uploaded to Cloudinary as private assets.
+            JPEG, PNG, WebP, HEIC or PDF, up to 8 MB each. PDFs may have at most{' '}
+            {state?.documents?.maxPdfPages || 10} pages. Files are uploaded to Cloudinary as private assets.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 14 }}>
             {[

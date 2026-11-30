@@ -6,6 +6,7 @@ const SellerVerification = require('../models/SellerVerification');
 const SellerReinstatementRequest = require('../models/SellerReinstatementRequest');
 const { uploadKycDocuments, validateKycDocuments, KYC_FIELD_KINDS } = require('../middleware/kycUpload');
 const {
+  MAX_KYC_PDF_PAGES,
   uploadVerificationDocument,
   deleteVerificationDocument,
 } = require('../services/verificationDocuments');
@@ -81,6 +82,7 @@ router.get('/me', auth, async (req, res) => {
         optional: OPTIONAL_DOCUMENT_KINDS,
         acceptedKinds: KYC_FIELD_KINDS,
         maxFileBytes: 8 * 1024 * 1024,
+        maxPdfPages: MAX_KYC_PDF_PAGES,
         acceptedTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'],
       },
     });
@@ -146,9 +148,20 @@ router.post('/', auth, uploadKycDocuments, validateKycDocuments, async (req, res
         const file = files[kind]?.[0];
         if (!file) continue;
         const stored = await uploadVerificationDocument(file);
+        const pageCount = Math.max(1, Number(stored.pages) || 1);
+        const isPdfDocument = stored.mimeType === 'application/pdf' || stored.format === 'pdf';
+        if (isPdfDocument && pageCount > MAX_KYC_PDF_PAGES) {
+          // The asset is already stored to learn its page count; remove it so a
+          // rejected submission leaves no orphaned identity file.
+          await deleteVerificationDocument(stored);
+          const limitError = new Error(
+            `PDF documents can have at most ${MAX_KYC_PDF_PAGES} pages. This file has ${pageCount}. Split it into smaller PDFs and upload again.`,
+          );
+          limitError.code = 'PDF_TOO_MANY_PAGES';
+          throw limitError;
+        }
         // A multi-page PDF is one stored asset but one reviewable page per
         // record, so a reviewer can open every page through its own signed URL.
-        const pageCount = Math.min(Math.max(1, Number(stored.pages) || 1), 10);
         for (let page = 1; page <= pageCount; page += 1) {
           uploaded.push({ kind, ...stored, page });
         }
@@ -156,6 +169,12 @@ router.post('/', auth, uploadKycDocuments, validateKycDocuments, async (req, res
     } catch (uploadError) {
       // Do not leave orphaned identity files behind if a later upload fails.
       await Promise.all(uploaded.map((doc) => deleteVerificationDocument(doc)));
+      if (uploadError.code === 'PDF_TOO_MANY_PAGES') {
+        return res.status(400).json({
+          code: 'PDF_TOO_MANY_PAGES',
+          message: uploadError.message,
+        });
+      }
       console.error('KYC upload failed:', uploadError.message);
       return res.status(502).json({ message: 'Could not store your documents. Please try again.' });
     }
