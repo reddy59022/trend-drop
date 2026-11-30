@@ -18,6 +18,11 @@ const normalizeBuyerAddress = (address, fallbackName) => ({
 // own origin. A missing address is a trust failure, not something to paper
 // over, so this throws a typed error the checkout routes turn into a clear
 // 409 and a paused closet instead of buying a label from the wrong place.
+/** True when the seller has saved any usable street origin (legacy shapes included). */
+const hasShipFromOrigin = (seller) => Boolean(
+  seller?.shippingAddress?.street1 || seller?.shippingAddress?.street,
+);
+
 const sellerParcelAddress = (seller, fallbackCountry) => {
   const stored = seller?.shippingAddress || {};
   const street1 = stored.street1 || stored.street;
@@ -228,6 +233,7 @@ const purchaseSingleLabel = async ({
 module.exports = {
   TERMINAL_STATUSES,
   normalizeBuyerAddress,
+  hasShipFromOrigin,
   sellerParcelAddress,
   purchaseBatchLabels,
   purchaseSingleLabel,

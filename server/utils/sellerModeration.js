@@ -37,6 +37,7 @@ const hideSellerListings = async (sellerId) => {
  * @returns {Promise<{ status: string, hiddenListings: number }>}
  */
 const flagSellerForShipFrom = async (user, { reason = INVALID_ADDRESS_REASON, detail = '' } = {}) => {
+  if (!user) return { status: 'clear', hiddenListings: 0 };
   // Only an invalid address the seller themselves submitted counts toward the
   // spam threshold. A missing address discovered at checkout must not escalate
   // because a buyer retried three times.

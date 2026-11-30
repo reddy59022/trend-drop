@@ -325,4 +325,97 @@ describe('checkout fails closed on an addressless legacy seller', () => {
     expect(paused.available).toBe(false);
     expect((await User.findById(seller._id)).moderation.status).toBe('suspicious');
   });
+
+  test('guest intent is refused for an addressless seller', async () => {
+    const { user: seller } = await createUser('Guest Addressless Seller');
+    const listing = await createListing(seller._id);
+
+    const res = await request(app)
+      .post('/api/payments/guest-intent')
+      .send({
+        listingId: listing._id.toString(),
+        buyerEmail: `guest_${RUN}@example.com`,
+        shippingAddress: BUYER_ADDRESS,
+        buyerCountry: 'US',
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
+    expect(res.body.clientSecret).toBeUndefined();
+    expect((await Listing.findById(listing._id)).available).toBe(false);
+    expect((await User.findById(seller._id)).moderation.status).toBe('suspicious');
+  });
+
+  test('confirm-batch releases the hold if the origin vanishes after authorization', async () => {
+    const { user: seller } = await createUser('Vanishing Origin Seller', {
+      shippingAddress: GOOD_ADDRESS,
+      onboarding: completeOnboarding(),
+    });
+    const { user: buyer, token: buyerToken } = await createUser('Vanishing Origin Buyer', { shippingAddress: BUYER_ADDRESS });
+    const listing = await createListing(seller._id);
+
+    const intentRes = await request(app)
+      .post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ items: [{ listingId: listing._id.toString(), quantity: 1 }], shippingAddress: BUYER_ADDRESS, buyerCountry: 'US' });
+    expect(intentRes.status).toBe(200);
+
+    await request(app)
+      .post('/api/payments/test-confirm')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentIntentId: intentRes.body.paymentIntentId })
+      .expect(200);
+
+    // Simulate a legacy/racing account whose address is gone by fulfilment.
+    await User.updateOne({ _id: seller._id }, { $set: { shippingAddress: {} } });
+
+    const res = await request(app)
+      .post('/api/payments/confirm-batch')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        paymentIntentId: intentRes.body.paymentIntentId,
+        items: [{ listingId: listing._id.toString(), quantity: 1 }],
+        shippingAddress: BUYER_ADDRESS,
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
+    expect(await Transaction.findOne({ buyer: buyer._id, listing: listing._id })).toBeNull();
+  });
+
+  test('single confirm releases the hold if the origin vanishes after authorization', async () => {
+    const { user: seller } = await createUser('Vanishing Single Seller', {
+      shippingAddress: GOOD_ADDRESS,
+      onboarding: completeOnboarding(),
+    });
+    const { user: buyer, token: buyerToken } = await createUser('Vanishing Single Buyer', { shippingAddress: BUYER_ADDRESS });
+    const listing = await createListing(seller._id);
+
+    const intentRes = await request(app)
+      .post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ items: [{ listingId: listing._id.toString(), quantity: 1 }], shippingAddress: BUYER_ADDRESS, buyerCountry: 'US' });
+    expect(intentRes.status).toBe(200);
+
+    await request(app)
+      .post('/api/payments/test-confirm')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ paymentIntentId: intentRes.body.paymentIntentId })
+      .expect(200);
+
+    await User.updateOne({ _id: seller._id }, { $set: { shippingAddress: {} } });
+
+    const res = await request(app)
+      .post('/api/payments/confirm')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        paymentIntentId: intentRes.body.paymentIntentId,
+        listingId: listing._id.toString(),
+        shippingAddress: BUYER_ADDRESS,
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
+    expect(await Transaction.findOne({ buyer: buyer._id, listing: listing._id })).toBeNull();
+  });
 });

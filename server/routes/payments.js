@@ -49,6 +49,7 @@ const {
 const {
   purchaseBatchLabels,
   purchaseSingleLabel,
+  hasShipFromOrigin,
   sellerParcelAddress,
   compensateFailedLabels,
   refundClosedTransactionLabel,
@@ -267,8 +268,8 @@ router.post('/create-intent', auth, async (req, res) => {
       // Refuse before the buyer authorizes: an item whose seller has no
       // ship-from address can never be fulfilled, and the closet needs to be
       // paused so nobody else tries either.
-      if (!seller?.shippingAddress?.street1 && !seller?.shippingAddress?.street) {
-        if (seller) await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+      if (!hasShipFromOrigin(seller)) {
+        await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
         return res.status(409).json({
           code: 'SELLER_SHIP_FROM_MISSING',
           message: 'This seller has not registered a ship-from address, so the item cannot ship. Their closet has been paused and your card was not charged.',
@@ -547,8 +548,8 @@ router.post('/guest-intent', async (req, res) => {
     const sellerCountry = seller?.country || listing.shipsFrom || 'US';
     const toCountry = (shippingAddress && shippingAddress.country) || buyerCountry || 'US';
 
-    if (!seller?.shippingAddress?.street1 && !seller?.shippingAddress?.street) {
-      if (seller) await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+    if (!hasShipFromOrigin(seller)) {
+      await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
       return res.status(409).json({
         code: 'SELLER_SHIP_FROM_MISSING',
         message: 'This seller has not registered a ship-from address, so the item cannot ship. Their closet has been paused and your card was not charged.',
@@ -813,11 +814,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
       try {
         sellerAddress = sellerParcelAddress(seller, sellerCountry);
       } catch (addressError) {
-        if (addressError.code === 'SELLER_SHIP_FROM_MISSING' && seller) {
-          await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
-        }
+        await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
         return releaseAuthOnFailure(res, 409, {
-          code: addressError.code || 'SELLER_SHIP_FROM_MISSING',
+          code: 'SELLER_SHIP_FROM_MISSING',
           message: addressError.message,
           failedItem: item.listingId,
           retryable: false,
@@ -1704,13 +1703,10 @@ router.post('/confirm', auth, async (req, res) => {
     try {
       sellerAddress = sellerParcelAddress(seller, sellerCountry);
     } catch (addressError) {
-      if (addressError.code === 'SELLER_SHIP_FROM_MISSING' && seller) {
-        await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
-      }
-      if (paymentIntent.status === 'succeeded') await issueRefund(paymentIntentId);
-      else await releaseAuthorization(paymentIntentId);
+      await flagSellerForShipFrom(seller, { reason: MISSING_ADDRESS_REASON });
+      await refundOrReleaseIntent(paymentIntent, paymentIntentId);
       return res.status(409).json({
-        code: addressError.code || 'SELLER_SHIP_FROM_MISSING',
+        code: 'SELLER_SHIP_FROM_MISSING',
         message: addressError.message,
         retryable: false,
       });
