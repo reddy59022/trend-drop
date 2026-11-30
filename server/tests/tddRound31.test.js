@@ -208,4 +208,22 @@ describe('R31-2: buyers can review delivered items, not items still in transit',
     expect(res.status).toBe(201);
     expect(res.body.rating).toBe(5);
   });
+
+  test('R31-2d: concurrent duplicate reviews return 201 then 400, never 500', async () => {
+    await Rating.syncIndexes();
+    const raceListing = await Listing.create({
+      seller: seller._id, title: 'R31 Item Review Race', description: 'race',
+      price: 70, category: 'Men', condition: 'Good', quantity: 5,
+      available: true, sold: false, status: 'active', shipsFrom: 'US',
+      currency: 'USD', weight: 0.5,
+    });
+    await mkTxn(raceListing, 'delivered');
+
+    const [first, second] = await Promise.all([
+      postRating(raceListing._id),
+      postRating(raceListing._id),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([201, 400]);
+    expect(await Rating.countDocuments({ reviewer: buyer._id, listing: raceListing._id })).toBe(1);
+  });
 });

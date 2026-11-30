@@ -41,21 +41,59 @@ router.post('/', auth, async (req, res) => {
     if (senderId !== listingSellerId && targetUserId.toString() !== listingSellerId) {
       return res.status(400).json({ message: 'Recipient must be the listing seller' });
     }
-    let conversation = await Message.findOne({
-      participants: { $all: [req.user._id, targetUserId] },
-      listing: listingId,
-    });
-    const created = !conversation;
-    if (conversation) {
-      conversation.messages.push({ sender: req.user._id, text });
-    } else {
-      conversation = await Message.create({
-        participants: [req.user._id, targetUserId],
+    // Deterministic thread identity. Two simultaneous first messages used to
+    // both miss findOne and create separate conversations, splitting the chat.
+    const threadKey = [String(listingId), [senderId, String(targetUserId)].sort().join(':')].join(':');
+    let conversation = await Message.findOne({ threadKey });
+    let created = false;
+
+    if (!conversation) {
+      // Backwards compatibility: a pre-existing thread has no threadKey yet.
+      conversation = await Message.findOne({
+        participants: { $all: [req.user._id, targetUserId] },
         listing: listingId,
-        messages: [{ sender: req.user._id, text }],
       });
+      if (conversation && !conversation.threadKey) {
+        try {
+          await Message.updateOne(
+            { _id: conversation._id, threadKey: { $in: [null, ''] } },
+            { $set: { threadKey } },
+          );
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          conversation = await Message.findOne({ threadKey });
+        }
+      }
     }
-    await conversation.save();
+
+    if (conversation) {
+      conversation = await Message.findOneAndUpdate(
+        { _id: conversation._id },
+        { $push: { messages: { sender: req.user._id, text } } },
+        { new: true },
+      );
+    } else if (!created) {
+      try {
+        conversation = await Message.create({
+          participants: [req.user._id, targetUserId],
+          listing: listingId,
+          threadKey,
+          messages: [{ sender: req.user._id, text }],
+        });
+        created = true;
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        // Another request won the insert; join its thread instead.
+        conversation = await Message.findOneAndUpdate(
+          { threadKey },
+          { $push: { messages: { sender: req.user._id, text } } },
+          { new: true },
+        );
+      }
+    }
+    if (!conversation) {
+      return res.status(500).json({ message: 'Could not create conversation' });
+    }
     await conversation.populate([
       { path: 'participants', select: 'name avatar' },
       { path: 'listing', select: 'title images price currency' },

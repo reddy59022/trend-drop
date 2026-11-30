@@ -501,4 +501,41 @@ describe('Returns & Refund Management', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('denied');
   });
+
+  test('RET.16 - A buyer-confirmed order can create the return it is offered', async () => {
+    await Transaction.updateOne(
+      { _id: transactionId },
+      { $set: { status: 'buyer_confirmed', 'buyerConfirmed.confirmedAt': new Date() } },
+    );
+    const eligible = await request(app)
+      .get('/api/returns/eligible')
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(eligible.status).toBe(200);
+    expect(eligible.body.eligible.some((row) => String(row.transactionId) === String(transactionId))).toBe(true);
+
+    const created = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    expect(created.status).toBe(201);
+  });
+
+  test('RET.17 - A legacy order with no delivery timestamp still obeys the return window', async () => {
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await Transaction.collection.updateOne(
+      { _id: transactionId },
+      {
+        $set: { status: 'completed', createdAt: thirtyDaysAgo, updatedAt: thirtyDaysAgo },
+        $unset: { 'shipping.actualDelivery': 1, 'buyerConfirmed.confirmedAt': 1 },
+      },
+    );
+
+    const created = await request(app)
+      .post('/api/returns')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    expect(created.status).toBe(400);
+    expect(created.body.message).toMatch(/return window closed/i);
+    expect(await Return.findOne({ transaction: transactionId })).toBeNull();
+  });
 });

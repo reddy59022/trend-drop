@@ -503,7 +503,7 @@ const issueRefund = async (paymentIntentId, amount, currency = 'USD') => {
 };
 
 // Process seller payout – real Stripe Connect if account ID exists, otherwise simulated.
-const processSellerPayout = async (sellerId, amount, currency, payoutMethod) => {
+const processSellerPayout = async (sellerId, amount, currency, payoutMethod, withdrawalId = null) => {
   // Look up seller to see if they have a connected Stripe account ID (custom field `stripeAccountId`)
   const User = require('../models/User');
   const seller = await User.findById(sellerId);
@@ -514,7 +514,13 @@ const processSellerPayout = async (sellerId, amount, currency, payoutMethod) => 
     // passing those through made a real connected-account payout fail after
     // the seller's balance had already been reserved.
     const stripeMethod = payoutMethod === 'instant' ? 'instant' : 'standard';
-    const idempotencyKey = generateIdempotencyKey({ sellerId, amount, currency, payoutMethod: stripeMethod, action: 'transfer' });
+    // Key on the withdrawal, not the amount. Two distinct cash-outs of the same
+    // amount inside Stripe's 24h idempotency window used to reuse one key: the
+    // second returned the first transfer while the route debited the balance
+    // again, so the seller lost money without a second transfer.
+    const idempotencyKey = withdrawalId
+      ? generateIdempotencyKey({ withdrawalId, action: 'transfer' })
+      : generateIdempotencyKey({ sellerId, amount, currency, payoutMethod: stripeMethod, action: 'transfer' });
     // Marketplace funds live on the platform account. A payouts.create call on
     // the CONNECTED account paid from that account's own (usually empty)
     // balance, so every real cash-out failed with insufficient funds even

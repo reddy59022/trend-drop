@@ -17,6 +17,22 @@ const { refundLabelOrQueue } = require('../services/labelRefunds');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 
+// One source of truth for return eligibility. /eligible and POST / used to
+// disagree: an order was offered as returnable but the POST rejected it, and
+// legacy orders without a delivery timestamp bypassed the window entirely.
+const RETURN_WINDOW_DAYS = 3;
+const RETURN_ELIGIBLE_STATUSES = ['delivered', 'completed', 'buyer_confirmed'];
+const returnDeliveryAt = (transaction) => (
+  transaction?.shipping?.actualDelivery
+  || transaction?.buyerConfirmed?.confirmedAt
+  || transaction?.createdAt
+  || null
+);
+const isReturnWindowClosed = (deliveredAt) => Boolean(
+  deliveredAt
+  && new Date(new Date(deliveredAt).getTime() + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000) < new Date()
+);
+
 // Reuse the listing image pipeline (Cloudinary in prod, deterministic mock in test).
 const { uploadListingImages } = (() => {
   const mod = require('./listings');
@@ -57,7 +73,7 @@ router.post('/', auth, (req, res, next) => {
     }
     const existing = await Return.findOne({ transaction: transactionId });
     if (existing) return res.status(400).json({ message: 'Return already exists for this transaction' });
-    if (!['completed', 'delivered'].includes(transaction.status)) {
+    if (!RETURN_ELIGIBLE_STATUSES.includes(transaction.status)) {
       return res.status(400).json({ message: 'Transaction must be completed before returning' });
     }
     if (!isValidTransition(transaction.status, orderStates.RETURN_REQUESTED)) {
@@ -70,11 +86,8 @@ router.post('/', auth, (req, res, next) => {
     // this — the single-item POST must too, or buyers can return items
     // delivered long after the window closed.
     // ============================================================
-    const RETURN_WINDOW_DAYS = 3;
-    const deliveredAt = transaction.shipping?.actualDelivery
-      || transaction.buyerConfirmed?.confirmedAt
-      || null;
-    if (deliveredAt && new Date(new Date(deliveredAt).getTime() + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000) < new Date()) {
+    const deliveredAt = returnDeliveryAt(transaction);
+    if (isReturnWindowClosed(deliveredAt)) {
       return res.status(400).json({
         message: `Return window closed (${RETURN_WINDOW_DAYS} days after delivery)`,
       });
@@ -150,11 +163,10 @@ router.post('/', auth, (req, res, next) => {
 //   4. No return request already exists for the transaction
 router.get('/eligible', auth, async (req, res) => {
   try {
-    const RETURN_WINDOW_DAYS = 3;
     const cutoff = new Date(Date.now() - RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const txns = await Transaction.find({
       buyer: req.user._id,
-      status: { $in: ['delivered', 'completed', 'buyer_confirmed'] },
+      status: { $in: RETURN_ELIGIBLE_STATUSES },
     })
       .populate('listing', 'title images price')
       .populate('seller', 'name')
@@ -165,7 +177,8 @@ router.get('/eligible', auth, async (req, res) => {
     const returnedTxnIds = new Set(existingReturns.map((r) => String(r.transaction)));
 
     // Delivery date: prefer actualDelivery, fall back to buyerConfirmed.at or
-    // updatedAt. A transaction delivered before the cutoff is OUT of window.
+    // the order's creation date. A transaction delivered before the cutoff is
+    // OUT of window.
     const eligible = [];
     const ineligible = [];
     for (const t of txns) {
@@ -173,7 +186,7 @@ router.get('/eligible', auth, async (req, res) => {
         ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: 'Return already requested' });
         continue;
       }
-      const deliveredAt = t.shipping?.actualDelivery || t.buyerConfirmed?.confirmedAt || t.updatedAt || t.createdAt;
+      const deliveredAt = returnDeliveryAt(t);
       if (deliveredAt && new Date(deliveredAt) < cutoff) {
         ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: `Return window closed (${RETURN_WINDOW_DAYS} days after delivery)` });
         continue;

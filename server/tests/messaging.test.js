@@ -670,5 +670,31 @@ describe('Messaging System Tests', () => {
       expect(res.body.messages.length).toBeGreaterThanOrEqual(1);
       expect(res.body.listing.title).toBe('Test Item for Messaging');
     });
+
+    test('8.8 concurrent first messages create one conversation with both messages', async () => {
+      // Production builds model indexes at startup; build it here explicitly so
+      // the unique thread identity is exercised rather than assumed.
+      await Message.syncIndexes();
+      const raceListing = await Listing.create({
+        seller: seller._id, title: 'Concurrent Conversation Item', description: 'Race item',
+        price: 20, category: 'Men', condition: 'Good',
+        status: 'active', available: true, quantity: 1,
+        currency: 'USD', images: ['https://example.com/race.jpg'],
+      });
+      testListingIds.push(raceListing._id);
+
+      const send = (text) => request(app)
+        .post('/api/messages')
+        .set('Authorization', `Bearer ${buyerToken}`)
+        .send({ listingId: raceListing._id.toString(), sellerId: seller._id.toString(), text });
+      const [first, second] = await Promise.all([send('First simultaneous message'), send('Second simultaneous message')]);
+
+      expect([200, 201]).toContain(first.status);
+      expect([200, 201]).toContain(second.status);
+      const threads = await Message.find({ listing: raceListing._id });
+      expect(threads).toHaveLength(1);
+      expect(threads[0].messages).toHaveLength(2);
+      testMessageIds.push(threads[0]._id);
+    });
   });
 });

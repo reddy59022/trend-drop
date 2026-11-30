@@ -63,6 +63,12 @@ router.post('/', auth, async (req, res) => {
     if (error.name === 'ValidationError') {
       return res.status(400).json({ message: error.message });
     }
+    // Two concurrent submits both pass the existence pre-check; the unique
+    // {reviewer, listing} index rejects the loser. That is a duplicate review,
+    // not a server failure.
+    if (error.code === 11000) {
+      return res.status(400).json({ message: 'You have already reviewed this item' });
+    }
     console.error(error);
     res.status(500).json({ message: 'Server error' });
   }

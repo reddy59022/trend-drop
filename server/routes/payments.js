@@ -2356,7 +2356,13 @@ router.post('/payout', auth, async (req, res) => {
     }
     let payout;
     try {
-      payout = await processSellerPayout(user._id, roundedAmount, updatedUser.balance.currency || 'USD', user.payoutMethod.type);
+      payout = await processSellerPayout(
+        user._id,
+        roundedAmount,
+        updatedUser.balance.currency || 'USD',
+        user.payoutMethod.type,
+        crypto.randomUUID(),
+      );
     } catch (payoutErr) {
       // COMPENSATING CREDIT: the balance was already reserved (deducted) but
       // the external transfer failed — give the seller their money back so a

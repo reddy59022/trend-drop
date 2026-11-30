@@ -10,6 +10,12 @@ const messageSchema = new mongoose.Schema({
     ref: 'Listing',
     required: true,
   },
+  // Deterministic identity for "this buyer + this seller + this listing".
+  // A unique index makes concurrent first messages join one thread instead of
+  // creating duplicate conversations.
+  threadKey: {
+    type: String,
+  },
   messages: [{
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     text: { type: String, required: true },
@@ -21,5 +27,6 @@ const messageSchema = new mongoose.Schema({
 messageSchema.index({ participants: 1, updatedAt: -1 });
 messageSchema.index({ 'messages.read': 1 });
 messageSchema.index({ listing: 1 });
+messageSchema.index({ threadKey: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Message', messageSchema);
