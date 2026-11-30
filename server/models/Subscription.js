@@ -9,6 +9,10 @@ const subscriptionSchema = new mongoose.Schema({
   endDate: { type: Date },
   renewalDate: { type: Date },
   price: { type: Number, default: 0 },
+  // Proof of the payment that activated the current period. A subscription
+  // without one is a free plan, never a paid entitlement.
+  paymentIntentId: { type: String, default: null },
+  cancelAtPeriodEnd: { type: Boolean, default: false },
   features: {
     reducedFees: { type: Boolean, default: false },
     prioritySupport: { type: Boolean, default: false },

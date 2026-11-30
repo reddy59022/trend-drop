@@ -100,26 +100,19 @@ test.describe('07 · Reviews, badges, loyalty (production)', () => {
     expect(typeof r.data.points === 'number' && r.data.points >= 0).toBe(true);
   });
 
-  test('loyalty points earn → history', async () => {
+  test('loyalty points are server-awarded, not client-earned', async () => {
     const earn = await api.req('post', '/api/loyalty/earn', {
       token: jordanToken,
-      // /earn is server-authoritative: only canonical reasons (purchase,
-      // referral, review, ...) are accepted — free-text reasons are rejected.
       body: { amount: 10, reason: 'purchase' },
     });
-    expect(earn.status, JSON.stringify(earn.data)).toBe(200);
-    expect(earn.data.points).toBeGreaterThanOrEqual(10);
-    expect(['Silver', 'Gold', 'Platinum']).toContain(earn.data.tier);
+    expect(earn.status, JSON.stringify(earn.data)).toBe(410);
 
     const hist = await api.req('get', '/api/loyalty/history', { token: jordanToken });
     expect(hist.status).toBe(200);
-    const entries = Array.isArray(hist.data) ? hist.data : (hist.data.history || hist.data.pointsHistory || []);
-    expect(entries.length).toBeGreaterThan(0);
   });
 
-  test('loyalty redemption validates point balance', async () => {
+  test('loyalty redemption is closed until checkout can apply it', async () => {
     const r = await api.req('post', '/api/loyalty/redeem', { token: jordanToken, body: { amount: 99999999 } });
-    expect(r.status).toBe(400);
-    expect(r.data.message).toMatch(/insufficient/i);
+    expect(r.status).toBe(410);
   });
 });

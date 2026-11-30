@@ -28,6 +28,7 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
+const Subscription = require('../models/Subscription');
 const { calculatePaymentBreakdown, countryCommissions } = require('../config/payments');
 
 let sellerToken, buyerToken, sellerId, buyerId;
@@ -297,6 +298,38 @@ describe('Batch Checkout: Payment + Order Creation', () => {
 
       // Buyer pays more than item prices (shipping + protection)
       expect(totalBuyerPaid).toBeGreaterThan(30 + 75 + 120);
+    });
+
+    test('paid seller plan lowers the fee recorded on the sale', async () => {
+      const listing = await createListing({ title: 'Batch Test Item Plan Fee', price: 100, quantity: 1, weight: 1 });
+      await Subscription.create({
+        seller: sellerId,
+        tier: 'pro',
+        status: 'active',
+        paymentIntentId: `pi_plan_fee_${Date.now()}`,
+        endDate: new Date(Date.now() + 86400000),
+      });
+
+      try {
+        const pi = mockPaymentIntent('succeeded');
+        const response = await request(app)
+          .post('/api/payments/confirm-batch')
+          .set('Authorization', `Bearer ${buyerToken}`)
+          .send({
+            paymentIntentId: pi.id,
+            items: [{ listingId: listing._id.toString(), quantity: 1 }],
+            shippingAddress,
+          });
+
+        expect(response.status).toBe(201);
+        const txn = await Transaction.findOne({ buyer: buyerId, listing: listing._id });
+        expect(txn).toBeTruthy();
+        expect(txn.paymentBreakdown.platformFeePercent).toBe(5);
+        expect(txn.paymentBreakdown.platformFee).toBe(5);
+        expect(txn.paymentBreakdown.sellerEarnings).toBeGreaterThanOrEqual(95);
+      } finally {
+        await Subscription.deleteMany({ seller: sellerId });
+      }
     });
   });
 

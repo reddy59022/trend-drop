@@ -557,7 +557,7 @@ if (process.env.NODE_ENV === 'production') {
   // It verifies the token (pending user or existing user) and then
   // redirects to the frontend with a success indicator.
   // ============================================================
-  app.get('/verify-email', async (req, res) => {
+  app.get('/verify-email', async (req, res, next) => {
     const token = req.query.token;
     // NOTE: never log verification tokens or user documents (PII / credentials)
     if (!token) {
@@ -565,43 +565,24 @@ if (process.env.NODE_ENV === 'production') {
       // the React VerifyEmail screen explains the missing/invalid link.
       return sendSpa(res);
     }
-    const PendingUser = require('./models/PendingUser');
-    const User = require('./models/User');
 
-    // Try pending user first
-    let pending = await PendingUser.findOne({
-      verificationToken: token,
-      verificationTokenExpires: { $gt: new Date() },
-    });
-    if (pending) {
-      const user = await User.create({
-        name: pending.name,
-        email: pending.email,
-        password: pending.password,
-        avatar: pending.avatar,
-        emailVerified: true,
-        authProvider: 'email',
-        // Feature 1: propagate the country chosen at registration.
-        country: pending.country || 'US',
-      });
-      await PendingUser.deleteOne({ _id: pending._id });
-      return res.redirect(`${process.env.FRONTEND_URL}/login?verified=1`);
+    const { verifyEmailToken, VerificationError } = require('./services/emailVerification');
+    try {
+      // Use the SAME service as /api/auth/verify-email. The old production-only
+      // copy created a user without legal consent records and bypassed the
+      // referral attribution, so the emailed link produced weaker accounts
+      // than the tested API path.
+      await verifyEmailToken(token);
+      const base = (process.env.FRONTEND_URL || '').replace(/\/$/, '');
+      return res.redirect(`${base}/login?verified=1`);
+    } catch (error) {
+      if (error instanceof VerificationError) {
+        // Invalid/expired/suspended: serve the branded SPA so React shows the
+        // styled "Verification Failed" state instead of a bare text error.
+        return sendSpa(res);
+      }
+      return next(error);
     }
-    // Fallback to existing users
-    const user = await User.findOne({
-      verificationToken: token,
-      verificationTokenExpires: { $gt: new Date() },
-    });
-    if (!user) {
-      // Invalid/expired: serve the branded SPA so React shows the styled
-      // "Verification Failed" state instead of a bare text error.
-      return sendSpa(res);
-    }
-    user.emailVerified = true;
-    user.verificationToken = null;
-    user.verificationTokenExpires = null;
-    await user.save();
-    return res.redirect(`${process.env.FRONTEND_URL}/login?verified=1`);
   });
 
   // Serve static files in production (SPA fallback)

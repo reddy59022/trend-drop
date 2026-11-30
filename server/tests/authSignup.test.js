@@ -6,6 +6,8 @@ const app = require('../server');
 const User = require('../models/User');
 const PendingUser = require('../models/PendingUser');
 const Referral = require('../models/Referral');
+const LegalAcceptance = require('../models/LegalAcceptance');
+const { verifyEmailToken } = require('../services/emailVerification');
 
 const RUN = `signup_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const emailFor = (name) => `${name}_${RUN}@example.com`;
@@ -305,5 +307,54 @@ describe('Global signup and verification contract', () => {
       .send({});
     expect(claim.status).toBe(200);
     expect(claim.body.newBalance).toBe(10);
+  });
+
+  test('SG.30 the production email-link service preserves legal consent and referral credit', async () => {
+    const referrer = await User.create({
+      name: 'Email Link Referrer',
+      email: emailFor('emaillink-referrer'),
+      password,
+      emailVerified: true,
+      country: 'US',
+    });
+    const code = `SGLINK${Date.now().toString(36).toUpperCase()}`;
+    const referral = await Referral.create({
+      referrer: referrer._id,
+      code,
+      rewardAmount: 10,
+      status: 'active',
+      expiresAt: new Date(Date.now() + 86400000),
+    });
+    createdReferralIds.push(referral._id);
+
+    const pending = await createPending({
+      country: 'GB',
+      referralCode: code,
+      legalConsent: {
+        termsVersion: '2026-09-18.1',
+        privacyVersion: '2026-09-18.1',
+        acceptedAt: new Date(),
+        ageConfirmed: true,
+      },
+    });
+
+    const result = await verifyEmailToken(pending.verificationToken);
+    expect(result.created).toBe(true);
+    expect(result.user.country).toBe('GB');
+    expect(result.user.legalConsent.termsVersion).toBe('2026-09-18.1');
+    expect(result.user.legalConsent.privacyVersion).toBe('2026-09-18.1');
+    expect(result.user.ageConfirmed).toBe(true);
+    expect(result.user.referralApplied).toBe(true);
+    expect(result.user.balance.available).toBe(10);
+    expect(result.referral.applied).toBe(true);
+
+    const acceptance = await LegalAcceptance.findOne({ user: result.user._id }).lean();
+    expect(acceptance).toBeTruthy();
+    expect(acceptance.country).toBe('GB');
+    expect(acceptance.documents.map((doc) => doc.type).sort()).toEqual(['privacy', 'terms']);
+
+    // The same link must never create a second account or a second reward.
+    await expect(verifyEmailToken(pending.verificationToken)).rejects.toThrow(/Invalid or expired/);
+    expect(await User.countDocuments({ email: pending.email })).toBe(1);
   });
 });

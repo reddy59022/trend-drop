@@ -215,4 +215,42 @@ describe('PC · Legacy confirm-received payout uses the 8% platform commission',
     const count = await Payout.countDocuments({ transaction: txn._id });
     expect(count).toBe(1);
   });
+
+  test('PC.3 confirm-received records the stored discounted commission, not 8%', async () => {
+    const txn = await mkPaidTxnWithoutPayout();
+    txn.paymentBreakdown.platformFeePercent = 5;
+    txn.paymentBreakdown.platformFee = 5;
+    txn.paymentBreakdown.sellerEarnings = 95;
+    await txn.save();
+
+    const res = await request(app)
+      .post('/api/shipping/confirm-received')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ transactionId: txn._id });
+    expect(res.status).toBe(200);
+
+    const payout = await Payout.findOne({ transaction: txn._id });
+    expect(payout.commissionRate).toBe(0.05);
+    expect(payout.commissionAmount).toBe(5);
+    expect(payout.payoutAmount).toBe(95);
+  });
+
+  test('PC.4 process endpoint quotes the stored discounted commission', async () => {
+    const txn = await mkPaidTxnWithoutPayout();
+    txn.status = 'completed';
+    txn.paymentBreakdown.platformFeePercent = 5;
+    txn.paymentBreakdown.platformFee = 5;
+    txn.paymentBreakdown.sellerEarnings = 95;
+    await txn.save();
+
+    const res = await request(app)
+      .post(`/api/payouts/process/${txn._id}`)
+      .set('Authorization', `Bearer ${sellerToken}`)
+      .send({});
+    expect(res.status).toBe(201);
+    expect(res.body.breakdown.commissionRate).toBe('5%');
+    expect(res.body.payout.commissionRate).toBe(0.05);
+    expect(res.body.payout.commissionAmount).toBe(5);
+    expect(res.body.payout.payoutAmount).toBe(95);
+  });
 });

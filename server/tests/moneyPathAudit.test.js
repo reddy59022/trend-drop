@@ -12,13 +12,11 @@
  *   here instead of shipping. It also asserts the audited set is non-empty, so
  *   the guard can never pass vacuously by scanning nothing.
  *
- *   PART 2 — the behavioural hole the audit found. POST /api/loyalty/earn mints
- *   points from a CLIENT-SUPPLIED purchaseAmount with no proof of purchase and
- *   no limit on how many times it may be called, while POST /api/loyalty/redeem
- *   pays out $0.01 per point. Ten calls therefore mint $100 of spendable value
- *   out of nothing, forever, and the tier system (Silver/Gold/Platinum) with
- *   it. Per-event caps already existed; the missing control is a bound on the
- *   rolling window, which these tests pin.
+ *   PART 2 — the behavioural hole the audit found. POST /api/loyalty/earn used
+ *   to mint points from a CLIENT-SUPPLIED purchaseAmount with no proof of
+ *   purchase, and POST /api/loyalty/redeem converted points to a discount.
+ *   Both are closed now; purchase points are awarded only by order settlement.
+ *   These tests pin that no client request can mint or redeem value.
  */
 
 const fs = require('fs');
@@ -120,61 +118,39 @@ describe('MONEY PATH AUDIT — structural guard over client-supplied payment int
   });
 });
 
-describe('MONEY PATH AUDIT — loyalty points cannot be minted without bound', () => {
-  test('a maximum-value purchase event cannot be repeated the same day', async () => {
+describe('MONEY PATH AUDIT — loyalty points are server-awarded only', () => {
+  test('a client-declared purchase cannot mint points', async () => {
     const u = await makeUser('AuditLoy1', `auditloy1_${Date.now()}@test.com`);
 
     const first = await earn(u.token, { reason: 'purchase', purchaseAmount: 10000 });
-    expect(first.status).toBe(200);
-    expect(first.body.points).toBe(10000); // per-event cap honoured
-
-    // Historically this second call ALSO returned 200 with another 10,000
-    // points — repeatable without limit, redeemable at $0.01/point.
-    const second = await earn(u.token, { reason: 'purchase', purchaseAmount: 10000 });
-    expect(second.status).toBe(429);
+    expect(first.status).toBe(410);
 
     const after = await request(app).get('/api/loyalty').set('Authorization', `Bearer ${u.token}`);
-    expect(after.body.points).toBe(10000); // nothing was minted by the rejected call
+    expect(after.body.points).toBe(0);
   });
 
-  test('fixed-value reasons cannot be farmed without bound', async () => {
+  test('fixed-value reasons cannot be farmed, either', async () => {
     const u = await makeUser('AuditLoy2', `auditloy2_${Date.now()}@test.com`);
 
-    let granted = 0;
-    let limited = 0;
-    for (let i = 0; i < 101; i += 1) {
-      const res = await earn(u.token, { reason: 'referral' }); // fixed 100 pts
-      if (res.status === 200) granted += 1;
-      else if (res.status === 429) limited += 1;
-      else throw new Error(`unexpected status ${res.status}: ${JSON.stringify(res.body)}`);
+    for (const reason of ['referral', 'signup', 'review', 'anniversary']) {
+      const res = await earn(u.token, { reason });
+      expect(res.status).toBe(410);
     }
 
-    expect(granted).toBeGreaterThan(0); // legitimate use still works
-    expect(limited).toBeGreaterThan(0); // unbounded farming does not
-    expect(granted).toBe(100); // 100pts x 100 calls = the daily ceiling
-
     const after = await request(app).get('/api/loyalty').set('Authorization', `Bearer ${u.token}`);
-    expect(after.body.points).toBe(10000);
+    expect(after.body.points).toBe(0);
   });
 
-  test('ordinary activity below the daily ceiling is unaffected', async () => {
+  test('redeeming cannot convert unearned points into a discount', async () => {
     const u = await makeUser('AuditLoy3', `auditloy3_${Date.now()}@test.com`);
 
-    const signup = await earn(u.token, { reason: 'signup' }); // 50
-    expect(signup.status).toBe(200);
-    const review = await earn(u.token, { reason: 'review' }); // 10
-    expect(review.status).toBe(200);
-    const purchase = await earn(u.token, { reason: 'purchase', purchaseAmount: 100 }); // 100
-    expect(purchase.status).toBe(200);
+    const res = await request(app)
+      .post('/api/loyalty/redeem')
+      .set('Authorization', `Bearer ${u.token}`)
+      .send({ amount: 100 });
+    expect(res.status).toBe(410);
 
-    expect(purchase.body.points).toBe(160);
-    expect(purchase.body.tier).toBe('Silver');
-  });
-
-  test('purchase reason still derives points server-side, ignoring client `amount`', async () => {
-    const u = await makeUser('AuditLoy4', `auditloy4_${Date.now()}@test.com`);
-    const res = await earn(u.token, { reason: 'purchase', amount: 999999999, purchaseAmount: 30 });
-    expect(res.status).toBe(200);
-    expect(res.body.points).toBe(30);
+    const after = await request(app).get('/api/loyalty').set('Authorization', `Bearer ${u.token}`);
+    expect(after.body.points).toBe(0);
   });
 });

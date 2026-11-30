@@ -71,23 +71,23 @@ const LoyaltyProgram = () => {
           <div>
             <h2 style={{ margin: 0 }}>{loyalty?.tier || 'Silver'} Member</h2>
             <p style={{ margin: 0, color: 'var(--td-text-secondary)' }}>
-              {loyalty?.points || 0} Points Available
+              {loyalty?.points || 0} Lifetime points
             </p>
           </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
           <div>
-            <h4 style={{ marginBottom: 8 }}>Next Tier Benefits</h4>
+            <h4 style={{ marginBottom: 8 }}>How points work</h4>
             <ul style={{ listStyle: 'none', padding: 0 }}>
-              <li>• 5% bonus points on purchases</li>
-              <li>• Free shipping on orders</li>
-              <li>• Early access to sales</li>
+              <li>• 1 point per $1 of item price</li>
+              <li>• Awarded after a purchase completes</li>
+              <li>• Gold at 5,000 · Platinum at 10,000</li>
             </ul>
           </div>
           <div>
-            <h4 style={{ marginBottom: 8 }}>Anniversary Rewards</h4>
-            <p>{loyalty?.anniversaryRewards?.length || 0} rewards earned</p>
+            <h4 style={{ marginBottom: 8 }}>Status</h4>
+            <p>Points are awarded by TrendDrop when an order completes — never by a page request.</p>
           </div>
         </div>
       </div>
@@ -118,7 +118,7 @@ const LoyaltyProgram = () => {
           <div className="glass-card" style={{ padding: 40, gridColumn: '1/-1', textAlign: 'center' }}>
             <FaGift size={64} style={{ opacity: 0.3, marginBottom: 16 }} />
             <h3>No points history yet</h3>
-            <p>Make purchases and referrals to earn loyalty points!</p>
+            <p>Complete a purchase to start earning loyalty points.</p>
           </div>
         )}
       </div>

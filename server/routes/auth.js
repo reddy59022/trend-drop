@@ -10,12 +10,12 @@ const { auth } = require('../middleware/auth');
 const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/email');
 const { getJwtSecret } = require('../config/security');
 const { CURRENT_VERSIONS, requiredConsentTypes } = require('../config/legal');
-const LegalAcceptance = require('../models/LegalAcceptance');
 const { isCountryPolicyPublished } = require('../config/legalRuntime');
 const { currencies } = require('../config/currencies');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
-const { applyReferralCode, normalizeCode } = require('../services/referrals');
+const { normalizeCode } = require('../services/referrals');
+const { verifyEmailToken, VerificationError } = require('../services/emailVerification');
 const {
   validateShipFrom,
   isShipFromBlank,
@@ -270,128 +270,24 @@ router.get('/verify-email', async (req, res) => {
   }
 });
 
-// Shared verification logic used by both POST and GET routes
+// Shared verification response used by both POST and GET routes. The actual
+// account/legal/referral work lives in services/emailVerification so the
+// production email link cannot drift from this tested path.
 async function handleVerification(token, res) {
-  // Hostile-input guard: `token` is matched against a String path, so a
-  // non-string (a JSON object in the body, or ?token[]=1 on the GET route)
-  // makes Mongoose throw a CastError -> 500. One guard here covers both the
-  // POST and GET routes.
-  if (typeof token !== 'string' || !token.trim()) {
-    return res.status(400).json({ message: 'A valid verification token is required' });
-  }
-  // Try pending user first
-  // Atomically claim the pending registration. Without this, two clicks on
-  // the same verification link could both read the pending row and race into
-  // User.create(), producing a 500 for one request and ambiguous account state.
-  const pending = await PendingUser.findOneAndUpdate(
-    {
-      verificationToken: token,
-      verificationTokenExpires: { $gt: new Date() },
-    },
-    {
-      $set: {
-        verificationToken: null,
-        verificationTokenExpires: new Date(0),
-      },
-    },
-    { new: false },
-  );
-  if (pending) {
-    try {
-      const user = await User.create({
-        name: pending.name,
-        email: pending.email,
-        password: pending.password,
-        avatar: pending.avatar,
-        country: pending.country || 'US',
-        legalConsent: {
-          ...(pending.legalConsent || {}),
-          termsVersion: pending.legalConsent?.termsVersion || CURRENT_VERSIONS.terms,
-          privacyVersion: pending.legalConsent?.privacyVersion || CURRENT_VERSIONS.privacy,
-          acceptedAt: pending.legalConsent?.acceptedAt || new Date(),
-          country: pending.country || 'US',
-        },
-        ageConfirmed: pending.legalConsent?.ageConfirmed === true,
-        emailVerified: true,
-        authProvider: 'email',
-      });
-      await PendingUser.deleteOne({ _id: pending._id });
-      await LegalAcceptance.create({
-        user: user._id,
-        country: pending.country || 'US',
-        documents: [
-          { type: 'terms', version: pending.legalConsent?.termsVersion || CURRENT_VERSIONS.terms },
-          { type: 'privacy', version: pending.legalConsent?.privacyVersion || CURRENT_VERSIONS.privacy },
-        ],
-        purpose: 'account',
-        acceptedAt: pending.legalConsent?.acceptedAt || new Date(),
-        ipHash: '',
-        userAgent: '',
-      });
-      let verifiedUser = user;
-      let referral = null;
-      if (pending.referralCode) {
-        try {
-          const result = await applyReferralCode({
-            userId: user._id,
-            code: pending.referralCode,
-          });
-          referral = {
-            applied: true,
-            rewardAmount: result.rewardAmount,
-            currency: result.currency,
-          };
-          // The referral helper credits a separate document, so return the
-          // persisted balance instead of the pre-credit snapshot.
-          verifiedUser = await User.findById(user._id) || user;
-        } catch (referralError) {
-          // An expired, unknown, or already-used code applies to nobody; it
-          // must not invalidate an otherwise legitimate account.
-          referral = { applied: false };
-        }
-      }
-      const jwtToken = generateToken(verifiedUser);
-      return res.json({
-        message: 'Email verified successfully! You can now login.',
-        ...userResponse(verifiedUser, jwtToken),
-        ...(referral ? { referral } : {}),
-      });
-    } catch (error) {
-      // Restore the claim if account creation failed for a transient reason;
-      // the user can safely retry verification instead of losing registration.
-      await PendingUser.updateOne(
-        { _id: pending._id },
-        {
-          $set: {
-            verificationToken: token,
-            verificationTokenExpires: pending.verificationTokenExpires,
-            expiresAt: pending.expiresAt,
-          },
-        },
-      );
-      throw error;
+  try {
+    const result = await verifyEmailToken(token);
+    const jwtToken = generateToken(result.user);
+    return res.json({
+      message: 'Email verified successfully! You can now login.',
+      ...userResponse(result.user, jwtToken),
+      ...(result.referral ? { referral: result.referral } : {}),
+    });
+  } catch (error) {
+    if (error instanceof VerificationError) {
+      return res.status(error.status).json({ message: error.message });
     }
+    throw error;
   }
-  // Fallback to existing users
-  const user = await User.findOne({
-    verificationToken: token,
-    verificationTokenExpires: { $gt: new Date() },
-  });
-  if (!user) {
-    return res.status(400).json({ message: 'Invalid or expired verification token' });
-  }
-  if (isSuspendedRole(user.role)) {
-    return res.status(403).json({ message: `Account suspended. Contact ${CONTACT_EMAIL}.` });
-  }
-  user.emailVerified = true;
-  user.verificationToken = null;
-  user.verificationTokenExpires = null;
-  await user.save();
-  const jwtToken = generateToken(user);
-  return res.json({
-    message: 'Email verified successfully! You can now login.',
-    ...userResponse(user, jwtToken),
-  });
 }
 
 // ============================================================

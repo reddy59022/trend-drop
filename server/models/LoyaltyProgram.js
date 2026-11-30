@@ -8,6 +8,9 @@ const loyaltySchema = new mongoose.Schema({
     amount: { type: Number, required: true },
     reason: { type: String, required: true }, // purchase, referral, anniversary, etc.
     listing: { type: mongoose.Schema.Types.ObjectId, ref: 'Listing' },
+    // The sale that granted purchase points. Awards are keyed by transaction
+    // so a retried settlement cannot grant the same purchase twice.
+    transaction: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction' },
     createdAt: { type: Date, default: Date.now }
   }],
   anniversaryRewards: [{

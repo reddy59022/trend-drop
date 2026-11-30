@@ -57,6 +57,7 @@ const {
 } = require('../services/shippingPurchase');
 const { deleteTransactionsWithNotifications } = require('../utils/transactionNotifications');
 const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
+const { sellerPlatformFeePercent } = require('../services/subscriptionEntitlements');
 
 // Flat per-sale boost fee: price × tier.feePercent / 100
 // Charged ONLY upon successful sale (never upfront)
@@ -79,7 +80,10 @@ const batchLineMath = (plan) => {
     ? calculatePaymentBreakdown(
       discountedUnitPrice, plan.sellerCountry, plan.toCountry,
       plan.combinedWeight || listing.weight || 0.5, 1,
-      { freeShipping: !!listing.shipping?.freeShipping },
+      {
+        freeShipping: !!listing.shipping?.freeShipping,
+        platformFeePercent: plan.platformFeePercent,
+      },
     )
     : breakdown;
   // Fees are capped by what the line actually sold for (see
@@ -698,6 +702,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
 
     // ========== PHASE 1: Validate + Build (NO DB WRITES) ==========
     const orderPlans = [];
+    const sellerFeeCache = new Map();
 
     for (const item of items) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -737,6 +742,13 @@ router.post('/confirm-batch', auth, async (req, res) => {
       const seller = await User.findById(listing.seller);
       const sellerCountry = listing.shipsFrom || seller?.country || 'US';
       const toCountry = shippingAddress?.country || req.user.country || 'US';
+      let platformFeePercent;
+      if (seller?._id && sellerFeeCache.has(String(seller._id))) {
+        platformFeePercent = sellerFeeCache.get(String(seller._id));
+      } else if (seller?._id) {
+        platformFeePercent = await sellerPlatformFeePercent(seller._id);
+        sellerFeeCache.set(String(seller._id), platformFeePercent);
+      }
 
       // Feature 2 — international-shipping gate (defense-in-depth parity with
       // create-intent): re-validate cross-border shipping BEFORE any DB writes,
@@ -797,7 +809,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
       const combinedWeight = Math.round(((listing.weight || 0.5) * qty) * 1000) / 1000;
       const breakdown = calculatePaymentBreakdown(
         salePrice, sellerCountry, toCountry, combinedWeight, 1,
-        { freeShipping: !!listing.shipping?.freeShipping },
+        { freeShipping: !!listing.shipping?.freeShipping, platformFeePercent },
       );
 
       const itemSubtotal = Math.round(salePrice * qty * 100) / 100;
@@ -825,6 +837,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
 
       orderPlans.push({
         listing, seller, sellerCountry, toCountry, salePrice, breakdown,
+        platformFeePercent,
         sellerAddress,
         offer, isNegotiated, combinedWeight,
         qty, itemSubtotal, platformFeeTotal, protectionTotal,
@@ -1105,7 +1118,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
           tax: 0,
           totalPaid: Math.round((plan.totalPaidTotal - discountAmount) * 100) / 100,
           platformFee: platformFeeTotal,
-          platformFeePercent: breakdown.seller.platformFeePercent,
+          platformFeePercent: discountedBreakdown.seller.platformFeePercent,
           // Postage belongs to the platform: the seller is paid only for the
           // item. The buyer still sees the shipping charge on the receipt.
           shippingPayout: 0,

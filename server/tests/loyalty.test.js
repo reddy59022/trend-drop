@@ -47,13 +47,14 @@ describe('v57.0 Customer Loyalty Program', () => {
     expect(res.body.tier).toBeDefined();
   });
 
-  test('v57.3 - Should earn points', async () => {
+  test('v57.3 - Client cannot mint points', async () => {
     const res = await request(app)
       .post('/api/loyalty/earn')
       .set('Authorization', `Bearer ${userToken}`)
       .send({ amount: 100, reason: 'purchase' });
-    expect(res.status).toBe(200);
-    expect(res.body.points).toBeGreaterThan(0);
+    expect(res.status).toBe(410);
+    const status = await request(app).get('/api/loyalty').set('Authorization', `Bearer ${userToken}`);
+    expect(status.body.points).toBe(0);
   });
 
   test('v57.4 - Should get points history', async () => {
@@ -64,7 +65,7 @@ describe('v57.0 Customer Loyalty Program', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
-  test('v57.5 - redeeming below a tier threshold recalculates the tier', async () => {
+  test('v57.5 - redemption is closed until it can be applied to a checkout', async () => {
     await LoyaltyProgram.deleteOne({ user: user._id });
     await LoyaltyProgram.create({ user: user._id, points: 5000, tier: 'Gold', pointsHistory: [] });
     const res = await request(app)
@@ -72,14 +73,13 @@ describe('v57.0 Customer Loyalty Program', () => {
       .set('Authorization', `Bearer ${userToken}`)
       .send({ amount: 1 });
 
-    expect(res.status).toBe(200);
-    expect(res.body.points).toBe(4999);
-    expect(res.body.tier).toBe('Silver');
+    expect(res.status).toBe(410);
     const loyalty = await LoyaltyProgram.findOne({ user: user._id });
-    expect(loyalty.tier).toBe('Silver');
+    expect(loyalty.points).toBe(5000);
+    expect(loyalty.tier).toBe('Gold');
   });
 
-  test('v57.6 - concurrent earns cannot exceed the daily points ceiling', async () => {
+  test('v57.6 - concurrent client earns mint nothing', async () => {
     await LoyaltyProgram.deleteMany({ user: user._id });
     const responses = await Promise.all(
       Array.from({ length: 2 }, () => request(app)
@@ -88,9 +88,8 @@ describe('v57.0 Customer Loyalty Program', () => {
         .send({ purchaseAmount: 10000, reason: 'purchase' }))
     );
 
-    expect(responses.filter((res) => res.status === 200)).toHaveLength(1);
-    expect(responses.filter((res) => res.status === 429)).toHaveLength(1);
+    expect(responses.every((res) => res.status === 410)).toBe(true);
     const loyalty = await LoyaltyProgram.findOne({ user: user._id });
-    expect(loyalty.points).toBeLessThanOrEqual(10000);
+    expect(loyalty).toBeNull();
   });
 });

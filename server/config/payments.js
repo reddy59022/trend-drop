@@ -113,7 +113,13 @@ const calculatePaymentBreakdown = (itemPrice, fromCountry, toCountry, weightKg =
     ? { ...calculatedShipping, cost: 0, freeShipping: true, breakdown: { ...(calculatedShipping.breakdown || {}), total: 0 } }
     : calculatedShipping;
   const shippingCost = shippingResult.cost;
-  const platformFeePercent = sellerCommission.platformFee;
+  // Paid seller plans can carry a negotiated platform rate. The rate is
+  // resolved by the caller (never trusted from the browser) and applied here
+  // so authorization, capture and payout all use the same cents.
+  const requestedPercent = Number(options.platformFeePercent);
+  const platformFeePercent = Number.isFinite(requestedPercent) && requestedPercent >= 0 && requestedPercent <= 100
+    ? requestedPercent
+    : sellerCommission.platformFee;
   const buyerProtectionPercent = buyerCommission.buyerProtection;
   const platformFee = roundMoney(itemPrice * (platformFeePercent / 100));
   const buyerProtectionFee = roundMoney(itemPrice * (buyerProtectionPercent / 100));

@@ -125,23 +125,21 @@ describe('ZD8 — auction bids must be integers', () => {
   });
 });
 
-describe('ZD9 — loyalty earn is server-authoritative, redeem is validated', () => {
-  test('earn ignores client-supplied amount: referral grants fixed 100 pts', async () => {
+describe('ZD9 — loyalty earn is closed and redeem cannot mint value', () => {
+  test('client referral earn cannot mint points', async () => {
     const u = await makeUser('ZDLoyR1', `zdloyr1_${Date.now()}@test.com`);
     const r = await request(app).post('/api/loyalty/earn')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 999999, purchaseAmount: 999999, reason: 'referral' });
-    expect(r.status).toBe(200);
-    expect(r.body.points).toBe(100);
+    expect(r.status).toBe(410);
   });
 
-  test('earn purchase derives from purchaseAmount, capped per event', async () => {
+  test('client purchase earn cannot mint points', async () => {
     const u = await makeUser('ZDLoyR2', `zdloyr2_${Date.now()}@test.com`);
     const r = await request(app).post('/api/loyalty/earn')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 999999999, purchaseAmount: 250, reason: 'purchase' });
-    expect(r.status).toBe(200);
-    expect(r.body.points).toBe(250);
+    expect(r.status).toBe(410);
   });
 
   test('redeem rejects non-positive amounts', async () => {
@@ -152,27 +150,24 @@ describe('ZD9 — loyalty earn is server-authoritative, redeem is validated', ()
     expect(r.status).toBe(400);
   });
 
-  test('redeem rejects more than the balance', async () => {
+  test('redeem is closed even when the balance would cover it', async () => {
     const u = await makeUser('ZDLoyR4', `zdloyr4_${Date.now()}@test.com`);
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 50 });
-    expect(r.status).toBe(400);
+    expect(r.status).toBe(410);
   });
 
-  test('earn then redeem full balance works (regression guard)', async () => {
+  test('earn then redeem cannot create a discount', async () => {
     const u = await makeUser('ZDLoyR5', `zdloyr5_${Date.now()}@test.com`);
     const e = await request(app).post('/api/loyalty/earn')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ purchaseAmount: 200, reason: 'purchase' });
-    expect(e.status).toBe(200);
-    expect(e.body.points).toBe(200);
+    expect(e.status).toBe(410);
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 200 });
-    expect(r.status).toBe(200);
-    expect(r.body.discount).toBeCloseTo(2.0);
-    expect(r.body.points).toBe(0);
+    expect(r.status).toBe(410);
   });
 });
 

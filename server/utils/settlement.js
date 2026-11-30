@@ -18,6 +18,7 @@ const User = require('../models/User');
 const Payout = require('../models/Payout');
 const { releaseSellerEarnings, settlementAlreadyApplied, round2, sellerSaleTotal } = require('./balances');
 const { timeWindows } = require('../config/orderLifecycle');
+const { awardPurchasePoints } = require('../services/loyaltyAwards');
 
 /**
  * Credit a transaction's seller earnings (minus the rolling reserve) to their
@@ -38,6 +39,16 @@ const releaseSellerSettlement = async (txn, { now = Date.now(), message = null }
     // Never finalize a paid sale without a seller ledger to credit: leave the
     // caller's state untouched so finance can repair the account and retry.
     return { paid: false, reason: 'seller_missing' };
+  }
+
+  // Buyer loyalty is earned by the completed purchase, never by a client
+  // request. The transaction id makes this safe on settlement retries.
+  try {
+    await awardPurchasePoints(txn);
+  } catch (error) {
+    // Loyalty must never block a seller's settlement; the next retry can still
+    // award because the ledger entry is idempotent.
+    console.error('Loyalty award error:', error.message);
   }
 
   const sellerEarnings = round2(txn.paymentBreakdown?.sellerEarnings || 0);

@@ -281,7 +281,7 @@ describe('ZD9 — loyalty redeem guards (no negative or over-balance redemption)
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: 999999 });
-    expect(r.status).toBe(400);
+    expect(r.status).toBe(410);
   });
 });
 
@@ -359,13 +359,13 @@ describe('ZD13 — admin cannot demote themselves (lockout guard)', () => {
 });
 
 describe('ZD14 — no second spend of the same loyalty points (redeem validation)', () => {
-  test('negative redeem mints points instead of spending them', async () => {
+  test('a closed earn cannot seed points and negative redeem is rejected', async () => {
     const u = await makeUser('ZDLoyR1', `zdloyr1_${Date.now()}@test.com`);
     const earn = await request(app).post('/api/loyalty/earn')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ reason: 'signup' });
-    expect(earn.status).toBe(200);
-    const before = earn.body.points;
+    expect(earn.status).toBe(410);
+    const before = 0;
     const r = await request(app).post('/api/loyalty/redeem')
       .set('Authorization', 'Bearer ' + u.token)
       .send({ amount: -100 });

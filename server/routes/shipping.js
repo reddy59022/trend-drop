@@ -1111,7 +1111,13 @@ router.post('/confirm-received', auth, async (req, res) => {
         // inflated the pending Payout record by those pass-throughs and made
         // the dashboard report money the seller never earned.
         const salePrice = transaction.paymentBreakdown?.subtotal || transaction.itemPrice || 0;
-        const commissionRate = 0.08; // platform commission
+        // Quote the rate actually charged at checkout. Sales from a discounted
+        // plan store their own platformFeePercent; hardcoding 8% here made the
+        // payout record contradict the money the seller received.
+        const storedPercent = Number(transaction.paymentBreakdown?.platformFeePercent);
+        const commissionRate = Number.isFinite(storedPercent) && storedPercent >= 0 && storedPercent <= 100
+          ? storedPercent / 100
+          : 0.08;
         const storedCommission = transaction.paymentBreakdown?.platformFee;
         const commissionAmount = typeof storedCommission === 'number' && Number.isFinite(storedCommission)
           ? storedCommission

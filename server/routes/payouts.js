@@ -7,9 +7,19 @@ const User = require('../models/User');
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 const { currencies } = require('../config/currencies');
+const { sellerPlatformFeePercent } = require('../services/subscriptionEntitlements');
 
 // Platform commission is 8% of item price (matching payments.js countryCommissions)
 const COMMISSION_RATE = 0.08;
+
+// The checkout stores the exact rate it charged on the transaction. Payout
+// records must quote that stored rate, not assume today's 8%: discounted or
+// legacy sales would otherwise report the wrong platform cut to the seller.
+const commissionRateFor = (transaction) => {
+  const percent = Number(transaction?.paymentBreakdown?.platformFeePercent);
+  if (Number.isFinite(percent) && percent >= 0 && percent <= 100) return percent / 100;
+  return COMMISSION_RATE;
+};
 
 // GLOBAL CURRENCY STANDARD: payouts and transactions are each denominated in
 // their own currency, so aggregates must normalize to USD (the client's base
@@ -258,9 +268,10 @@ router.get('/dashboard', auth, async (req, res) => {
       userAvailable, userTotalPaidOut, userTotalEarned, lifetimeCompleted: totalEarnings,
     });
 
+    const commissionPercent = await sellerPlatformFeePercent(sellerId);
     res.json({
-      commissionRate: COMMISSION_RATE,
-      commissionPercent: COMMISSION_RATE * 100,
+      commissionRate: commissionPercent / 100,
+      commissionPercent,
       totalSales,
       totalSalesCount,
       totalCommission,
@@ -323,13 +334,14 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       const commissionAmount = transaction.paymentBreakdown?.platformFee
         ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
       const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+      const commissionRate = commissionRateFor(transaction);
       await existingPayout.populate(['listing', 'transaction']).catch(() => {});
       return res.json({
         message: 'Payout already processed',
         payout: existingPayout,
         breakdown: {
           salePrice,
-          commissionRate: `${COMMISSION_RATE * 100}%`,
+          commissionRate: `${round2(commissionRate * 100)}%`,
           commissionAmount,
           payoutAmount,
         },
@@ -347,6 +359,7 @@ router.post('/process/:transactionId', auth, async (req, res) => {
     const commissionAmount = transaction.paymentBreakdown?.platformFee
       ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
     const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+    const commissionRate = commissionRateFor(transaction);
 
     let payout;
     try {
@@ -355,7 +368,7 @@ router.post('/process/:transactionId', auth, async (req, res) => {
         transaction: transaction._id,
         listing: transaction.listing._id,
         salePrice,
-        commissionRate: COMMISSION_RATE,
+        commissionRate,
         commissionAmount,
         payoutAmount,
         status: 'completed',
@@ -382,7 +395,7 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       payout,
       breakdown: {
         salePrice,
-        commissionRate: `${COMMISSION_RATE * 100}%`,
+        commissionRate: `${round2(commissionRate * 100)}%`,
         commissionAmount,
         payoutAmount,
       },
@@ -438,6 +451,7 @@ router.post('/auto-create', auth, async (req, res) => {
     const commissionAmount = transaction.paymentBreakdown?.platformFee
       ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
     const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+    const commissionRate = commissionRateFor(transaction);
 
     let payout;
     try {
@@ -446,7 +460,7 @@ router.post('/auto-create', auth, async (req, res) => {
         transaction: transaction._id,
         listing: transaction.listing._id,
         salePrice,
-        commissionRate: COMMISSION_RATE,
+        commissionRate,
         commissionAmount,
         payoutAmount,
         status: 'pending',
@@ -510,12 +524,13 @@ router.get('/balance', auth, async (req, res) => {
       userAvailable, userTotalPaidOut, userTotalEarned, lifetimeCompleted,
     });
 
+    const commissionPercent = await sellerPlatformFeePercent(req.user._id);
     res.json({
       availableBalance,
       totalEarned: round2(lifetimeCompleted),
       totalCommissionPaid: round2(totalCommissionPaid),
-      commissionRate: COMMISSION_RATE,
-      commissionPercent: COMMISSION_RATE * 100,
+      commissionRate: commissionPercent / 100,
+      commissionPercent,
     });
   } catch (error) {
     console.error(error);

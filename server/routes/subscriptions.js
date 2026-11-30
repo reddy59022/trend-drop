@@ -2,114 +2,282 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Subscription = require('../models/Subscription');
+const SubscriptionPayment = require('../models/SubscriptionPayment');
+const { PLATFORM_FEE_PERCENT } = require('../services/subscriptionEntitlements');
+const {
+  authorizePaymentIntent,
+  capturePaymentIntent,
+  findPaymentIntent,
+  verifyIntentAmount,
+} = require('../config/payments');
 
 // GET /api/subscriptions/plans - Get available subscription plans
 const MONTHLY_PRICES = { basic: 9.99, pro: 29.99, enterprise: 99.99 };
 const annualPriceFor = (tier) => Math.round(MONTHLY_PRICES[tier] * 12 * 0.8 * 100) / 100;
 const priceFor = (tier, billingCycle) => billingCycle === 'annual' ? annualPriceFor(tier) : MONTHLY_PRICES[tier];
+const PAID_TIERS = ['basic', 'pro', 'enterprise'];
+const BILLING_CYCLES = ['monthly', 'annual'];
 
 router.get('/plans', async (req, res) => {
   try {
     res.json([
-      { id: 'free', name: 'Free', price: 0, annualPrice: 0, features: { analyticsAccess: false, reducedFees: false } },
-      { id: 'basic', name: 'Basic', price: MONTHLY_PRICES.basic, annualPrice: annualPriceFor('basic'), features: { reducedFees: true, analyticsAccess: true, prioritySupport: false } },
-      { id: 'pro', name: 'Pro', price: MONTHLY_PRICES.pro, annualPrice: annualPriceFor('pro'), features: { reducedFees: true, analyticsAccess: true, prioritySupport: true, enhancedPromotions: true } },
-      { id: 'enterprise', name: 'Enterprise', price: MONTHLY_PRICES.enterprise, annualPrice: annualPriceFor('enterprise'), features: { reducedFees: true, analyticsAccess: true, prioritySupport: true, enhancedPromotions: true, customDomain: true } },
+      { id: 'free', name: 'Free', price: 0, annualPrice: 0, platformFeePercent: PLATFORM_FEE_PERCENT.free, features: { reducedFees: false } },
+      { id: 'basic', name: 'Basic', price: MONTHLY_PRICES.basic, annualPrice: annualPriceFor('basic'), platformFeePercent: PLATFORM_FEE_PERCENT.basic, features: { reducedFees: true } },
+      { id: 'pro', name: 'Pro', price: MONTHLY_PRICES.pro, annualPrice: annualPriceFor('pro'), platformFeePercent: PLATFORM_FEE_PERCENT.pro, features: { reducedFees: true } },
+      { id: 'enterprise', name: 'Enterprise', price: MONTHLY_PRICES.enterprise, annualPrice: annualPriceFor('enterprise'), platformFeePercent: PLATFORM_FEE_PERCENT.enterprise, features: { reducedFees: true } },
     ]);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch plans' });
   }
 });
 
+function getFeatures(tier) {
+  return {
+    reducedFees: tier !== 'free',
+    // Only advertise benefits the checkout/payout code actually enforces.
+    prioritySupport: false,
+    enhancedPromotions: false,
+    analyticsAccess: false,
+    customDomain: false,
+  };
+}
+
+function freeSubscription(seller) {
+  return {
+    seller,
+    tier: 'free',
+    status: 'active',
+    billingCycle: 'monthly',
+    price: 0,
+    paymentIntentId: null,
+    cancelAtPeriodEnd: false,
+    features: getFeatures('free'),
+  };
+}
+
+/**
+ * The one active subscription for a seller.
+ *
+ * A paid period ends at endDate even if no cancellation arrived. Expired paid
+ * records are closed and a free plan is returned, so stale rows can never keep
+ * granting paid features forever.
+ */
+async function currentSubscription(sellerId) {
+  let subscription = await Subscription.findOne({ seller: sellerId, status: 'active' })
+    .sort({ updatedAt: -1 });
+
+  if (subscription && subscription.tier !== 'free' && subscription.endDate
+      && new Date(subscription.endDate).getTime() <= Date.now()) {
+    subscription.status = 'expired';
+    await subscription.save();
+    subscription = null;
+  }
+
+  if (!subscription) {
+    subscription = await Subscription.create(freeSubscription(sellerId));
+  }
+
+  return subscription;
+}
+
 // GET /api/subscriptions - Get user's subscription
 router.get('/', auth, async (req, res) => {
   try {
-    let subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' });
-    
-    if (!subscription) {
-      subscription = await Subscription.create({
-        seller: req.user._id,
-        tier: 'free',
-        features: { analyticsAccess: false, reducedFees: false },
-      });
-    }
-    
-    res.json(subscription);
+    res.json(await currentSubscription(req.user._id));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch subscription' });
   }
 });
 
-// POST /api/subscriptions/subscribe - Subscribe to a plan
+// POST /api/subscriptions/subscribe - Legacy self-activation is closed.
+// A paid tier may only be activated by a settled payment in /confirm.
 router.post('/subscribe', auth, async (req, res) => {
+  return res.status(402).json({
+    message: 'Payment is required. Start checkout with /api/subscriptions/checkout.',
+  });
+});
+
+// POST /api/subscriptions/checkout - Authorize one prepaid billing period.
+router.post('/checkout', auth, async (req, res) => {
   try {
-    const { tier, billingCycle = 'monthly' } = req.body;
-    
-    if (!['basic', 'pro', 'enterprise'].includes(tier)) {
+    const { tier, billingCycle = 'monthly' } = req.body || {};
+
+    if (!PAID_TIERS.includes(tier)) {
       return res.status(400).json({ message: 'Invalid tier' });
     }
-    if (!['monthly', 'annual'].includes(billingCycle)) {
+    if (!BILLING_CYCLES.includes(billingCycle)) {
       return res.status(400).json({ message: 'billingCycle must be monthly or annual' });
     }
 
-    // Derive every entitlement and price from the selected tier on EVERY
-    // change. Updating only tier/billingCycle left an existing subscription's
-    // old price/features behind (for example, an Enterprise subscription could
-    // still cost $0 and retain Free entitlements).
-    const planPrice = priceFor(tier, billingCycle);
-    const features = getFeatures(tier);
-    let subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' });
-    
-    if (subscription) {
-      subscription.tier = tier;
-      subscription.billingCycle = billingCycle;
-      subscription.price = planPrice;
-      subscription.features = features;
-    } else {
-      subscription = await Subscription.create({
-        seller: req.user._id,
-        tier,
-        billingCycle,
-        price: planPrice,
-        features,
-      });
+    const active = await currentSubscription(req.user._id);
+    if (active.tier === tier && active.paymentIntentId && active.endDate
+        && new Date(active.endDate).getTime() > Date.now()) {
+      return res.status(400).json({ message: 'This plan is already active' });
     }
-    
-    await subscription.save();
-    
-    res.json(subscription);
+
+    const amount = priceFor(tier, billingCycle);
+    const intent = await authorizePaymentIntent(amount, 'USD', {
+      type: 'subscription',
+      sellerId: String(req.user._id),
+      tier,
+      billingCycle,
+      amount: String(amount),
+    });
+
+    return res.json({
+      clientSecret: intent.client_secret,
+      paymentIntentId: intent.id,
+      amount,
+      currency: 'USD',
+      tier,
+      billingCycle,
+    });
   } catch (error) {
-    res.status(500).json({ message: 'Failed to subscribe' });
+    if (error.code === 'PAYMENTS_NOT_CONFIGURED') {
+      return res.status(503).json({ message: 'Payment processing is not configured' });
+    }
+    res.status(500).json({ message: 'Failed to start subscription checkout' });
   }
 });
 
-// POST /api/subscriptions/cancel - Cancel subscription
+// POST /api/subscriptions/confirm - Capture the payment and activate the plan.
+router.post('/confirm', auth, async (req, res) => {
+  let paymentRecord = null;
+  try {
+    const { paymentIntentId } = req.body || {};
+    if (typeof paymentIntentId !== 'string' || !paymentIntentId.trim()) {
+      return res.status(400).json({ message: 'paymentIntentId is required' });
+    }
+
+    const intent = await findPaymentIntent(paymentIntentId);
+    if (!intent) {
+      return res.status(404).json({ message: 'Payment not found' });
+    }
+    const metadata = intent.metadata || {};
+    if (metadata.type !== 'subscription'
+        || String(metadata.sellerId) !== String(req.user._id)) {
+      return res.status(403).json({ message: 'Payment does not belong to this subscription' });
+    }
+
+    const { tier, billingCycle } = metadata;
+    if (!PAID_TIERS.includes(tier) || !BILLING_CYCLES.includes(billingCycle)) {
+      return res.status(400).json({ message: 'Payment plan is invalid' });
+    }
+
+    const expectedCents = Math.round(priceFor(tier, billingCycle) * 100);
+    const amountCheck = verifyIntentAmount(intent, expectedCents);
+    if (!amountCheck.ok || Math.round(Number(intent.amount)) !== expectedCents) {
+      return res.status(400).json({ message: 'Payment amount does not match the selected plan' });
+    }
+
+    // Fast, deterministic replay guard. The unique index below it is the
+    // concurrency backstop; this check also prevents a second capture attempt
+    // on a charge that has already activated a period.
+    if (await SubscriptionPayment.exists({ paymentIntentId })) {
+      return res.status(409).json({ message: 'This payment was already used for a subscription' });
+    }
+
+    if (!['requires_capture', 'succeeded'].includes(intent.status)) {
+      return res.status(400).json({ message: 'Payment has not been confirmed' });
+    }
+
+    if (intent.status === 'requires_capture') {
+      const captured = await capturePaymentIntent(paymentIntentId);
+      if (captured?.status !== 'succeeded') {
+        return res.status(400).json({ message: 'Payment could not be captured' });
+      }
+    }
+
+    // Unique paymentIntentId is the replay guard: the same charge can never
+    // activate two subscription periods.
+    paymentRecord = await SubscriptionPayment.create({
+      user: req.user._id,
+      paymentIntentId,
+      tier,
+      billingCycle,
+      amount: expectedCents / 100,
+      currency: 'USD',
+    });
+
+    const startDate = new Date();
+    const endDate = new Date(startDate);
+    if (billingCycle === 'annual') endDate.setFullYear(endDate.getFullYear() + 1);
+    else endDate.setMonth(endDate.getMonth() + 1);
+
+    let subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' })
+      .sort({ updatedAt: -1 });
+    const fields = {
+      tier,
+      billingCycle,
+      price: expectedCents / 100,
+      features: getFeatures(tier),
+      status: 'active',
+      paymentIntentId,
+      startDate,
+      endDate,
+      renewalDate: endDate,
+      cancelAtPeriodEnd: false,
+    };
+
+    if (subscription) {
+      Object.assign(subscription, fields);
+      await subscription.save();
+    } else {
+      subscription = await Subscription.create({ seller: req.user._id, ...fields });
+    }
+
+    paymentRecord.subscription = subscription._id;
+    await paymentRecord.save();
+
+    return res.json({ subscription, payment: {
+      paymentIntentId,
+      amount: paymentRecord.amount,
+      currency: paymentRecord.currency,
+      tier,
+      billingCycle,
+    } });
+  } catch (error) {
+    if (paymentRecord) {
+      await SubscriptionPayment.deleteOne({ _id: paymentRecord._id }).catch(() => {});
+    }
+    if (error?.code === 11000) {
+      return res.status(409).json({ message: 'This payment was already used for a subscription' });
+    }
+    if (error.code === 'PAYMENTS_NOT_CONFIGURED') {
+      return res.status(503).json({ message: 'Payment processing is not configured' });
+    }
+    res.status(500).json({ message: 'Failed to activate subscription' });
+  }
+});
+
+// POST /api/subscriptions/cancel - Keep the paid period, stop the next one.
 router.post('/cancel', auth, async (req, res) => {
   try {
-    const subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' });
-    
-    if (!subscription) {
-      return res.status(404).json({ message: 'No active subscription found' });
+    const subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' })
+      .sort({ updatedAt: -1 });
+
+    if (!subscription || subscription.tier === 'free') {
+      return res.status(404).json({ message: 'No active paid subscription found' });
     }
-    
-    subscription.status = 'cancelled';
+
+    if (!subscription.endDate || new Date(subscription.endDate).getTime() <= Date.now()) {
+      subscription.status = 'expired';
+      await subscription.save();
+      return res.status(400).json({ message: 'Subscription period has already ended' });
+    }
+
+    subscription.cancelAtPeriodEnd = true;
     await subscription.save();
-    
-    res.json({ message: 'Subscription cancelled' });
+
+    res.json({
+      message: 'Subscription will end at the close of the current billing period',
+      subscription,
+    });
   } catch (error) {
     res.status(500).json({ message: 'Failed to cancel subscription' });
   }
 });
 
-function getFeatures(tier) {
-  const features = {
-    reducedFees: tier !== 'free',
-    prioritySupport: tier === 'pro' || tier === 'enterprise',
-    enhancedPromotions: tier === 'pro' || tier === 'enterprise',
-    analyticsAccess: tier !== 'free',
-    customDomain: tier === 'enterprise',
-  };
-  return features;
-}
-
 module.exports = router;
+module.exports.currentSubscription = currentSubscription;
+module.exports.getFeatures = getFeatures;

@@ -44,7 +44,7 @@ describe('LoyaltyProgram page', () => {
     await waitFor(() => expect(document.querySelector('h1') || screen.queryByText(/loading/i) || screen.queryByText(/error/i) || document.body).toBeTruthy());
   });
 
-  test('renders the server-authoritative tier and points returned after redemption', async () => {
+  test('renders the server-authoritative tier and lifetime points', async () => {
     api.get.mockResolvedValue({ data: {
       points: 4999,
       tier: 'Silver',
@@ -55,7 +55,7 @@ describe('LoyaltyProgram page', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Silver Member')).toBeInTheDocument();
-      expect(screen.getByText('4999 Points Available')).toBeInTheDocument();
+      expect(screen.getByText('4999 Lifetime points')).toBeInTheDocument();
     });
   });
 

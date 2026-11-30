@@ -289,11 +289,12 @@ test.describe('17 - Social features (production)', () => {
     expect([400, 404]).toContain(invalid.status);
   });
 
-  test('subscriptions: plans, get, subscribe, cancel', async () => {
+  test('subscriptions: plans expose fees and activation requires payment', async () => {
     var plans = await api.req('get', '/api/subscriptions/plans');
     expect(plans.status).toBe(200);
     expect(Array.isArray(plans.data)).toBe(true);
     expect(plans.data.length).toBeGreaterThanOrEqual(4);
+    plans.data.forEach((plan) => expect(typeof plan.platformFeePercent).toBe('number'));
     var sub = await api.req('get', '/api/subscriptions', { token: alexToken });
     expect(sub.status).toBe(200);
     expect(sub.data.tier).toBeTruthy();
@@ -301,9 +302,7 @@ test.describe('17 - Social features (production)', () => {
       token: alexToken,
       body: { tier: 'basic' },
     });
-    expect(upd.status).toBe(200);
-    var cancel = await api.req('post', '/api/subscriptions/cancel', { token: alexToken });
-    expect(cancel.status).toBe(200);
+    expect(upd.status).toBe(402);
   });
 
   test('seller communities: create, join, list, leaderboard', async () => {
