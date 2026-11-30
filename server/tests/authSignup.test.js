@@ -5,10 +5,12 @@ const jwt = require('jsonwebtoken');
 const app = require('../server');
 const User = require('../models/User');
 const PendingUser = require('../models/PendingUser');
+const Referral = require('../models/Referral');
 
 const RUN = `signup_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const emailFor = (name) => `${name}_${RUN}@example.com`;
 const password = 'StrongPass123!';
+const createdReferralIds = [];
 
 const register = (body = {}) => {
   const req = request(app).post('/api/auth/register');
@@ -51,6 +53,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await PendingUser.deleteMany({ email: new RegExp(`_${RUN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@example\\.com$`) });
   await User.deleteMany({ email: new RegExp(`_${RUN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@example\\.com$`) });
+  await Referral.deleteMany({ _id: { $in: createdReferralIds } });
 });
 
 describe('Global signup and verification contract', () => {
@@ -257,5 +260,50 @@ describe('Global signup and verification contract', () => {
     ]);
     expect([first.status, second.status].sort()).toEqual([200, 400]);
     expect(await User.countDocuments({ email: pending.email })).toBe(1);
+  });
+
+  test('SG.29 a referral link is carried through signup and credits the new account', async () => {
+    const referrer = await User.create({
+      name: 'Referral Referrer',
+      email: emailFor('refreferrer'),
+      password,
+      emailVerified: true,
+      country: 'US',
+    });
+    const code = `SGREF${Date.now().toString(36).toUpperCase()}`;
+    const referral = await Referral.create({
+      referrer: referrer._id,
+      code,
+      rewardAmount: 10,
+      status: 'active',
+      expiresAt: new Date(Date.now() + 86400000),
+    });
+    createdReferralIds.push(referral._id);
+
+    const email = emailFor('referred');
+    const registered = await register(validBody({ email, referralCode: code }));
+    expect(registered.status).toBe(201);
+    const pending = await PendingUser.findById(registered.body.userId);
+    expect(pending.referralCode).toBe(code);
+
+    const verified = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: pending.verificationToken });
+    expect(verified.status).toBe(200);
+
+    const referredUser = await User.findOne({ email });
+    expect(referredUser.referralApplied).toBe(true);
+    expect(String(referredUser.referredBy)).toBe(String(referrer._id));
+    expect(referredUser.balance.available).toBe(10);
+    const updated = await Referral.findById(referral._id);
+    expect(updated.uses).toBe(1);
+    expect(String(updated.referredUsers[0].user)).toBe(String(referredUser._id));
+
+    const claim = await request(app)
+      .post('/api/referrals/claim')
+      .set('Authorization', `Bearer ${jwt.sign({ id: referrer._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '30d' })}`)
+      .send({});
+    expect(claim.status).toBe(200);
+    expect(claim.body.newBalance).toBe(10);
   });
 });

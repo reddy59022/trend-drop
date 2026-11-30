@@ -4,6 +4,7 @@ const app = require('../server');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const TrendForecast = require('../models/TrendForecast');
+const TrendAlert = require('../models/TrendAlert');
 const jwt = require('jsonwebtoken');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
@@ -37,6 +38,7 @@ afterAll(async () => {
   if (user) await User.findByIdAndDelete(user._id);
   if (testListing) await Listing.findByIdAndDelete(testListing._id);
   await TrendForecast.deleteMany({});
+  if (user) await TrendAlert.deleteMany({ user: user._id });
   await mongoose.connection.close();
 });
 
@@ -113,6 +115,30 @@ describe('v53.0 AI-Powered Trend Forecasting', () => {
     expect(res.status).toBe(200);
     expect(res.body.alerts).toBeDefined();
     expect(Array.isArray(res.body.alerts)).toBe(true);
+  });
+
+  test('v53.7b - Should persist alert categories across reloads', async () => {
+    const saved = await request(app)
+      .post('/api/trend-forecast/alerts')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ categories: ['Women', 'Women', 'Men'] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.alert.categories).toEqual(['Women', 'Men']);
+
+    const reloaded = await request(app)
+      .get('/api/trend-forecast/alerts')
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(reloaded.status).toBe(200);
+    expect(reloaded.body.categories).toEqual(['Women', 'Men']);
+    expect(reloaded.body.isActive).toBe(true);
+  });
+
+  test('v53.7c - Should reject malformed alert categories', async () => {
+    const res = await request(app)
+      .post('/api/trend-forecast/alerts')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ categories: 'Women' });
+    expect(res.status).toBe(400);
   });
 
   test('v53.8 - Should get personalized trend recommendations', async () => {

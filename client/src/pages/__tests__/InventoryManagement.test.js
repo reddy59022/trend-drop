@@ -51,4 +51,24 @@ describe('InventoryManagement page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+  test('seeds inventory from the seller listings when no inventory rows exist yet', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/inventory') return Promise.resolve({ data: [] });
+      if (url === '/users/me/listings') {
+        return Promise.resolve({ data: { listings: [{ _id: 'listing123', title: 'Denim Jacket', quantity: 3 }] } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+    api.post.mockResolvedValue({ data: [] });
+
+    renderPage(<InventoryManagement />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sync Inventory/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start Sync/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/inventory/sync', {
+      warehouse: 'WH-001',
+      items: [{ listingId: 'listing123', quantity: 3, location: 'A-1-1' }],
+    }));
+  });
+
 });

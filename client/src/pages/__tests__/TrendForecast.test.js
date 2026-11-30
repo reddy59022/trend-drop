@@ -51,4 +51,31 @@ describe('TrendForecast page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+  test('restores saved alert categories after a reload', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/trend-forecast') return Promise.resolve({ data: [] });
+      if (url === '/trend-forecast/alerts') return Promise.resolve({ data: { categories: ['Women'], isActive: true } });
+      return Promise.resolve({ data: [] });
+    });
+    renderPage(<TrendForecast />);
+    expect(await screen.findByText(/Active alerts for: Women/i)).toBeInTheDocument();
+  });
+
+  test('opens the forecast details that the View Details button promises', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/trend-forecast') return Promise.resolve({ data: [{
+        category: 'Women', predictedDemand: 45, confidence: 88, timeframe: 'weekly',
+        trendingItems: [{ _id: 'ti1', listing: { title: 'Silk Dress' }, trendScore: 91 }],
+      }] });
+      if (url === '/trend-forecast/alerts') return Promise.resolve({ data: { categories: [] } });
+      return Promise.resolve({ data: [] });
+    });
+    renderPage(<TrendForecast />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /View Details/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Women Trend Details');
+    expect(dialog).toHaveTextContent('Silk Dress');
+  });
+
 });

@@ -130,6 +130,9 @@ router.post('/:id/invite', auth, async (req, res) => {
 router.put('/shared-inventory', auth, async (req, res) => {
   try {
     const { listingId, quantity } = req.body;
+    if (!isValidObjectId(listingId)) {
+      return res.status(400).json({ message: 'Invalid listingId' });
+    }
     const numericQty = Number(quantity);
     if (!Number.isInteger(numericQty) || numericQty < 0) {
       return res.status(400).json({ message: 'Quantity must be an integer of 0 or more' });

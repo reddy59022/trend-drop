@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import api from '../services/api';
@@ -9,6 +9,8 @@ import { FaUser, FaEnvelope, FaLock, FaEye, FaEyeSlash, FaCamera, FaCheck } from
 const Register = () => {
   const { user, register } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const referralCode = searchParams.get('ref') || '';
   const [formData, setFormData] = useState({ name: '', email: '', password: '', confirmPassword: '' });
   const [avatar, setAvatar] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(null);
@@ -91,6 +93,9 @@ const Register = () => {
       fd.append('termsAccepted', 'true');
       fd.append('privacyAccepted', 'true');
       fd.append('ageConfirmed', 'true');
+      if (/^[A-Za-z0-9]{4,32}$/.test(referralCode.trim())) {
+        fd.append('referralCode', referralCode.trim().toUpperCase());
+      }
       if (avatar) fd.append('avatar', avatar);
 
       const data = await register(fd);

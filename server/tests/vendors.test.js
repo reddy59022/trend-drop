@@ -108,6 +108,14 @@ describe('v58.0 Multi-Vendor Marketplace', () => {
     expect(res.status).toBe(200);
   });
 
+  test('v58.4b - Should reject a malformed listing id on shared inventory', async () => {
+    const res = await request(app)
+      .put('/api/vendors/shared-inventory')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ listingId: 'not-an-object-id', quantity: 5 });
+    expect(res.status).toBe(400);
+  });
+
   test('v58.5 - Should reject a fake or duplicate listing id', async () => {
     const fake = await request(app)
       .post('/api/vendors')

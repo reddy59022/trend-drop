@@ -83,4 +83,20 @@ describe('Register page', () => {
     expect(fd.get('name')).toBe('Test User');
     expect(fd.get('email')).toBe('a@b.com');
   });
+
+  test('a referral link code is carried into registration', async () => {
+    const auth = setAuth(null);
+    auth.register.mockResolvedValue({ message: 'ok' });
+    renderPage(<Register />, { route: '/register?ref=SAVE10ABC' });
+    fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: 'Referred User' } });
+    fireEvent.change(screen.getByPlaceholderText('you@example.com'), { target: { value: 'referred@example.com' } });
+    fireEvent.change(screen.getByPlaceholderText('Min 8 characters'), { target: { value: 'password123' } });
+    fireEvent.change(screen.getByPlaceholderText('Repeat your password'), { target: { value: 'password123' } });
+    await waitFor(() => expect(screen.getAllByText(/version 2026-09-18\.1/).length).toBeGreaterThan(1));
+    screen.getAllByRole('checkbox').forEach((checkbox) => fireEvent.click(checkbox));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }));
+
+    await waitFor(() => expect(auth.register).toHaveBeenCalled());
+    expect(auth.register.mock.calls[0][0].get('referralCode')).toBe('SAVE10ABC');
+  });
 });

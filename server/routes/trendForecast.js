@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const TrendForecast = require('../models/TrendForecast');
+const TrendAlert = require('../models/TrendAlert');
 const Listing = require('../models/Listing');
 
 // GET /api/trend-forecast - Get trend forecasts for all categories
@@ -34,6 +35,17 @@ router.get('/personalized', auth, async (req, res) => {
     res.json(forecasts);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch personalized trends' });
+  }
+});
+
+// GET /api/trend-forecast/alerts - Get saved alert preferences (must be before
+// the category catch-all so "alerts" is not treated as a category name).
+router.get('/alerts', auth, async (req, res) => {
+  try {
+    const alert = await TrendAlert.findOne({ user: req.user._id });
+    res.json(alert || { categories: [], notificationType: 'email', isActive: false });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to fetch trend alerts' });
   }
 });
 
@@ -114,13 +126,37 @@ router.post('/alerts', auth, async (req, res) => {
   try {
     const { categories, notificationType = 'email' } = req.body;
 
-    // Create or update user's alert preferences
+    if (!Array.isArray(categories) || categories.length === 0 || categories.length > 20
+      || categories.some((category) => typeof category !== 'string' || !category.trim())) {
+      return res.status(400).json({ message: 'categories must be a non-empty array of names' });
+    }
+    if (!['email', 'push'].includes(notificationType)) {
+      return res.status(400).json({ message: 'notificationType must be email or push' });
+    }
+
+    const uniqueCategories = [...new Set(categories.map((category) => category.trim()))];
+    const alert = await TrendAlert.findOneAndUpdate(
+      { user: req.user._id },
+      {
+        $set: {
+          categories: uniqueCategories,
+          notificationType,
+          isActive: true,
+        },
+        $setOnInsert: { user: req.user._id },
+      },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    );
+
+    // Preserve the existing client contract (a list of active alert rows)
+    // while the persisted preference is the source of truth.
     const forecasts = await TrendForecast.find({
-      category: { $in: categories },
+      category: { $in: uniqueCategories },
       isActive: true
     });
 
     res.json({
+      alert,
       alerts: forecasts.map(f => ({
         category: f.category,
         predictedDemand: f.predictedDemand,

@@ -3,6 +3,7 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Referral = require('../models/Referral');
 const User = require('../models/User');
+const { applyReferralCode, ReferralError } = require('../services/referrals');
 
 // ===================== REFERRAL PROGRAM =====================
 // Track referrals with unique codes and reward both parties
@@ -61,113 +62,23 @@ router.post('/generate', auth, async (req, res) => {
 // reward for people who never used it.
 router.post('/apply', auth, async (req, res) => {
   try {
-    const { code, userId } = req.body;
+    const { code, userId } = req.body || {};
 
     if (userId !== undefined && userId !== null && String(userId) !== String(req.user._id)) {
       return res.status(403).json({ message: 'You can only apply a referral code to your own account' });
     }
 
-    // `code` must be a string: a number/object would reach `.toUpperCase()`
-    // and throw a TypeError -> 500. Reject non-strings outright.
-    if (!code || typeof code !== 'string' || !code.trim()) {
-      return res.status(400).json({ message: 'Referral code is required' });
-    }
-
-    const referral = await Referral.findOne({ code: code.trim().toUpperCase() });
-
-    if (!referral) {
-      return res.status(404).json({ message: 'Invalid referral code' });
-    }
-
-    // Check if referral is active and not expired
-    if (referral.status !== 'active') {
-      return res.status(400).json({ message: 'Referral code is not active' });
-    }
-
-    if (referral.expiresAt && referral.expiresAt < new Date()) {
-      return res.status(400).json({ message: 'Referral code has expired' });
-    }
-
-    // Check max uses
-    if (referral.maxUses && referral.uses >= referral.maxUses) {
-      return res.status(400).json({ message: 'Referral code has reached maximum uses' });
-    }
-
-    const linkedUserId = req.user._id;
-
-    // Self-referral is fraud: a user must never consume their own code.
-    if (String(referral.referrer) === String(linkedUserId)) {
-      return res.status(400).json({ message: 'You cannot use your own referral code' });
-    }
-
-    // An account may be attributed to only one referrer. Without this a user
-    // could apply code A and then code B, and both referrers could claim a
-    // reward for the same signup.
-    const alreadyLinked = await Referral.exists({
-      $or: [{ 'referredUsers.user': linkedUserId }, { referred: linkedUserId }],
-    });
-    if (alreadyLinked) {
-      return res.status(400).json({ message: 'User already used a referral code' });
-    }
-
-    // Claim the attribution on the user document atomically. The Referral
-    // update below is a separate document, so this is what actually serializes
-    // two simultaneous requests using different codes: exactly one can set
-    // referralApplied false -> true.
-    const referralUser = await User.findOneAndUpdate(
-      { _id: linkedUserId, referralApplied: { $ne: true } },
-      { $set: { referralApplied: true, referredBy: referral.referrer } },
-      { new: true }
-    );
-    if (!referralUser) {
-      return res.status(400).json({ message: 'User already used a referral code' });
-    }
-
-    // Atomically reserve this referral for the authenticated user. The old
-    // read/check/save sequence allowed two concurrent requests to both
-    // succeed, increment uses twice, and append duplicate referred-user
-    // entries.
-    const usageFilter = {
-      _id: referral._id,
-      status: 'active',
-      'referredUsers.user': { $ne: linkedUserId },
-    };
-    if (referral.expiresAt) usageFilter.expiresAt = { $gt: new Date() };
-    if (referral.maxUses !== null && referral.maxUses !== undefined) {
-      usageFilter.uses = { $lt: referral.maxUses };
-    }
-
-    const appliedReferral = await Referral.findOneAndUpdate(
-      usageFilter,
-      {
-        $set: { referred: linkedUserId },
-        $inc: { uses: 1 },
-        $push: {
-          referredUsers: {
-            user: linkedUserId,
-            createdAt: new Date(),
-            rewardGiven: false,
-          },
-        },
-      },
-      { new: true }
-    );
-    if (!appliedReferral) {
-      // The code expired or hit its use cap after the user attribution was
-      // reserved; release it so the user can still apply a valid code.
-      await User.updateOne(
-        { _id: linkedUserId, referralApplied: true, referredBy: referral.referrer },
-        { $set: { referralApplied: false, referredBy: null } },
-      );
-      return res.status(400).json({ message: 'User already used a referral code' });
-    }
-
+    const result = await applyReferralCode({ userId: req.user._id, code });
     res.json({
       valid: true,
-      rewardAmount: referral.rewardAmount,
-      currency: referral.currency,
+      rewardAmount: result.rewardAmount,
+      currency: result.currency,
+      newBalance: result.newBalance,
     });
   } catch (error) {
+    if (error instanceof ReferralError) {
+      return res.status(error.status).json({ message: error.message });
+    }
     console.error('Apply referral error:', error);
     res.status(500).json({ message: 'Failed to apply referral code' });
   }

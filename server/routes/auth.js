@@ -15,6 +15,7 @@ const { isCountryPolicyPublished } = require('../config/legalRuntime');
 const { currencies } = require('../config/currencies');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
+const { applyReferralCode, normalizeCode } = require('../services/referrals');
 const {
   validateShipFrom,
   isShipFromBlank,
@@ -88,7 +89,15 @@ const userResponse = (user, token) => ({
 router.post('/register', upload.single('avatar'), validateUploadedImages, async (req, res) => {
   try {
     const { name, email, password, country: requestedCountry,
-      termsVersion, privacyVersion, termsAccepted, privacyAccepted, ageConfirmed } = req.body;
+      termsVersion, privacyVersion, termsAccepted, privacyAccepted, ageConfirmed,
+      referralCode } = req.body;
+
+    // A malformed referral code must never block a valid signup. Only a
+    // plausible code is carried to verification, where the referral rules are
+    // enforced atomically after the address is proven.
+    const pendingReferralCode = /^[A-Z0-9]{4,32}$/.test(normalizeCode(referralCode))
+      ? normalizeCode(referralCode)
+      : '';
 
     if (!name || !email || !password) {
       return res.status(400).json({ message: 'Name, email, and password are required' });
@@ -155,6 +164,7 @@ router.post('/register', upload.single('avatar'), validateUploadedImages, async 
       existingPending.verificationToken = verificationToken;
       existingPending.verificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
       existingPending.expiresAt = existingPending.verificationTokenExpires;
+      if (pendingReferralCode) existingPending.referralCode = pendingReferralCode;
       await existingPending.save();
 
       await sendVerificationEmail(existingPending.email, existingPending.name, verificationToken);
@@ -199,6 +209,7 @@ router.post('/register', upload.single('avatar'), validateUploadedImages, async 
       password,
       avatar,
       country,
+      referralCode: pendingReferralCode,
       legalConsent: {
         termsVersion: CURRENT_VERSIONS.terms,
         privacyVersion: CURRENT_VERSIONS.privacy,
@@ -317,10 +328,33 @@ async function handleVerification(token, res) {
         ipHash: '',
         userAgent: '',
       });
-      const jwtToken = generateToken(user);
+      let verifiedUser = user;
+      let referral = null;
+      if (pending.referralCode) {
+        try {
+          const result = await applyReferralCode({
+            userId: user._id,
+            code: pending.referralCode,
+          });
+          referral = {
+            applied: true,
+            rewardAmount: result.rewardAmount,
+            currency: result.currency,
+          };
+          // The referral helper credits a separate document, so return the
+          // persisted balance instead of the pre-credit snapshot.
+          verifiedUser = await User.findById(user._id) || user;
+        } catch (referralError) {
+          // An expired, unknown, or already-used code applies to nobody; it
+          // must not invalidate an otherwise legitimate account.
+          referral = { applied: false };
+        }
+      }
+      const jwtToken = generateToken(verifiedUser);
       return res.json({
         message: 'Email verified successfully! You can now login.',
-        ...userResponse(user, jwtToken),
+        ...userResponse(verifiedUser, jwtToken),
+        ...(referral ? { referral } : {}),
       });
     } catch (error) {
       // Restore the claim if account creation failed for a transient reason;

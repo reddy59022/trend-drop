@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaBox, FaWarehouse, FaSync, FaExclamationTriangle, FaRedo, FaBarcode } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
 
 const InventoryManagement = () => {
@@ -33,18 +34,41 @@ const InventoryManagement = () => {
 
   const handleSync = async () => {
     try {
+      let items = inventory.map(item => ({
+        listingId: item.listing?._id,
+        quantity: item.quantity,
+        location: 'A-1-1'
+      })).filter((item) => item.listingId);
+
+      // A seller with no inventory rows yet still needs a way to start
+      // managing stock. Seed the warehouse from their real listings instead
+      // of POSTing an empty items array, which the server rejects.
+      if (items.length === 0) {
+        const listingsRes = await api.get('/users/me/listings');
+        const listings = Array.isArray(listingsRes.data)
+          ? listingsRes.data
+          : (listingsRes.data?.listings || []);
+        items = listings.map(listing => ({
+          listingId: listing._id,
+          quantity: Number.isFinite(Number(listing.quantity)) ? Number(listing.quantity) : 0,
+          location: 'A-1-1'
+        }));
+      }
+
+      if (items.length === 0) {
+        toast.info('Create a listing before syncing inventory');
+        return;
+      }
+
       await api.post('/inventory/sync', {
         warehouse: 'WH-001',
-        items: inventory.map(item => ({
-          listingId: item.listing?._id,
-          quantity: item.quantity,
-          location: 'A-1-1'
-        }))
+        items,
       });
+      toast.success('Inventory synced');
       setShowSync(false);
       fetchData();
     } catch (error) {
-      console.error('Error syncing inventory:', error);
+      toast.error(error.response?.data?.message || 'Failed to sync inventory');
     }
   };
 

@@ -73,6 +73,9 @@ describe('v49.0 Social Commerce Integrations', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.platform).toBe('instagram');
+    // OAuth tokens must never be echoed back to the browser or logged by a
+    // client interceptor; the UI only needs the connection metadata.
+    expect(res.body.accessToken).toBeUndefined();
     testConnection = res.body;
   });
 
@@ -84,6 +87,7 @@ describe('v49.0 Social Commerce Integrations', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body[0].accessToken).toBeUndefined();
   });
 
   test('v49.5 - Should sync listings to platform', async () => {
@@ -115,6 +119,14 @@ describe('v49.0 Social Commerce Integrations', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.totalPosts).toBeGreaterThan(0);
+  });
+
+  test('v49.7b - Should reject malformed settings instead of returning 500', async () => {
+    const res = await request(app)
+      .put(`/api/social-commerce/${testConnection._id}/settings`)
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ autoPostListings: 'yes', syncFrequency: 'every-minute' });
+    expect(res.status).toBe(400);
   });
 
   test('v49.8 - Should reject invalid platform', async () => {

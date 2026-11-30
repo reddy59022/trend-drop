@@ -44,9 +44,17 @@ router.post('/sync', auth, async (req, res) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: 'items must be a non-empty array' });
     }
+    const isOptionalString = (value, maxLength = 100) =>
+      value === undefined || value === null || (typeof value === 'string' && value.length <= maxLength);
+    if (!isOptionalString(warehouse)) {
+      return res.status(400).json({ message: 'warehouse must be a string of at most 100 characters' });
+    }
     for (const item of items) {
       if (!item || !item.listingId || !mongoose.Types.ObjectId.isValid(item.listingId)) {
         return res.status(400).json({ message: 'Each item needs a valid listingId' });
+      }
+      if (!isOptionalString(item.location) || !isOptionalString(item.sku)) {
+        return res.status(400).json({ message: 'location and sku must be strings of at most 100 characters' });
       }
       const qty = item.quantity === undefined || item.quantity === null ? 0 : Number(item.quantity);
       if (!isValidInventoryQuantity(qty)) {

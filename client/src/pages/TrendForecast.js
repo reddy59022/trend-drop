@@ -2,19 +2,24 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaFire, FaBell, FaSync, FaRobot, FaLightbulb } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 import api from '../services/api';
+import useDialogA11y from '../hooks/useDialogA11y';
 
 const TrendForecast = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [forecasts, setForecasts] = useState([]);
-  // Only the setter is used: the "View Details" button below has no destination
-  // view yet, so the selected category is never rendered. Keep the hook bound so
-  // the button stays wired for when that view lands.
-  const [, setSelectedCategory] = useState(null);
+  const [selectedCategory, setSelectedCategory] = useState(null);
   const [timeframe, setTimeframe] = useState('weekly');
   const [alerts, setAlerts] = useState([]);
+  const selectedForecast = forecasts.find((forecast) => forecast.category === selectedCategory);
+  const { dialogProps } = useDialogA11y({
+    isOpen: Boolean(selectedForecast),
+    onClose: () => setSelectedCategory(null),
+    titleId: 'trend-forecast-detail-title',
+  });
 
   useEffect(() => {
     if (!user) {
@@ -27,8 +32,12 @@ const TrendForecast = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const res = await api.get('/trend-forecast');
+      const [res, alertRes] = await Promise.all([
+        api.get('/trend-forecast'),
+        Promise.resolve(api.get('/trend-forecast/alerts')).catch(() => ({ data: { categories: [] } })),
+      ]);
       setForecasts(res.data || []);
+      setAlerts(Array.isArray(alertRes.data?.categories) ? alertRes.data.categories : []);
     } catch (error) {
       console.error('Error fetching trend forecasts:', error);
     } finally {
@@ -46,12 +55,17 @@ const TrendForecast = () => {
   };
 
   const setupAlerts = async () => {
+    const categories = [...new Set(forecasts.map(f => f.category).filter(Boolean))];
+    if (categories.length === 0) {
+      toast.info('Generate a forecast before setting up alerts');
+      return;
+    }
     try {
-      const categories = forecasts.map(f => f.category);
-      await api.post('/trend-forecast/alerts', { categories });
-      setAlerts(categories);
+      const res = await api.post('/trend-forecast/alerts', { categories });
+      setAlerts(res.data?.alert?.categories || categories);
+      toast.success('Trend alerts saved');
     } catch (error) {
-      console.error('Error setting up alerts:', error);
+      toast.error(error.response?.data?.message || 'Failed to set up trend alerts');
     }
   };
 
@@ -183,6 +197,48 @@ const TrendForecast = () => {
           </div>
         )}
       </div>
+
+      {selectedForecast && (
+        <div className="modal-overlay" onClick={() => setSelectedCategory(null)}>
+          <div
+            {...dialogProps}
+            className="modal-content glass-card"
+            onClick={(event) => event.stopPropagation()}
+            style={{ outline: 'none', maxWidth: 560 }}
+          >
+            <div className="modal-header">
+              <h2 id="trend-forecast-detail-title">{selectedForecast.category} Trend Details</h2>
+              <button
+                type="button"
+                className="modal-close btn btn-icon btn-ghost"
+                onClick={() => setSelectedCategory(null)}
+                aria-label="Close trend details"
+              >
+                ×
+              </button>
+            </div>
+            <div className="modal-body">
+              <p>
+                Predicted demand <strong>+{selectedForecast.predictedDemand}%</strong> with{' '}
+                <strong>{selectedForecast.confidence}%</strong> confidence for the{' '}
+                {selectedForecast.timeframe || timeframe} timeframe.
+              </p>
+              <h3 style={{ fontSize: 15 }}>Trending items</h3>
+              {(selectedForecast.trendingItems || []).length === 0 ? (
+                <p style={{ color: 'var(--td-text-secondary)' }}>No listings are attached to this forecast yet.</p>
+              ) : (
+                <ul style={{ paddingLeft: 18 }}>
+                  {selectedForecast.trendingItems.map((item, idx) => (
+                    <li key={item._id || idx} style={{ marginBottom: 6 }}>
+                      {item.listing?.title || `Item #${idx + 1}`} — trend score {item.trendScore}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

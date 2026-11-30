@@ -27,4 +27,15 @@ const socialCommerceSchema = new mongoose.Schema({
 // Ensure one connection per seller per platform
 socialCommerceSchema.index({ seller: 1, platform: 1 }, { unique: true });
 
+// OAuth credentials are server-only. Stripping them from every JSON response
+// keeps access/refresh tokens out of browser memory, network logs and any
+// client-side error reporter that serializes an API response.
+socialCommerceSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete ret.accessToken;
+    delete ret.refreshToken;
+    return ret;
+  },
+});
+
 module.exports = mongoose.model('SocialCommerce', socialCommerceSchema);

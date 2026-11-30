@@ -65,6 +65,17 @@ describe('v56.0 Advanced Inventory Management', () => {
     expect(res.status).toBe(200);
   });
 
+  test('v56.3b - Should reject malformed warehouse fields', async () => {
+    const res = await request(app)
+      .post('/api/inventory/sync')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({
+        warehouse: { name: 'WH-001' },
+        items: [{ listingId: testListing._id, quantity: 10, location: ['A-1-1'], sku: { code: 12 } }],
+      });
+    expect(res.status).toBe(400);
+  });
+
   test('v56.4 - Should check stock alerts', async () => {
     await Inventory.create({
       seller: user._id,

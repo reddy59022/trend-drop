@@ -100,7 +100,17 @@ router.put('/:id/settings', auth, async (req, res) => {
     }
     
     const { autoPostListings, autoPostSales, syncFrequency } = req.body;
-    
+
+    if (autoPostListings !== undefined && typeof autoPostListings !== 'boolean') {
+      return res.status(400).json({ message: 'autoPostListings must be a boolean' });
+    }
+    if (autoPostSales !== undefined && typeof autoPostSales !== 'boolean') {
+      return res.status(400).json({ message: 'autoPostSales must be a boolean' });
+    }
+    if (syncFrequency !== undefined && !['hourly', 'daily', 'weekly'].includes(syncFrequency)) {
+      return res.status(400).json({ message: 'syncFrequency must be hourly, daily, or weekly' });
+    }
+
     if (autoPostListings !== undefined) connection.settings.autoPostListings = autoPostListings;
     if (autoPostSales !== undefined) connection.settings.autoPostSales = autoPostSales;
     if (syncFrequency) connection.settings.syncFrequency = syncFrequency;

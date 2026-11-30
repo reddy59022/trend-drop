@@ -19,6 +19,10 @@ const PendingUserSchema = new mongoose.Schema({
   // Country selected at registration (Feature 1: market availability).
   // Propagated to the User document on email verification.
   country: { type: String, default: 'US', maxlength: 2 },
+  // Referral code supplied by a shared /register?ref=... link. It is applied
+  // only after the email is verified, so an attacker cannot reserve or credit
+  // a referral for an address they do not control.
+  referralCode: { type: String, default: '', uppercase: true, trim: true, maxlength: 32 },
   // Consent is captured before an account is created and carried through
   // verification so the final User has an auditable acceptance boundary.
   legalConsent: {
