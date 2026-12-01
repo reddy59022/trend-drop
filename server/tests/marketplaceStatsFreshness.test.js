@@ -64,3 +64,29 @@ it('counts a listing published a moment ago instead of a cached total', async ()
   const firstWomen = first.body.categories.find((c) => c.name === 'Women');
   expect(women.count).toBe((firstWomen ? firstWomen.count : 0) + 1);
 });
+
+it('counts a deleted listing out the moment it is removed', async () => {
+  const start = (await api.get('/api/listings/marketplace-stats')).body.totalListings;
+
+  const created = await api.post('/api/listings')
+    .set('Authorization', `Bearer ${token}`)
+    .field('title', 'Freshly Deleted Jacket')
+    .field('description', 'Removed a second later')
+    .field('price', '35')
+    .field('category', 'Women')
+    .field('condition', 'Good')
+    .field('shipsFrom', 'US');
+  expect(created.status).toBe(201);
+  const id = created.body.listing?._id || created.body._id || created.body.listingId;
+
+  const afterCreate = await api.get('/api/listings/marketplace-stats');
+  expect(afterCreate.body.totalListings).toBe(start + 1);
+
+  const removed = await api.delete(`/api/listings/${id}`).set('Authorization', `Bearer ${token}`);
+  expect(removed.status).toBe(200);
+
+  // A seller who deletes a listing must see the tile drop immediately; this hit
+  // the cache because document deleteOne was not covered by the write hooks.
+  const afterDelete = await api.get('/api/listings/marketplace-stats');
+  expect(afterDelete.body.totalListings).toBe(start);
+});

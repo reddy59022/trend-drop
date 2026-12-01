@@ -288,9 +288,14 @@ const dropMarketStats = () => {
 listingSchema.post('save', dropMarketStats);
 listingSchema.post('insertMany', dropMarketStats);
 listingSchema.post('findOneAndUpdate', dropMarketStats);
+listingSchema.post('findOneAndDelete', dropMarketStats);
 listingSchema.post('updateOne', dropMarketStats);
 listingSchema.post('updateMany', dropMarketStats);
-listingSchema.post('deleteOne', dropMarketStats);
-listingSchema.post('deleteMany', dropMarketStats);
+// deleteOne runs as DOCUMENT middleware when a route calls listing.deleteOne()
+// (the seller delete path) and as QUERY middleware for Model.deleteOne(); both
+// shapes must bust the counters.
+listingSchema.post('deleteOne', { document: true, query: false }, dropMarketStats);
+listingSchema.post('deleteOne', { query: true, document: false }, dropMarketStats);
+listingSchema.post('deleteMany', { query: true, document: false }, dropMarketStats);
 
 module.exports = mongoose.model('Listing', listingSchema);
