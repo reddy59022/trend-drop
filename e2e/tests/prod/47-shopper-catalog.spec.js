@@ -68,6 +68,23 @@ test.describe('47 · shopper catalog', () => {
       const images = page.locator('main img');
       await expect(images.first()).toBeVisible();
 
+      // Scroll the gallery into view and wait for every image to settle, so a
+      // photo still in flight is not mistaken for a broken one.
+      await page.evaluate(async () => {
+        const step = Math.round(window.innerHeight * 0.8);
+        for (let y = 0; y < document.body.scrollHeight; y += step) {
+          window.scrollTo(0, y);
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        window.scrollTo(0, 0);
+      });
+      await page.evaluate(() => Promise.all(Array.from(document.images).map((img) => (img.complete
+        ? null
+        : new Promise((resolve) => {
+          img.addEventListener('load', resolve, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        })))));
+
       const broken = await images.evaluateAll((els) => els
         .filter((img) => img.getAttribute('src'))
         .filter((img) => !img.complete || img.naturalWidth === 0)
