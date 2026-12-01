@@ -6,6 +6,9 @@
 //  - user metrics are zeroed without touching identity, roles or credentials,
 //  - demo listings/trends are valid for the real models and owned by kept users.
 
+const fs = require('fs');
+const path = require('path');
+
 const {
   USERS_COLLECTION,
   buildMetricReset,
@@ -13,6 +16,11 @@ const {
   pickSeedSellers,
   buildDemoListings,
   buildDemoTrends,
+  buildSellerProfile,
+  looksLikeRealSellerName,
+  planSeedSellers,
+  buildDemoClosetAccount,
+  DEMO_CLOSET,
 } = require('../services/testDataReset');
 
 const NOW = new Date('2026-12-01T00:00:00Z');
@@ -103,6 +111,60 @@ describe('demo seed selection', () => {
   });
 });
 
+describe('credible sellers', () => {
+  test('tells a shopper name apart from a harness account', () => {
+    for (const name of ['Jordan Patel', 'Alex Rivera', 'Mara Whitfield']) {
+      expect(looksLikeRealSellerName(name)).toBe(true);
+    }
+    for (const name of ['TestUser', 'SearchUser', 'Sandbox Seller', 'QA Browser Tester',
+      'Live Test Seller', 'Existing User', 'E2E Seller', 'U', 'SellerFS', '', null]) {
+      expect(looksLikeRealSellerName(name)).toBe(false);
+    }
+  });
+
+  test('prefers a shopper account over a harness account with an address', () => {
+    const users = [
+      { _id: 'junk', role: 'user', name: 'TestUser', shippingAddress: { street1: '1 A St' } },
+      { _id: 'human', role: 'user', name: 'Jordan Patel', shippingAddress: { street1: '2 B St' } },
+    ];
+    expect(pickSeedSellers(users, 1).map((u) => u._id)).toEqual(['human']);
+  });
+
+  test('asks for the demo closet when every kept account is harness junk', () => {
+    const users = [
+      { _id: 'junk', role: 'user', name: 'TestUser', shippingAddress: { street1: '1 A St' } },
+      { _id: 'junk2', role: 'user', name: 'Sandbox Seller' },
+    ];
+    expect(planSeedSellers(users, 3)).toEqual({ sellers: [], needsDemoCloset: true });
+  });
+
+  test('uses the shoppers it found when they exist', () => {
+    const users = [
+      { _id: 'junk', role: 'user', name: 'TestUser', shippingAddress: { street1: '1 A St' } },
+      { _id: 'human', role: 'user', name: 'Jordan Patel', shippingAddress: { street1: '2 B St' } },
+    ];
+    const plan = planSeedSellers(users, 2);
+    expect(plan.needsDemoCloset).toBe(false);
+    expect(plan.sellers.map((u) => u._id)).toEqual(['human']);
+  });
+
+  test('the demo closet is a ready-to-use shopfront document', () => {
+    const account = buildDemoClosetAccount('random-password-value');
+    expect(account.name).toBe('Maison Vela');
+    expect(account.email).toBe(DEMO_CLOSET.email);
+    expect(account.role).toBe('user');
+    expect(account.emailVerified).toBe(true);
+    expect(account.closetName).toBe('Maison Vela');
+    expect(account.bio.length).toBeGreaterThanOrEqual(80);
+    expect(account.location).toBe('Portland, OR');
+    expect(account.store.tagline.length).toBeGreaterThan(10);
+    expect(account.shippingAddress.street1).toBeTruthy();
+    expect(account.shippingAddress.city).toBe('Portland');
+    expect(account.onboarding.completed).toBe(true);
+    expect(account.password).toBe('random-password-value');
+  });
+});
+
 describe('demo fixtures', () => {
   const sellers = [{ _id: 'seller-1' }, { _id: 'seller-2' }];
 
@@ -121,7 +183,9 @@ describe('demo fixtures', () => {
       expect(listing.available).toBe(true);
       expect(listing.sold).toBe(false);
       expect(listing.images.length).toBeGreaterThan(0);
-      expect(listing.shipsFrom).toBe('US');
+      // The curated closet resells pieces sourced in several markets, so the
+      // origin is an ISO country code rather than always the US.
+      expect(listing.shipsFrom).toMatch(/^[A-Z]{2}$/);
     }
   });
 
@@ -139,5 +203,127 @@ describe('demo fixtures', () => {
       expect(trend.author.length).toBeGreaterThan(0);
       expect(trend.timestamp instanceof Date).toBe(true);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A reset database is what a demo, a screenshot and a QA pass all show to a
+// human. Six rows pointing at a placeholder SVG read as a test fixture, so the
+// reset seeds the curated closet instead: real product photos, real brands,
+// seller-written copy, plausible prices and staggered listing dates.
+// ---------------------------------------------------------------------------
+describe('realistic demo catalogue', () => {
+  const sellers = [{ _id: 'seller-1' }, { _id: 'seller-2' }, { _id: 'seller-3' }];
+  const listings = buildDemoListings(sellers, NOW);
+  const publicDir = path.join(__dirname, '..', '..', 'client', 'public');
+
+  test('seeds the curated closet rather than a handful of placeholder rows', () => {
+    expect(listings.length).toBeGreaterThanOrEqual(30);
+  });
+
+  test('every listing carries a real product photo that exists on disk', () => {
+    for (const listing of listings) {
+      expect(listing.images.length).toBe(1);
+      expect(listing.images[0]).toMatch(/^\/img\/demo\/[a-z0-9-]+\.jpg$/);
+      expect(fs.existsSync(path.join(publicDir, listing.images[0].replace(/^\//, '')))).toBe(true);
+    }
+    // Not one row may fall back to the grey placeholder artwork.
+    expect(listings.some((listing) => listing.images[0].includes('placeholder'))).toBe(false);
+  });
+
+  test('the copy reads like a seller wrote it', () => {
+    for (const listing of listings) {
+      expect(listing.brand).toBeTruthy();
+      expect(listing.color).toBeTruthy();
+      expect(listing.size).toBeTruthy();
+      expect(listing.description.length).toBeGreaterThanOrEqual(80);
+      // Standalone fixture words only: "fastest" and "PAT-tested" are real copy.
+      expect(listing.title).not.toMatch(/\b(?:test|demo|sample|placeholder)\b|e2e|lorem/i);
+      expect(listing.description).not.toMatch(/\b(?:test|demo|sample|placeholder)\b|e2e|lorem/i);
+    }
+    expect(new Set(listings.map((listing) => listing.title)).size).toBe(listings.length);
+  });
+
+  test('prices, shipping and the payment breakdown agree with each other', () => {
+    for (const listing of listings) {
+      expect(listing.price).toBeGreaterThan(5);
+      expect(listing.originalPrice).toBeGreaterThanOrEqual(listing.price);
+      expect(listing.condition).toMatch(/^(New with tags|New without tags|Good|Fair|Poor)$/);
+      expect(listing.weight).toBeGreaterThanOrEqual(0.1);
+      expect(listing.shipping.freeShipping).toBe(listing.price >= 75);
+      expect(listing.shipping.shippingCost).toBe(listing.shipping.freeShipping ? 0 : 6.5);
+      expect(listing.paymentBreakdown.shippingCost).toBe(listing.shipping.shippingCost);
+      expect(listing.paymentBreakdown.buyerTotal)
+        .toBeCloseTo(listing.price + listing.shipping.shippingCost, 2);
+    }
+  });
+
+  test('covers the catalogue categories and dates the listings apart', () => {
+    expect(new Set(listings.map((listing) => listing.category)).size).toBeGreaterThanOrEqual(6);
+
+    const agesInDays = listings.map((listing) => (NOW - listing.createdAt) / 86_400_000);
+    expect(Math.min(...agesInDays)).toBeGreaterThan(0);
+    expect(Math.max(...agesInDays)).toBeGreaterThanOrEqual(14);
+    expect(new Set(agesInDays.map((days) => Math.round(days))).size).toBeGreaterThan(10);
+
+    for (const listing of listings) {
+      expect(listing.createdAt.getTime()).toBeLessThan(NOW.getTime());
+      expect(listing.expiresAt.getTime()).toBeGreaterThan(NOW.getTime());
+    }
+  });
+});
+
+describe('realistic trend feed', () => {
+  const trends = buildDemoTrends(NOW);
+
+  test('reads like a fashion feed, not a fixture set', () => {
+    expect(trends.length).toBeGreaterThanOrEqual(5);
+    for (const trend of trends) {
+      expect(trend.author).not.toMatch(/\b(?:demo|test|placeholder)\b/i);
+      expect(trend.text).not.toMatch(/\b(?:demo|test|placeholder)\b/i);
+      expect(trend.text.length).toBeGreaterThanOrEqual(60);
+      expect(trend.hashtags.length).toBeGreaterThan(0);
+      expect(trend.views).toBeGreaterThan(trend.likes);
+    }
+    expect(trends.filter((trend) => trend.isViral).length).toBeLessThan(trends.length);
+  });
+});
+
+describe('demo seller profile', () => {
+  const seller = {
+    name: 'Jordan Patel',
+    shippingAddress: { street1: '2200 Mission St', city: 'San Francisco', state: 'CA' },
+  };
+
+  test('fills an empty closet with a believable shopfront', () => {
+    const profile = buildSellerProfile(seller);
+    expect(profile.closetName).toBe("Jordan's Closet");
+    expect(profile.location).toBe('San Francisco, CA');
+    expect(profile.bio.length).toBeGreaterThanOrEqual(80);
+    expect(profile.bio).not.toMatch(/demo|test|placeholder|e2e|lorem/i);
+    expect(profile.store.tagline.length).toBeGreaterThan(10);
+    expect(profile.store.returnPolicy.length).toBeGreaterThan(20);
+  });
+
+  test('never rewrites identity, money or moderation state', () => {
+    const keys = Object.keys(buildSellerProfile(seller));
+    for (const forbidden of ['email', 'password', 'role', 'stats', 'balance', 'followers', 'moderation']) {
+      expect(keys).not.toContain(forbidden);
+    }
+  });
+
+  test('keeps a shopfront the seller already wrote', () => {
+    const profile = buildSellerProfile({
+      name: 'Jordan Patel',
+      closetName: 'Patel Vintage',
+      bio: 'Ten years of buying and selling Japanese denim.',
+      location: 'Oakland, CA',
+      store: { tagline: 'Denim only', returnPolicy: 'No returns on vintage.' },
+    });
+    expect(profile.closetName).toBe('Patel Vintage');
+    expect(profile.bio).toBe('Ten years of buying and selling Japanese denim.');
+    expect(profile.location).toBe('Oakland, CA');
+    expect(profile.store.tagline).toBe('Denim only');
+    expect(profile.store.returnPolicy).toBe('No returns on vintage.');
   });
 });

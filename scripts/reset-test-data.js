@@ -19,6 +19,7 @@
  *   MONGO_URI='…' node scripts/reset-test-data.js --apply
  *   MONGO_URI='…' node scripts/reset-test-data.js --apply --allow-production
  */
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { createRequire } = require('module');
@@ -43,7 +44,11 @@ const {
   USERS_COLLECTION,
   buildMetricReset,
   planWipe,
-  pickSeedSellers,
+  planSeedSellers,
+  DEMO_CLOSET,
+  buildDemoClosetAccount,
+  buildSellerProfile,
+  sellerProfileUpdate,
   buildDemoListings,
   buildDemoTrends,
 } = require('../server/services/testDataReset');
@@ -130,8 +135,30 @@ const main = async () => {
   const usersResult = await User.updateMany({}, { $set: buildMetricReset() });
   console.log(`  zeroed metrics on ${usersResult.modifiedCount} user(s)`);
 
-  const users = await User.find({}, 'name email role shippingAddress').lean();
-  const sellers = pickSeedSellers(users, 3);
+  const users = await User.find({}, 'name email role closetName bio location store shippingAddress').lean();
+  const plan = planSeedSellers(users, 3);
+  let sellers = plan.sellers;
+  if (plan.needsDemoCloset) {
+    // Every kept account is a harness account ("TestUser", "Sandbox Seller"…),
+    // so a catalogue seeded under those names would not read as a real closet.
+    // Own it with the curated demo closet instead.
+    let closet = await User.findOne({ email: DEMO_CLOSET.email });
+    if (!closet) {
+      closet = await User.create(buildDemoClosetAccount(crypto.randomBytes(32).toString('hex')));
+      console.log(`  created demo closet ${DEMO_CLOSET.name} <${DEMO_CLOSET.email}>`);
+    } else {
+      console.log(`  using existing demo closet ${DEMO_CLOSET.name} <${DEMO_CLOSET.email}>`);
+    }
+    sellers = [closet];
+  }
+  // Shopfront details are what a visitor sees next to every listing. Only empty
+  // fields are filled, and never identity, money or moderation state.
+  for (const seller of sellers) {
+    await User.updateOne(
+      { _id: seller._id },
+      { $set: sellerProfileUpdate(buildSellerProfile(seller)) },
+    );
+  }
   const listings = await Listing.insertMany(buildDemoListings(sellers));
   console.log(`  seeded ${listings.length} listings for ${sellers.length} seller(s)`);
 
