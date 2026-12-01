@@ -278,11 +278,14 @@ if (process.env.NODE_ENV === 'production') {
 // notifications, wishlist, orders, payouts, …) must never be cached — a
 // 5-minute stale cart response was served from browser cache after the user
 // added an item (found by E2E: add-to-cart then refresh lost the item).
+// '/listings' and '/search' are deliberately NOT listed: the catalog is
+// domestic-only, so those URLs return a different payload per resolved market
+// (and per listing write). A shared cache could serve one country's catalogue
+// to another visitor and hold a stale "Items live" count; the in-process
+// marketplace-stats cache absorbs their read load instead.
 const PUBLIC_CACHE_PATHS = [
-  '/listings',        // public catalog GETs (incl. /listings/seller/:id)
   '/trends',
   '/trend-forecast',
-  '/search',
   '/size-guides',
   '/shipping',
   '/pricehistory',
