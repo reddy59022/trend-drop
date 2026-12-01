@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
   getAdminDashboard,
@@ -33,11 +33,22 @@ import {
 import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt } from 'react-icons/fa';
 import { formatPrice } from '../utils/helpers';
 
+const ADMIN_TABS = ['dashboard', 'users', 'risk', 'identity', 'listings', 'reports', 'transactions', 'verifications', 'insurance', 'settlements'];
+const ADMIN_ONLY_TABS = ['risk', 'identity', 'verifications', 'insurance'];
+
 const Admin = () => {
   const { user } = useAuth();
   const confirmDialog = useConfirm();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // The URL names the section, so a link like /admin?tab=reports opens the
+  // reports queue for a colleague, survives a reload and works with Back.
+  // Anything unknown — or admin-only for a moderator — falls back to the
+  // dashboard instead of rendering a section the role may not use.
+  const requestedTab = searchParams.get('tab');
+  const canUse = (id) => ADMIN_TABS.includes(id) && (user?.role === 'admin' || !ADMIN_ONLY_TABS.includes(id));
+  const activeTab = canUse(requestedTab) ? requestedTab : 'dashboard';
   const [settlementAudit, setSettlementAudit] = useState(null);
   const [settlementLoading, setSettlementLoading] = useState(false);
   const [dashboard, setDashboard] = useState(null);
@@ -385,10 +396,14 @@ const Admin = () => {
     { id: 'settlements', label: 'Settlements', icon: <FaExchangeAlt /> },
   ];
 
-  const visibleTabs = tabs.filter(tab => !['verifications', 'insurance', 'risk', 'identity'].includes(tab.id) || user?.role === 'admin');
+  const visibleTabs = tabs.filter(tab => !ADMIN_ONLY_TABS.includes(tab.id) || user?.role === 'admin');
 
   const selectTab = (id) => {
-    setActiveTab(id);
+    const next = new URLSearchParams(searchParams);
+    if (id === 'dashboard') next.delete('tab');
+    else next.set('tab', id);
+    const search = next.toString();
+    setSearchParams(next, { replace: search === searchParams.toString() });
     setPage(1);
   };
 

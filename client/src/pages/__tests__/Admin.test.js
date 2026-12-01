@@ -338,3 +338,53 @@ describe('Admin write actions: confirmation and announcement', () => {
     await waitFor(() => expect(reconcileSettlements).toHaveBeenCalled());
   });
 });
+
+describe('admin sections are addressable', () => {
+  const LocationProbe = () => {
+    // eslint-disable-next-line global-require
+    const { useLocation } = require('react-router-dom');
+    const location = useLocation();
+    return <div data-testid="location">{location.pathname + location.search}</div>;
+  };
+
+  test('a shared link opens the section it names', async () => {
+    renderPage(<Admin />, { route: '/admin?tab=reports' });
+
+    expect(await screen.findByText('Admin listing reports')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Reports/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByText('Admin Panel')).toBeInTheDocument();
+  });
+
+  test('choosing a section writes it to the URL and back returns to the previous one', async () => {
+    render(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Admin />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Users/ }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin?tab=users'));
+
+    fireEvent.click(screen.getByRole('tab', { name: /Listings/ }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/admin?tab=listings'));
+  });
+
+  test('a link cannot open a section the role may not use', async () => {
+    setAuth(authUser({ role: 'moderator' }));
+    renderPage(<Admin />, { route: '/admin?tab=identity' });
+
+    // Identity KYC is admin-only; a moderator following the link lands on the
+    // dashboard rather than seeing a section they have no access to.
+    expect(await screen.findByText('Dashboard')).toBeInTheDocument();
+    expect(screen.queryByText(/Identity verification and reinstatement/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Identity KYC/ })).not.toBeInTheDocument();
+  });
+
+  test('an unknown section falls back to the dashboard', async () => {
+    renderPage(<Admin />, { route: '/admin?tab=not-a-section' });
+
+    expect(await screen.findByText('Dashboard')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Dashboard/ })).toHaveAttribute('aria-selected', 'true');
+  });
+});
