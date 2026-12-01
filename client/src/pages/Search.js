@@ -5,6 +5,7 @@ import api, { getSearchBrands, getSearchColors, getSearchSizes, saveSearchFilter
 import ListingCard from '../components/ListingCard';
 import Pagination from '../components/Pagination';
 import { toast } from 'react-toastify';
+import { countryName, isMarketEmpty } from '../utils/helpers';
 
 const Search = () => {
   const [searchParams] = useSearchParams();
@@ -28,6 +29,9 @@ const Search = () => {
   const [brandSuggestions, setBrandSuggestions] = useState([]);
   // Categories that actually have stock, used to recover from an empty result.
   const [popularCategories, setPopularCategories] = useState([]);
+  // The same aggregate tells us whether this shopper's market has any stock at
+  // all — an empty market is not a failed filter and must not read like one.
+  const [marketStats, setMarketStats] = useState(null);
   const [colorSuggestions, setColorSuggestions] = useState([]);
   const [sizeSuggestions, setSizeSuggestions] = useState([]);
   const [showBrandDropdown, setShowBrandDropdown] = useState(false);
@@ -46,6 +50,7 @@ const Search = () => {
     api.get('/listings/marketplace-stats')
       .then((res) => {
         if (!active) return;
+        setMarketStats(res.data || null);
         setPopularCategories((res.data?.categories || []).filter((c) => c.count > 0).slice(0, 4));
       })
       .catch(() => {});
@@ -336,12 +341,20 @@ const Search = () => {
           ) : listings.length === 0 ? (
             <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
               <div className="empty-state-icon"><FaSearch aria-hidden="true" /></div>
-              <h2>No items found</h2>
-              <p>{query ? <>Nothing matches <strong>“{query}”</strong> right now.</> : 'No listings match these filters yet.'}</p>
-              {activeFilters.length > 0 && (
+              <h2>{isMarketEmpty(marketStats)
+                ? `${countryName(marketStats?.marketScope?.country)} has no listings yet`
+                : 'No items found'}</h2>
+              {isMarketEmpty(marketStats) ? (
+                <p>
+                  TrendDrop opens one market at a time. Use the region switcher in the header to shop another market.
+                </p>
+              ) : (
+                <p>{query ? <>Nothing matches <strong>“{query}”</strong> right now.</> : 'No listings match these filters yet.'}</p>
+              )}
+              {!isMarketEmpty(marketStats) && activeFilters.length > 0 && (
                 <button className="btn btn-primary" onClick={clearFilters}>Clear Filters</button>
               )}
-              {popularCategories.length > 0 && (
+              {!isMarketEmpty(marketStats) && popularCategories.length > 0 && (
                 <>
                   <h3 style={{ marginTop: 'var(--td-space-lg)', fontSize: 15 }}>Try one of these instead</h3>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 }}>
@@ -354,10 +367,12 @@ const Search = () => {
                   </div>
                 </>
               )}
-              <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 'var(--td-space-md)' }}
-                onClick={() => { clearFilters(); navigate('/search'); }}>
-                Browse all listings
-              </button>
+              {!isMarketEmpty(marketStats) && (
+                <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 'var(--td-space-md)' }}
+                  onClick={() => { clearFilters(); navigate('/search'); }}>
+                  Browse all listings
+                </button>
+              )}
             </div>
           ) : (
             <>

@@ -36,6 +36,43 @@ const primeSearch = () => {
   api.getSearchSizes.mockResolvedValue({ data: [{ size: 'M' }] });
 };
 
+describe('Search page market scope', () => {
+  const emptyMarket = (country) => ({
+    data: { totalListings: 0, totalSellers: 0, categories: [], marketScope: { countryScoped: true, country } },
+  });
+
+  test('explains an empty market instead of blaming the filters', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) return Promise.resolve(emptyMarket('GB'));
+      if (String(url).includes('/listings')) return Promise.resolve({ data: { listings: [], pagination: { total: 0 } } });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderPage(<Search />);
+
+    expect(await screen.findByRole('heading', { name: /United Kingdom has no listings yet/i })).toBeInTheDocument();
+    expect(screen.queryByText('No items found')).not.toBeInTheDocument();
+    // Pointing at "browse all" when the whole market is empty sends the shopper
+    // in a circle.
+    expect(screen.queryByRole('button', { name: /Browse all listings/i })).not.toBeInTheDocument();
+  });
+
+  test('keeps the normal empty state when the market has stock but the search matched nothing', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) {
+        return Promise.resolve({ data: { totalListings: 40, totalSellers: 3, categories: [{ name: 'Women', count: 5 }], marketScope: { countryScoped: true, country: 'US' } } });
+      }
+      if (String(url).includes('/listings')) return Promise.resolve({ data: { listings: [], pagination: { total: 0 } } });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderPage(<Search />, { route: '/search?q=nonexistent' });
+
+    expect(await screen.findByText('No items found')).toBeInTheDocument();
+    expect(screen.queryByText(/has no listings yet/i)).not.toBeInTheDocument();
+  });
+});
+
 describe('Search page', () => {
   test('renders results, sort control and filter toggle', async () => {
     primeSearch();

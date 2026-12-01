@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { FaSearch, FaCamera, FaHeart, FaUsers, FaBolt, FaShieldAlt, FaGlobeAmericas, FaGem, FaSpinner, FaExclamationTriangle, FaTag, FaStar, FaTruck, FaFemale, FaMale, FaChild, FaMobileAlt, FaCouch, FaSpa, FaShoppingBag, FaTshirt } from 'react-icons/fa';
 import api from '../services/api';
 import ListingCard from '../components/ListingCard';
+import { countryName, isMarketEmpty } from '../utils/helpers';
 
 const LOADING_SKELETONS = 4;
 
@@ -91,6 +92,20 @@ const Home = () => {
 
   const renderListingGrid = (listings) => {
     if (listings.length === 0) {
+      // A market with no sellers yet is not a prompt to "be the first to list":
+      // the shelves are empty because TrendDrop opens one country at a time.
+      if (isMarketEmpty(market)) {
+        const label = countryName(market?.marketScope?.country);
+        return (
+          <div className="empty-state" style={{ padding: '40px 20px', textAlign: 'center' }}>
+            <div style={{ fontSize: 48, marginBottom: 12 }}><FaGlobeAmericas aria-hidden="true" /></div>
+            <h3 style={{ fontSize: 18, fontWeight: 600, marginBottom: 8 }}>{label} has no listings yet</h3>
+            <p style={{ color: 'var(--td-text-tertiary)', fontSize: 14, marginBottom: 16 }}>
+              TrendDrop opens one market at a time. Use the region switcher in the header to shop another market.
+            </p>
+          </div>
+        );
+      }
       return (
         <div className="empty-state" style={{ padding: '40px 20px', textAlign: 'center' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}><FaShoppingBag aria-hidden="true" /></div>

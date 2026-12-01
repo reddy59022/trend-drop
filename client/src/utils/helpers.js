@@ -468,6 +468,17 @@ export const countries = [
   { code: 'PE', name: 'Peru', phoneCode: '+51', flag: '\u{1F1F5}\u{1F1EA}' },
 ];
 
+// The marketplace opens one market at a time, so a supported country can have
+// no sellers yet. The storefront must say that plainly instead of rendering an
+// empty result that reads like a broken page or a bad filter.
+export const countryName = (code) => {
+  const key = String(code || '').trim().toUpperCase();
+  return (countries.find((c) => c.code === key) || {}).name || key;
+};
+
+export const isMarketEmpty = (stats) => Boolean(stats?.marketScope?.countryScoped)
+  && Number(stats?.totalListings) === 0;
+
 // Normalize a Comment collection document into the shape the comment UI expects.
 // The Comment model stores the author as `userId` (populated into a user subdoc with
 // `name`/`avatar`), while the comment UI reads `comment.user.name` / `comment.user.avatar`.

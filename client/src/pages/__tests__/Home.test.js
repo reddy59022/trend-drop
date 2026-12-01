@@ -46,6 +46,20 @@ describe('Home page', () => {
     renderPage(<Home />);
     expect(await screen.findAllByText('No listings yet')).toHaveLength(2);
   });
+  test('explains an empty market instead of asking the shopper to be the first seller', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) {
+        return Promise.resolve({ data: { totalListings: 0, totalSellers: 0, totalCountries: 33, categories: [], marketScope: { countryScoped: true, country: 'GB' } } });
+      }
+      return Promise.resolve({ data: { listings: [] } });
+    });
+
+    renderPage(<Home />);
+
+    expect(await screen.findAllByText(/United Kingdom has no listings yet/i)).toHaveLength(2);
+    expect(screen.queryByText('No listings yet')).not.toBeInTheDocument();
+  });
+
   test('renders error state with retry when the API fails', async () => {
     api.get.mockRejectedValue(new Error('network down'));
     renderPage(<Home />);
