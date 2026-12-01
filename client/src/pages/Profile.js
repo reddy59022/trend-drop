@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { FaMapMarkerAlt, FaCheckCircle, FaEdit, FaUserPlus, FaUserMinus, FaTshirt, FaStore, FaInstagram, FaTiktok, FaPinterest, FaYoutube, FaEnvelope, FaTruck, FaStar } from 'react-icons/fa';
 import api from '../services/api';
@@ -16,6 +16,9 @@ const Profile = () => {
   const [isFollowing, setIsFollowing] = useState(false);
   const [listingsCount, setListingsCount] = useState(0);
   const [relistingId, setRelistingId] = useState(null);
+  const [peopleList, setPeopleList] = useState(null);
+  const peopleDialogRef = useRef(null);
+  const peopleReturnFocusRef = useRef(null);
 
   // Calculate isOwnProfile early so it can be used in handleFollow and JSX
   const isOwnProfile = currentUser && (currentUser.id || currentUser._id) === id;
@@ -63,6 +66,40 @@ const Profile = () => {
       setRelistingId(null);
     }
   };
+
+  // Followers/Following counts were dead text even though the server exposes
+  // both lists. Opening one loads the people, closes on Escape or the backdrop,
+  // and hands focus back to the count that was clicked.
+  const openPeopleList = async (kind, trigger) => {
+    if (trigger) peopleReturnFocusRef.current = trigger;
+    setPeopleList({ kind, loading: true, users: [], error: '' });
+    try {
+      const res = await api.get(`/users/${id}/${kind}`);
+      setPeopleList({ kind, loading: false, users: Array.isArray(res.data) ? res.data : [], error: '' });
+    } catch (error) {
+      setPeopleList({ kind, loading: false, users: [], error: 'Could not load this list.' });
+    }
+  };
+
+  const closePeopleList = () => {
+    setPeopleList(null);
+    peopleReturnFocusRef.current?.focus?.();
+  };
+
+  const peopleOpen = Boolean(peopleList);
+
+  useEffect(() => {
+    if (!peopleOpen) return undefined;
+    const handleKey = (event) => {
+      if (event.key === 'Escape') {
+        setPeopleList(null);
+        peopleReturnFocusRef.current?.focus?.();
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    peopleDialogRef.current?.focus();
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [peopleOpen]);
 
   const handleFollow = async () => {
     if (!currentUser) {
@@ -165,14 +202,24 @@ const Profile = () => {
               <strong style={{ fontSize: 20 }}>{listingsCount}</strong>
               <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>Listings</span>
             </span>
-            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={(event) => openPeopleList('followers', event.currentTarget)}
+              aria-haspopup="dialog"
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}
+            >
               <strong style={{ fontSize: 20 }}>{profile.followers?.length || 0}</strong>
               <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>Followers</span>
-            </span>
-            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+            </button>
+            <button
+              type="button"
+              onClick={(event) => openPeopleList('following', event.currentTarget)}
+              aria-haspopup="dialog"
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'inherit', font: 'inherit' }}
+            >
               <strong style={{ fontSize: 20 }}>{profile.following?.length || 0}</strong>
               <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>Following</span>
-            </span>
+            </button>
           </div>
           <div className="profile-actions">
             {isOwnProfile ? (
@@ -226,6 +273,75 @@ const Profile = () => {
           </div>
         )}
       </div>
+
+      {peopleList && (
+        <div
+          className="modal-overlay"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closePeopleList(); }}
+        >
+          <div
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="people-list-title"
+            ref={peopleDialogRef}
+            tabIndex={-1}
+            style={{ padding: 'var(--td-space-lg)' }}
+          >
+            <div className="flex-between" style={{ marginBottom: 12 }}>
+              <h2 id="people-list-title" style={{ margin: 0, fontSize: 20 }}>
+                {peopleList.kind === 'followers' ? 'Followers' : 'Following'}
+              </h2>
+              <button type="button" className="btn btn-sm btn-outline" onClick={closePeopleList}>Close</button>
+            </div>
+
+            {peopleList.loading && <p role="status" style={{ color: 'var(--td-text-tertiary)' }}>Loading...</p>}
+
+            {peopleList.error && (
+              <div role="alert" style={{ color: 'var(--td-error)' }}>
+                <p>{peopleList.error}</p>
+                <button type="button" className="btn btn-sm btn-outline" onClick={() => openPeopleList(peopleList.kind)}>Try again</button>
+              </div>
+            )}
+
+            {!peopleList.loading && !peopleList.error && peopleList.users.length === 0 && (
+              <p style={{ color: 'var(--td-text-tertiary)' }}>
+                {peopleList.kind === 'followers' ? 'No followers yet.' : 'Not following anyone yet.'}
+              </p>
+            )}
+
+            {!peopleList.loading && !peopleList.error && peopleList.users.length > 0 && (
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
+                {peopleList.users.map((person) => (
+                  <li key={person._id}>
+                    <Link
+                      to={`/profile/${person._id}`}
+                      onClick={closePeopleList}
+                      style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '8px 4px', textDecoration: 'none', color: 'inherit' }}
+                    >
+                      <img
+                        src={person.avatar || `https://ui-avatars.com/api/?name=${encodeURIComponent(person.name || 'U')}&background=FF385C&color=fff&size=64`}
+                        alt=""
+                        width={40}
+                        height={40}
+                        style={{ borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
+                      />
+                      <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                        <strong>{person.name}</strong>
+                        {person.bio && (
+                          <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {person.bio}
+                          </span>
+                        )}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

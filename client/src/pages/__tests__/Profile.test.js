@@ -38,13 +38,13 @@ describe('Profile page', () => {
     prime(false);
     renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
     expect((await screen.findAllByText('Seller One')).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /Follow/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Follow$/ })).toBeInTheDocument();
   });
   test('follow button calls the follow endpoint', async () => {
     prime(false);
     api.post.mockResolvedValue({ data: { following: true } });
     renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
-    const btn = await screen.findByRole('button', { name: /Follow/ });
+    const btn = await screen.findByRole('button', { name: /^Follow$/ });
     fireEvent.click(btn);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
   });
@@ -85,5 +85,53 @@ describe('Profile page', () => {
     renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
     await screen.findByText('Vintage Denim Jacket');
     expect(screen.queryByRole('button', { name: /relist/i })).toBeNull();
+  });
+
+  const primePeople = (lists = {}) => {
+    api.get.mockImplementation((url) => {
+      const target = String(url);
+      for (const [kind, people] of Object.entries(lists)) {
+        if (target === `/users/user123/${kind}`) return Promise.resolve({ data: people });
+      }
+      if (target.startsWith('/users/'))
+        return Promise.resolve({ data: { user: { _id: 'user123', name: 'Test User', followers: [], following: [] }, listingsCount: 0 } });
+      if (target.startsWith('/listings/user/')) return Promise.resolve({ data: { listings: [] } });
+      return Promise.resolve({ data: {} });
+    });
+  };
+
+  test('opening Followers lists the people behind the count', async () => {
+    primePeople({ followers: [{ _id: 'u2', name: 'Ada Lovelace', bio: 'Vintage collector', avatar: '' }] });
+    renderPageWithRoute(<Profile />, { route: '/profile/user123', path: '/profile/:id' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /followers/i }));
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/users/user123/followers');
+    const name = await screen.findByText('Ada Lovelace');
+    expect(name.closest('a')).toHaveAttribute('href', '/profile/u2');
+  });
+
+  test('an empty Following list says so instead of showing nothing', async () => {
+    primePeople({ following: [] });
+    renderPageWithRoute(<Profile />, { route: '/profile/user123', path: '/profile/:id' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /following/i }));
+
+    expect(await screen.findByText('Not following anyone yet.')).toBeInTheDocument();
+  });
+
+  test('Escape closes the list and returns focus to the count', async () => {
+    primePeople({ followers: [{ _id: 'u2', name: 'Ada Lovelace', bio: '', avatar: '' }] });
+    renderPageWithRoute(<Profile />, { route: '/profile/user123', path: '/profile/:id' });
+
+    const trigger = await screen.findByRole('button', { name: /followers/i });
+    fireEvent.click(trigger);
+    await screen.findByRole('dialog');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement).toBe(trigger);
   });
 });
