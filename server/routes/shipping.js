@@ -13,6 +13,7 @@ const { calculatePaymentBreakdown } = require('../config/payments');
 const { calculateBoostFee } = require('../config/boost');
 const { allocatePostage, round2 } = require('../utils/postageFunding');
 const { isValidObjectId } = require('../utils/validators');
+const { sellerParcelAddress } = require('../services/shippingPurchase');
 const {
   createShippingLabel,
   getTracker,
@@ -469,14 +470,26 @@ async function ensureTransactionLabel(transaction) {
     const seller = await User.findById(transaction.seller).select('name');
     sellerName = seller?.name;
   }
+  // Batch checkouts buy the first label straight from the seller's saved
+  // address and never store it on the transaction, so a re-purchase after a
+  // void had no origin and failed 422 "seller address is incomplete". Resolve
+  // the same origin checkout uses and persist it for later calls.
+  let sellerAddress = transaction.sellerAddress;
+  if (!sellerAddress?.street1) {
+    const seller = transaction.seller && transaction.seller.shippingAddress
+      ? transaction.seller
+      : await User.findById(transaction.seller || transaction.seller?._id).select('name shippingAddress');
+    sellerAddress = sellerParcelAddress(seller, transaction.shippingAddress?.country);
+  }
   const label = await createShippingLabel({
     // sellerAddress stores the parcel origin, not the display name.
-    fromAddress: { ...(transaction.sellerAddress || {}), name: sellerName },
+    fromAddress: { ...sellerAddress, name: sellerAddress.fullName || sellerName },
     toAddress: transaction.shippingAddress || {},
     weightKg: transaction.shipping?.weight || 0.5,
     reference: `transaction:${transaction._id}`,
     declaredValue: transaction.itemPrice || 0,
   });
+  transaction.sellerAddress = sellerAddress;
   transaction.shipping = {
     ...transaction.shipping,
     ...shippingLabelPayload(label),

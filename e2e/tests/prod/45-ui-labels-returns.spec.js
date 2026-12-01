@@ -97,6 +97,10 @@ test.describe('45 · shipping labels and returns through the browser', () => {
     await sellerPage.goto(`/orders/${orderId}`);
     await expect(sellerPage.getByRole('heading', { name: 'Shipping Label' })).toBeVisible({ timeout: 20_000 });
 
+    const before = await api.req('get', `/api/transactions/${txnId}`, { token: sellerToken });
+    const oldTracking = (before.data.transaction || before.data).shipping?.trackingNumber;
+    expect(oldTracking).toBeTruthy();
+
     // Payment already buys a label, so the seller's first action is voiding it.
     const voidButton = sellerPage.getByRole('button', { name: /Void label/i });
     await expect(voidButton).toBeVisible({ timeout: 20_000 });
@@ -108,8 +112,25 @@ test.describe('45 · shipping labels and returns through the browser', () => {
     await sellerPage.getByRole('alertdialog').getByRole('button', { name: /Void label/i }).click();
     expect((await voidResponse).status()).toBe(200);
 
-    // With the label voided the page swaps to the purchase control.
+    // With the label voided the page swaps to the purchase control, and
+    // re-purchasing must actually succeed (it used to 422 because the batch
+    // checkout never stored the seller's parcel origin on the transaction).
     await expect(sellerPage.getByRole('button', { name: /Create shipping label/i })).toBeVisible({ timeout: 20_000 });
+    const createResponse = sellerPage.waitForResponse(
+      (r) => r.url().includes(`/api/shipping/label/${txnId}`) && r.request().method() === 'POST',
+      { timeout: 20_000 },
+    );
+    await sellerPage.getByRole('button', { name: /Create shipping label/i }).click();
+    const created = await createResponse;
+    const createdBody = await created.json();
+    expect(created.status(), JSON.stringify(createdBody)).toBe(200);
+    expect(createdBody.trackingNumber).toBeTruthy();
+    expect(createdBody.trackingNumber).not.toBe(oldTracking);
+
+    const after = await api.req('get', `/api/transactions/${txnId}`, { token: sellerToken });
+    const afterTx = after.data.transaction || after.data;
+    expect(afterTx.shipping?.trackingNumber).toBe(createdBody.trackingNumber);
+    expect(afterTx.shipping?.voided).toBe(false);
   });
 
   test('S45.2 seller downloads the label PDF', async () => {

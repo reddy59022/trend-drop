@@ -298,4 +298,36 @@ describe('Shipping Labels (EasyPost Integration)', () => {
     expect(voidRes.status).toBe(400);
     expect(voidRes.body.message).toContain('delivered');
   });
+
+  test('SL.12 A voided label can be re-purchased when checkout never stored a seller origin', async () => {
+    // Batch checkout buys the first label from the seller's saved address but
+    // does not copy it onto the transaction; re-purchasing after a void used to
+    // fail 422 "The seller address is incomplete".
+    const txn = await Transaction.create({
+      listing: testListing._id, buyer: buyerId, seller: sellerId, itemPrice: 50,
+      paymentBreakdown: { subtotal: 50, totalPaid: 60, sellerEarnings: 45 },
+      shippingAddress: { fullName: 'Buyer', street1: '456 St', city: 'Austin', state: 'TX', postalCode: '78701', country: 'US' },
+      status: 'paid',
+      shipping: { trackingNumber: 'EZSOLD0000000000000', carrier: 'USPS', shipmentId: 'shp_mock_old', voided: false },
+    });
+
+    const voidRes = await request(app)
+      .post(`/api/shipping/void/${txn._id}`)
+      .set('Authorization', `Bearer ${sellerToken}`);
+    expect(voidRes.status).toBe(200);
+
+    const labelRes = await request(app)
+      .post(`/api/shipping/label/${txn._id}`)
+      .set('Authorization', `Bearer ${sellerToken}`);
+
+    expect(labelRes.status).toBe(200);
+    expect(labelRes.body.trackingNumber).toBeDefined();
+    expect(labelRes.body.trackingNumber).not.toBe('EZSOLD0000000000000');
+    expect(labelRes.body.fromAddress.street1).toBe('123 St');
+
+    const saved = await Transaction.findById(txn._id).lean();
+    expect(saved.shipping.trackingNumber).toBe(labelRes.body.trackingNumber);
+    expect(saved.shipping.voided).toBe(false);
+    expect(saved.sellerAddress.street1).toBe('123 St');
+  });
 });
