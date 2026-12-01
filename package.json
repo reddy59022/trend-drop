@@ -26,7 +26,8 @@
     "test:security": "node scripts/verify-test-hermetic.js",
     "verify:prod-label": "node scripts/verify-prod-label-recreate.js",
     "backfill:seller-address": "node scripts/backfill-transaction-seller-address.js",
-    "test:ci": "npm run test:security && npm run test:server && npm run test:e2e"
+    "test:ci": "npm run test:security && npm run test:server && npm run test:e2e",
+    "reset:test-data": "node scripts/reset-test-data.js"
   },
   "engines": {
     "node": ">=14.0.0"

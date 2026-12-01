@@ -83,3 +83,6 @@ e2e/reports/
 # Production audit screenshots are committed as evidence (no ignore rule —
 # the old `aud/*.png` pattern targeted a nonexistent folder and silently
 # left 8 files out of sync).
+
+# Database exports written by scripts/reset-test-data.js
+backups/

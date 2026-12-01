@@ -52,6 +52,7 @@ describe('scripts/ database guard audit', () => {
     expect(dbScripts.sort()).toEqual([
       'backfill-transaction-seller-address.js',
       'migrate-listing-placeholders.js',
+      'reset-test-data.js',
     ]);
   });
 
