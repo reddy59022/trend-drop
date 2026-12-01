@@ -300,6 +300,28 @@ const Navbar = () => {
     setPrefsOpen(false);
   };
 
+  // One list of account destinations feeds both the desktop dropdown and the
+  // phone drawer, so the two can never drift apart.
+  const accountLinks = user ? [
+    { to: `/profile/${user.id || user._id}`, label: 'My Profile', icon: FaUser },
+    { to: `/closet/${user.id || user._id}`, label: 'My Closet', icon: FaTshirt },
+    { to: '/seller-dashboard', label: 'Seller Dashboard', icon: FaStore },
+    { to: '/offers', label: 'Offers', icon: FaExchangeAlt },
+    { to: '/transactions', label: 'Transactions', icon: FaShieldAlt },
+    { to: '/auctions', label: 'Auctions', icon: FaGavel },
+    { to: '/returns', label: 'Returns', icon: FaUndo },
+    { to: '/referrals', label: 'Referrals', icon: FaUserPlus },
+    { to: '/seller-badges', label: 'Seller Badges', icon: FaAward },
+    { to: '/price-suggestion', label: 'Price Suggestion', icon: FaTag },
+    { to: '/fraud-protection', label: 'Fraud Protection', icon: FaShieldAlt },
+    { to: '/wishlist', label: 'Wishlist', icon: FaHeart },
+    { to: '/reviews', label: 'Reviews', icon: FaStar },
+    { to: '/settings', label: 'Settings', icon: FaCog },
+    ...(user.role === 'admin' || user.role === 'moderator'
+      ? [{ to: '/admin', label: 'Admin', icon: FaShieldAlt }]
+      : []),
+  ] : [];
+
   // Check if a route is active
   const isActive = (path) => {
     if (path === '/') return location.pathname === '/';
@@ -377,6 +399,19 @@ const Navbar = () => {
 
         {/* Desktop Menu */}
         <div className={`navbar-menu ${menuOpen ? 'active' : ''}`}>
+          {/* Drawer top bar. On a short (landscape) phone the sheet goes
+              full-screen over the header, so it needs its own close control. */}
+          <div className="drawer-topbar">
+            <span className="drawer-title">Menu</span>
+            <button
+              type="button"
+              className="drawer-close"
+              onClick={() => setMenuOpen(false)}
+              aria-label="Close menu"
+            >
+              <FaTimes />
+            </button>
+          </div>
           <Link 
             to="/feed" 
             className={`nav-link ${isActive('/feed') ? 'active' : ''}`}
@@ -460,7 +495,9 @@ const Navbar = () => {
           {user ? (
             <>
               {/* Notification Bell */}
-              <Link to="/notifications" className="nav-icon-link" title="Notifications" onClick={() => setMenuOpen(false)}>
+              {/* The badge count is visible text inside the link, so it must be
+                  part of the accessible name (WCAG 2.5.3). */}
+              <Link to="/notifications" className="nav-icon-link" title="Notifications" aria-label={unreadNotifications > 0 ? `Notifications, ${unreadNotifications} unread` : 'Notifications'} onClick={() => setMenuOpen(false)}>
                 <FaBell />
                 {unreadNotifications > 0 && (
                   <span className="nav-icon-badge">
@@ -470,17 +507,17 @@ const Navbar = () => {
               </Link>
 
               {/* Wishlist */}
-              <Link to="/wishlist" className="nav-icon-link" title="Wishlist" onClick={() => setMenuOpen(false)}>
+              <Link to="/wishlist" className="nav-icon-link" title="Wishlist" aria-label="Wishlist" onClick={() => setMenuOpen(false)}>
                 <FaHeart />
               </Link>
 
               {/* Messages */}
-              <Link to="/messages" className="nav-icon-link" title="Messages" onClick={() => setMenuOpen(false)}>
+              <Link to="/messages" className="nav-icon-link" title="Messages" aria-label="Messages" onClick={() => setMenuOpen(false)}>
                 <FaEnvelope />
               </Link>
 
               {/* Cart */}
-              <Link to="/cart" className="nav-icon-link" title="Cart" onClick={() => setMenuOpen(false)}>
+              <Link to="/cart" className="nav-icon-link" title="Cart" aria-label={cartCount > 0 ? `Cart, ${cartCount} ${cartCount === 1 ? 'item' : 'items'}` : 'Cart'} onClick={() => setMenuOpen(false)}>
                 <FaShoppingBag />
                 {cartCount > 0 && (
                   <span className="nav-icon-badge">{cartCount}</span>
@@ -488,7 +525,7 @@ const Navbar = () => {
               </Link>
 
               {/* Profile Dropdown */}
-              <div className="nav-dropdown" ref={dropdownRef}>
+              <div className="nav-dropdown user-menu" ref={dropdownRef}>
                 {/* The visible first name must be part of the accessible name
                     (WCAG 2.5.3 Label in Name), so voice control can say it. */}
                 <button
@@ -508,49 +545,16 @@ const Navbar = () => {
                 
                 {dropdownOpen && (
                   <div className="nav-dropdown-menu">
-                    <Link
-                      to={`/profile/${user.id || user._id}`}
-                      className="dropdown-item"
-                      onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}
-                    >
-                      <FaUser size={14} /> My Profile
-                    </Link>
-                    <Link to="/seller-dashboard" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaStore size={14} /> Seller Dashboard
-                    </Link>
-                    <Link to="/offers" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaExchangeAlt size={14} /> Offers
-                    </Link>
-                    <Link to="/transactions" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaShieldAlt size={14} /> Transactions
-                    </Link>
-                    <Link to="/auctions" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaGavel size={14} /> Auctions
-                    </Link>
-                    <Link to="/returns" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaUndo size={14} /> Returns
-                    </Link>
-                    <Link to="/referrals" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaUserPlus size={14} /> Referrals
-                    </Link>
-                    <Link to="/seller-badges" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaAward size={14} /> Seller Badges
-                    </Link>
-                    <Link to="/price-suggestion" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaTag size={14} /> Price Suggestion
-                    </Link>
-                    <Link to="/fraud-protection" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaShieldAlt size={14} /> Fraud Protection
-                    </Link>
-                    <Link to="/wishlist" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaHeart size={14} /> Wishlist
-                    </Link>
-                    <Link to="/reviews" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaStar size={14} /> Reviews
-                    </Link>
-                    <Link to="/settings" className="dropdown-item" onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}>
-                      <FaCog size={14} /> Settings
-                    </Link>
+                    {accountLinks.map(({ to, label, icon: Icon }) => (
+                      <Link
+                        key={label}
+                        to={to}
+                        className="dropdown-item"
+                        onClick={() => { setDropdownOpen(false); setMenuOpen(false); }}
+                      >
+                        <Icon size={14} /> {label}
+                      </Link>
+                    ))}
                     <button className="dropdown-item logout-btn" onClick={handleLogout}>
                       <FaSignOutAlt size={14} /> Logout
                     </button>
@@ -566,6 +570,23 @@ const Navbar = () => {
               <Link to="/register" className="nav-link register-btn" onClick={() => setMenuOpen(false)}>
                 Join
               </Link>
+            </div>
+          )}
+
+          {/* Phone drawer. At <=768px the desktop profile dropdown is hidden
+              (it opened clipped inside this short scroll sheet), so every
+              account area is a full-width labelled row here instead. */}
+          {user && (
+            <div className="navbar-mobile-account">
+              <span className="mobile-drawer-heading">Account</span>
+              {accountLinks.map(({ to, label, icon: Icon }) => (
+                <Link key={label} to={to} className="dropdown-item" onClick={() => setMenuOpen(false)}>
+                  <Icon size={16} /> {label}
+                </Link>
+              ))}
+              <button type="button" className="dropdown-item logout-btn" onClick={handleLogout}>
+                <FaSignOutAlt size={16} /> Logout
+              </button>
             </div>
           )}
         </div>

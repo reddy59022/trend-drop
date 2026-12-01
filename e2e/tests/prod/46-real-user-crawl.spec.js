@@ -9,7 +9,7 @@
  * Each test drives the browser the way a person does and fails on those
  * symptoms rather than on which endpoint was called.
  */
-const { test, expect } = require('@playwright/test');
+const { test, expect, devices } = require('@playwright/test');
 const { makeApi, BASE_URL, IS_PROD } = require('./helpers');
 
 /** Same-origin responses a signed-out visitor is expected to be refused. */
@@ -307,6 +307,88 @@ test.describe('46 · real-user crawl', () => {
     await expect(main).toBeVisible({ timeout: 20_000 });
     await expect(main).not.toContainText(/Something went wrong/i);
     await expect(main).toContainText(/no (results|items)|nothing found|0 items/i, { timeout: 15_000 });
+  });
+
+  test('S46.17 a signed-in phone user reaches every account area from the menu', async () => {
+    // iPhone 13 Pro in Safari: the visible viewport is 390x664 once the browser
+    // chrome is on screen. The account links used to live in a dropdown that
+    // opened clipped inside the short drawer, so Seller Dashboard and
+    // Transactions had no reachable path at all.
+    const phone = await context.browser().newContext({ ...devices['iPhone 13 Pro'], baseURL: BASE_URL });
+    const mobile = await phone.newPage();
+    await mobile.goto('/login');
+    await mobile.evaluate((token) => localStorage.setItem('token', token), buyerToken);
+    await mobile.goto('/', { waitUntil: 'domcontentloaded' });
+
+    await mobile.getByRole('button', { name: 'Toggle menu' }).click();
+    const drawer = mobile.locator('.navbar-mobile-account');
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
+
+    const viewport = mobile.viewportSize();
+    const problems = [];
+    for (const label of ['My Profile', 'My Closet', 'Seller Dashboard', 'Transactions', 'Wishlist', 'Settings', 'Logout']) {
+      let row = drawer.getByRole('link', { name: label });
+      if ((await row.count()) === 0) row = drawer.getByRole('button', { name: label });
+      if ((await row.count()) === 0) { problems.push(`${label} is missing from the drawer`); continue; }
+
+      await row.first().scrollIntoViewIfNeeded();
+      const box = await row.first().boundingBox();
+      if (!box) { problems.push(`${label} has no layout box`); continue; }
+      if (box.y < 0 || box.y + box.height > viewport.height) {
+        problems.push(`${label} is clipped: y=${Math.round(box.y)} h=${Math.round(box.height)} in a ${viewport.height}px viewport`);
+      }
+    }
+    expect(problems, problems.join('\n')).toEqual([]);
+
+    await drawer.getByRole('link', { name: 'Seller Dashboard' }).click();
+    await mobile.waitForURL(/\/seller-dashboard/, { timeout: 20_000 });
+    await expect(mobile.locator('main#main-content')).toBeVisible({ timeout: 15_000 });
+
+    await phone.close();
+  });
+
+  test('S46.18 an iPad keeps the header and account areas on screen', async () => {
+    // 834px is wider than the old 768px drawer cut-off, so this size got the
+    // inline desktop header — which is a fixed ~1006px wide and pushed the
+    // profile and preferences controls off the right edge.
+    const tablet = await context.browser().newContext({
+      baseURL: BASE_URL,
+      viewport: { width: 834, height: 1112 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page2 = await tablet.newPage();
+    await page2.goto('/login');
+    await page2.evaluate((token) => localStorage.setItem('token', token), buyerToken);
+    await page2.goto('/', { waitUntil: 'domcontentloaded' });
+    // Measure the rendered header, not the empty shell behind it.
+    await expect(page2.getByRole('button', { name: 'Toggle menu' })).toBeVisible({ timeout: 20_000 });
+
+    const header = await page2.evaluate(() => {
+      const right = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 ? Math.round(r.right) : null;
+      };
+      return { vw: window.innerWidth, prefs: right('.prefs-trigger'), toggle: right('.menu-toggle'), docScroll: document.documentElement.scrollWidth };
+    });
+    const problems = [];
+    if (header.docScroll > header.vw + 2) problems.push(`page scrolls sideways (${header.docScroll}px in ${header.vw}px)`);
+    if (header.toggle === null) problems.push('no menu button on the tablet header');
+    else if (header.toggle > header.vw) problems.push(`menu button off screen at ${header.toggle}px in ${header.vw}px`);
+    if (header.prefs !== null && header.prefs > header.vw) problems.push(`preferences off screen at ${header.prefs}px in ${header.vw}px`);
+
+    await page2.getByRole('button', { name: 'Toggle menu' }).click();
+    const drawer = page2.locator('.navbar-mobile-account');
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
+    await drawer.getByRole('link', { name: 'Seller Dashboard' }).scrollIntoViewIfNeeded();
+    await expect(drawer.getByRole('link', { name: 'Seller Dashboard' })).toBeVisible();
+    await expect(drawer.getByRole('link', { name: 'Transactions' })).toBeVisible();
+    await expect(drawer.getByRole('button', { name: 'Logout' })).toHaveCount(1);
+
+    await tablet.close();
+    expect(problems, problems.join('\n')).toEqual([]);
   });
 
   test('S46.12 the mobile bottom bar navigates between screens', async () => {

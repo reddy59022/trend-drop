@@ -318,3 +318,205 @@
     max-width: 1760px;
   }
 }
+
+/* ============================================================
+   ONE DRAWER FOR PHONES AND TABLETS (<=1024px)
+
+   Phones (<=768px) had a scroll sheet, but the account links lived inside the
+   desktop profile dropdown: opening it inside the sheet pushed Seller
+   Dashboard / Transactions / Settings below the clipped edge, so a signed-in
+   seller could not reach their own tools at all.
+
+   Between 769px and 1024px it was worse: the inline desktop header is a fixed
+   ~1006px wide, so on an iPad the profile trigger and the preferences control
+   sat off the right edge of the screen.
+
+   Below 1024px the header now uses the same drawer, lists every account area
+   as a full-width labelled row, and sizes its scroll area in dvh so Safari's
+   collapsing toolbars cannot cut the last rows off.
+   ============================================================ */
+.navbar-mobile-account {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .menu-toggle {
+    display: flex;
+  }
+
+  /* Same sheet at both widths: a scrolling panel hanging from the measured
+     navbar height, opaque so page content cannot show through. */
+  .navbar-menu {
+    display: none;
+    position: fixed;
+    top: var(--td-navbar-h, 128px);
+    left: 0;
+    right: 0;
+    z-index: var(--td-z-dropdown);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: var(--td-space-sm);
+    background: var(--td-surface);
+    background-image: none;
+    border-bottom: 1px solid var(--td-border);
+    box-shadow: var(--td-shadow-lg);
+    max-height: calc(100vh - var(--td-navbar-h, 128px) - 92px);
+    max-height: calc(100dvh - var(--td-navbar-h, 128px) - 92px);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    padding-bottom: calc(var(--td-space-md) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .navbar-menu.active {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  /* Full-width rows instead of inline pills of different widths. */
+  .navbar-menu .nav-link,
+  .navbar-menu .nav-dropdown {
+    flex: 0 0 100%;
+  }
+
+  .navbar-menu .nav-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    color: var(--td-text);
+  }
+
+  .navbar-menu .nav-dropdown > .nav-dropdown-trigger {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    text-align: left;
+  }
+
+  .navbar-menu .nav-icon-link {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+  }
+
+  /* Replaced by the labelled rows below: a nested dropdown cannot open inside
+     a scrolling sheet without being clipped. */
+  .navbar-menu .nav-dropdown.user-menu {
+    display: none;
+  }
+
+  .navbar-mobile-account {
+    display: flex;
+    flex: 0 0 100%;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: var(--td-space-sm);
+    border-top: 1px solid var(--td-border);
+  }
+
+  .navbar-mobile-account .mobile-drawer-heading {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--td-text-secondary);
+    padding: 0 4px;
+  }
+
+  .navbar-mobile-account .dropdown-item {
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    color: var(--td-text);
+  }
+
+  .navbar-mobile-account .dropdown-item.logout-btn {
+    color: var(--td-error);
+  }
+
+  /* The header keeps logo + search + preferences + the menu button; the search
+     takes the free space instead of collapsing to a 64px stub. */
+  .search-form {
+    flex: 1 1 auto;
+    min-width: 140px;
+    max-width: 520px;
+  }
+
+  .navbar-container {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Landscape phones are only ~390px tall: the floating dock's 92px reservation
+   would leave the drawer a 170px peephole. On short viewports the sheet uses
+   the full height under the navbar and scrolls its own content. */
+@media (max-width: 1024px) and (max-height: 480px) {
+  .navbar-menu {
+    max-height: calc(100dvh - var(--td-navbar-h, 128px) - 8px);
+  }
+}
+
+/* Drawer top bar (phones/tablets only). */
+.drawer-topbar {
+  display: none;
+}
+
+@media (max-width: 1024px) {
+  .navbar-menu .drawer-topbar {
+    display: flex;
+    flex: 0 0 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .navbar-menu .drawer-title {
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--td-text);
+    padding-left: 4px;
+  }
+
+  .navbar-menu .drawer-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    color: var(--td-text);
+    border: none;
+    font-size: 16px;
+  }
+}
+
+/* Landscape phones: the header is tall (search wraps) and leaves almost no
+   room below it, so the drawer takes the whole screen and supplies its own
+   close button. */
+@media (max-width: 1024px) and (max-height: 480px) {
+  .navbar-menu.active {
+    /* !important: an earlier layer pins the drawer below the navbar with
+       !important, which would push this full-screen sheet off the bottom. */
+    top: 0 !important;
+    height: 100dvh;
+    max-height: 100dvh;
+    z-index: calc(var(--td-z-dropdown) + 1);
+    padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  }
+}

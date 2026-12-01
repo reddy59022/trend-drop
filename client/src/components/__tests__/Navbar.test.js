@@ -10,7 +10,7 @@
  */
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { routerFuture } from '../../test-utils';
 
@@ -21,7 +21,7 @@ jest.mock('../../context/ThemeContext', () => ({
 
 jest.mock('../../context/AuthContext', () => ({
   __esModule: true,
-  useAuth: () => ({ user: null, logout: jest.fn() }),
+  useAuth: () => ({ user: globalThis.__tdNavUser || null, logout: jest.fn() }),
 }));
 
 jest.mock('../../context/CartContext', () => ({
@@ -77,6 +77,57 @@ beforeEach(() => {
 
 afterEach(() => {
   delete globalThis.__tdThemeMock;
+  delete globalThis.__tdNavUser;
+});
+
+describe('phone menu — every account area is reachable', () => {
+  const signedIn = (overrides = {}) => {
+    globalThis.__tdNavUser = { _id: 'u1', id: 'u1', name: 'Alex Rivera', avatar: '', role: 'seller', ...overrides };
+  };
+  const openDrawer = () => {
+    renderNavbar();
+    fireEvent.click(screen.getByRole('button', { name: /toggle menu/i }));
+    return document.querySelector('.navbar-mobile-account');
+  };
+
+  test('a signed-in seller gets labelled account rows, not a hidden dropdown', () => {
+    signedIn();
+    const drawer = openDrawer();
+
+    expect(drawer).not.toBeNull();
+    const rows = within(drawer);
+    expect(rows.getByRole('link', { name: /my profile/i })).toHaveAttribute('href', '/profile/u1');
+    expect(rows.getByRole('link', { name: /my closet/i })).toHaveAttribute('href', '/closet/u1');
+    expect(rows.getByRole('link', { name: /seller dashboard/i })).toHaveAttribute('href', '/seller-dashboard');
+    expect(rows.getByRole('link', { name: /transactions/i })).toHaveAttribute('href', '/transactions');
+    expect(rows.getByRole('link', { name: /offers/i })).toHaveAttribute('href', '/offers');
+    expect(rows.getByRole('link', { name: /settings/i })).toHaveAttribute('href', '/settings');
+    expect(rows.getByRole('button', { name: /logout/i })).toBeInTheDocument();
+    // Role-specific console link is absent for a plain seller.
+    expect(rows.queryByRole('link', { name: /^admin$/i })).not.toBeInTheDocument();
+  });
+
+  test('an admin also gets the admin console row', () => {
+    signedIn({ role: 'admin' });
+    const drawer = openDrawer();
+    expect(within(drawer).getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin');
+  });
+
+  test('drawer icon links carry accessible names', () => {
+    signedIn();
+    openDrawer();
+    const drawer = document.querySelector('.navbar-mobile-account');
+    const nav = drawer.closest('.navbar-menu');
+    const icons = within(nav).getAllByRole('link', { name: /notifications|wishlist|messages|cart/i });
+    expect(icons.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test('a guest still sees login and join', () => {
+    renderNavbar();
+    fireEvent.click(screen.getByRole('button', { name: /toggle menu/i }));
+    expect(screen.getByRole('link', { name: /^login$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^join$/i })).toBeInTheDocument();
+  });
 });
 
 describe('Navbar top-right — auto-selected country + currency (IP geo)', () => {
