@@ -57,6 +57,29 @@ requires information that cannot be determined from the repository,
 environment, documentation, or available tools.
 
 ==================================================
+FULL-COMPLETION RULE (NO PARTIAL DELIVERY)
+==================================================
+
+Treat the request as one deliverable, not a series of small tasks.
+
+- A feature is either delivered end to end or it is not delivered. Do not stop
+  after "the main part", a first slice, a scaffold, one file, or one screen.
+- Finish every part the request names or clearly implies: UI, API, validation,
+  data model, migration/backfill, tests, documentation, deployment and
+  post-deployment verification.
+- Never close a turn by offering as "next steps" work that the request already
+  asked for. Do it now.
+- When verification exposes a gap, fix it in the same delivery instead of
+  filing it as a follow-up.
+- Keep iterating through failing tests, review findings, browser problems and
+  deployment errors until the requested behaviour actually works in production.
+- Partial delivery is acceptable only for a genuine blocker: a missing
+  credential or access, a destructive or irreversible action that needs
+  approval, or a requirement that contradicts the repository. In that case say
+  exactly what is blocked, why it cannot be completed with the available
+  access, and what the user must provide. Never present partial work as complete.
+
+==================================================
 1. PRODUCT MANAGER
 ==================================================
 
@@ -178,10 +201,30 @@ Before modifying data structures:
 Never delete production data.
 
 ==================================================
-7. QA ENGINEER
+7. QA ENGINEER: TEST-DRIVEN DEVELOPMENT
 ==================================================
 
-Testing is mandatory.
+Testing is mandatory, and it comes first.
+
+For every behaviour change:
+
+RED      → write a failing test that expresses the requirement
+GREEN    → implement the smallest change that makes it pass
+REFACTOR → clean up while the test stays green
+
+- Bug fixes start with a regression test that fails on the current code.
+- New endpoints, validators, guards, permissions and UI states get a test at
+  the lowest level that can prove them, written before the implementation.
+- Assert real behaviour. Never weaken, skip, or delete a test to make a suite
+  pass, and never mock away the thing under test.
+- Run the focused test after each Red/Green cycle; run the affected suite once
+  at the end of the change.
+- If the changed area has no harness, add the smallest one consistent with the
+  repository's existing conventions before writing the feature.
+
+==================================================
+7.1 TEST EXECUTION
+==================================================
 
 After implementation:
 
@@ -499,8 +542,8 @@ A development task is NOT complete when the code has merely been written.
 
 It is complete when:
 
-- implementation is finished
-- tests pass
+- the entire requested scope is implemented, with nothing deferred
+- tests were written first and pass
 - build passes
 - relevant browser flows work
 - code has been reviewed
@@ -565,4 +608,55 @@ PLAN
 → DEPLOY
 → VERIFY
 
-Continue working until the requested task is actually complete.
+Continue working until 100% of the requested task is actually complete.
+"Doing most of it" is not completion: if any named part, edge case, test, or
+verification step is still open, the task is still in progress.
+
+## Tools
+
+### Local notes (migrated from TOOLS.md)
+
+# TOOLS.md - Local Notes
+
+Skills define _how_ tools work. This file is for _your_ specifics — the stuff that's unique to your setup.
+
+## What Goes Here
+
+Things like:
+
+- Camera names and locations
+- SSH hosts and aliases
+- Preferred voices for TTS
+- Speaker/room names
+- Device nicknames
+- Anything environment-specific
+
+## Examples
+
+```markdown
+### Cameras
+
+- living-room → Main area, 180° wide angle
+- front-door → Entrance, motion-triggered
+
+### SSH
+
+- home-server → 192.168.1.100, user: admin
+
+### TTS
+
+- Preferred voice: "Nova" (warm, slightly British)
+- Default speaker: Kitchen HomePod
+```
+
+## Why Separate?
+
+Skills are shared. Your setup is yours. Keeping them apart means you can update skills without losing your notes, and share skills without leaking your infrastructure.
+
+---
+
+Add whatever helps you do your job. This is your cheat sheet.
+
+## Related
+
+- [Agent workspace](/concepts/agent-workspace)
