@@ -13,6 +13,11 @@
  * fix, then voids the replacement so no paid postage is left behind. Use only a
  * throwaway sandbox order you own — never a customer's order.
  *
+ * SAFETY: before touching anything it reads GET /api/shipping/provider and
+ * refuses to continue unless that deployment reports mode "sandbox" or "test"
+ * (and, when reported, keyType "test"). A live-key deployment can therefore
+ * never be talked into buying real postage by a mis-set PROD_BASE_URL.
+ *
  * Usage:
  *   PROD_LABEL_CHECK=1 \
  *   PROD_SELLER_EMAIL=you@example.com \
@@ -71,6 +76,24 @@ const describe = (r) => JSON.stringify({
 
 (async () => {
   console.log(`Target ${BASE_URL} · transaction ${TXN_ID}`);
+
+  // HARD SAFETY GATE: this script buys a label. Refuse unless the deployment
+  // itself reports a sandbox/test shipping provider, so a mis-set PROD_BASE_URL
+  // (or a live-key deploy) can never spend real postage. Fail closed when the
+  // mode cannot be confirmed.
+  const provider = await call('GET', '/api/shipping/provider');
+  if (provider.status !== 200 || !provider.data || typeof provider.data !== 'object') {
+    fail(`cannot confirm the shipping provider mode (${provider.status})`);
+  }
+  const mode = String(provider.data.mode || '').toLowerCase();
+  const keyType = String(provider.data.keyType || '').toLowerCase();
+  if (!['sandbox', 'test'].includes(mode)) {
+    fail(`shipping provider mode is '${mode || 'unknown'}'; refusing to buy real postage (need sandbox/test)`);
+  }
+  if (keyType && keyType !== 'test') {
+    fail(`shipping provider key type is '${keyType}'; refusing to buy real postage (need test)`);
+  }
+  console.log(`  provider ${provider.data.provider || 'unknown'} · mode=${mode} · keyType=${keyType || 'unreported'}`);
 
   const login = await call('POST', '/api/auth/login', null, { email: EMAIL, password: PASSWORD });
   if (login.status !== 200 || !login.data?.token) fail(`login failed (${login.status})`);
