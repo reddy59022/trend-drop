@@ -856,7 +856,7 @@ const Cart = () => {
                   </div>
                   {creditEligible && !showForm && (
                     <div style={{ marginTop: 12, padding: 10, background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)' }}>
-                      <label htmlFor="use-account-credit" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                      <label htmlFor="use-account-credit" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, minHeight: 44, cursor: 'pointer' }}>
                         <input
                           id="use-account-credit"
                           type="checkbox"

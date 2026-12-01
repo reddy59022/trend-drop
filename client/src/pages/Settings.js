@@ -176,7 +176,22 @@ function Settings() {
               <label className="avatar-label">
                 <input type="file" accept="image/*" onChange={handleAvatarChange} style={{ display: 'none' }} />
                 <div style={{ position: 'relative' }}>
-                  <img src={user?.avatar || ''} alt="" style={{ width: 100, height: 100, borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--td-primary)' }} />
+                  {user?.avatar ? (
+                    <img
+                      src={user.avatar}
+                      alt="Your profile"
+                      style={{ width: 100, height: 100, borderRadius: '50%', objectFit: 'cover', border: '3px solid var(--td-primary)' }}
+                    />
+                  ) : (
+                    /* No avatar yet: an image tag with an empty src re-requests the page and
+                       shows a broken-image square, so draw initials instead. */
+                    <div
+                      aria-label="No profile photo yet"
+                      style={{ width: 100, height: 100, borderRadius: '50%', border: '3px solid var(--td-primary)', background: 'var(--td-surface-secondary)', color: 'var(--td-text-secondary)', display: 'grid', placeItems: 'center', fontSize: 32, fontWeight: 700 }}
+                    >
+                      {(user?.name || user?.email || '?').trim().charAt(0).toUpperCase()}
+                    </div>
+                  )}
                   <div style={{ position: 'absolute', bottom: 0, right: 0, width: 32, height: 32, borderRadius: '50%', background: 'var(--td-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12 }}>
                     <FaCamera size={14} />
                   </div>

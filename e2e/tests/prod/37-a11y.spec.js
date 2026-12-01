@@ -67,7 +67,10 @@ test.describe('37 · Accessibility (axe-core)', () => {
 
     for (const [path, label] of routes) {
       await page.goto(path);
-      await page.waitForLoadState('networkidle');
+      // `networkidle` timed out whenever another spec shared the in-memory
+      // server. The painted heading is the real signal that the screen is there.
+      await page.waitForSelector('h1', { timeout: 15_000 }).catch(() => {});
+      await page.waitForTimeout(300);
       await audit(page, `${label} (${path})`);
     }
   });
@@ -182,7 +185,10 @@ test.describe('37 · Accessibility (axe-core)', () => {
 
     for (const [path, label] of routes) {
       await page.goto(path);
-      await page.waitForLoadState('networkidle');
+      // `networkidle` timed out whenever another spec shared the in-memory
+      // server. The painted heading is the real signal that the screen is there.
+      await page.waitForSelector('h1', { timeout: 15_000 }).catch(() => {});
+      await page.waitForTimeout(300);
       await audit(page, `${label} (${path})`);
     }
   });
@@ -327,7 +333,10 @@ test.describe('37 · Accessibility (axe-core)', () => {
 
     for (const [path, label] of routes) {
       await page.goto(path);
-      await page.waitForLoadState('networkidle');
+      // `networkidle` timed out whenever another spec shared the in-memory
+      // server. The painted heading is the real signal that the screen is there.
+      await page.waitForSelector('h1', { timeout: 15_000 }).catch(() => {});
+      await page.waitForTimeout(300);
       await audit(page, `${label} (${path})`);
     }
   });

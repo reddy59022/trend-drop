@@ -542,3 +542,61 @@
     display: none;
   }
 }
+
+/* 769-1024px is still touch: the compact header controls (prefs 38px, menu
+   40px) and the filter rows were below the 44px target the phone layout uses. */
+@media (max-width: 1024px) {
+  .navbar .nav-icon-link,
+  .navbar .menu-toggle,
+  .navbar .global-btn,
+  .navbar .prefs-trigger {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .filter-option {
+    min-height: 44px;
+    padding: 10px 0;
+    align-items: center;
+  }
+}
+
+/* A target's label is the target: 24px is the WCAG 2.5.8 floor, and the UA
+   checkbox/radio widgets render at 16-22px on their own. */
+@media (max-width: 1024px) {
+  input[type='checkbox'],
+  input[type='radio'] {
+    min-width: 20px;
+    min-height: 20px;
+  }
+  label:has(> input[type='checkbox']),
+  label:has(> input[type='radio']) {
+    min-height: 24px;
+  }
+}
+
+/* =====================================================
+   BIG SCREENS: readable measure, capped page width
+   responsive.css writes `#root div { max-width: 100% }`, which silently
+   overrode every page's own --td-max-width and let /auctions (and any other
+   page wrapper) run the full 2560px of a monitor. Restore the design-system
+   cap for page-level wrappers, and keep prose near the 75-character measure
+   people can actually track.
+   ===================================================== */
+@media (min-width: 1281px) {
+  #root main > [class$='-page'],
+  #root main > .page-container {
+    max-width: var(--td-max-width, 1280px);
+    margin-left: auto;
+    margin-right: auto;
+  }
+}
+
+@media (min-width: 1440px) {
+  #root main p,
+  #root main li,
+  #root main blockquote,
+  #root main dd {
+    max-width: 75ch;
+  }
+}
