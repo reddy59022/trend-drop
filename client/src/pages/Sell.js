@@ -282,7 +282,11 @@ const Sell = () => {
       const res = await api.post('/listings', data, { headers: { 'Content-Type': 'multipart/form-data' } });
       toast.success('Listing created!');
       navigate(`/listing/${res.data._id}`);
-    } catch (error) { toast.error(error.response?.data?.message || 'Failed'); }
+    } catch (error) {
+      // "Failed" alone leaves the seller with no idea what to fix.
+      toast.error(error.response?.data?.message
+        || 'Could not publish your listing. Check your photos and try again.');
+    }
     setLoading(false);
   };
 
