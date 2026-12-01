@@ -154,21 +154,18 @@ router.get('/', optionalAuth, async (req, res) => {
 // these numbers now come from the same filter the catalog uses: active,
 // available, unsold, in stock. Aggregations are cached briefly because the
 // home page asks on every visit.
-const MARKET_STATS_TTL_MS = 5 * 60 * 1000;
-// Keyed by market, because a domestic-only catalog shows a different catalogue
-// per country: one shared entry would let the first visitor's country decide the
-// headline every other visitor sees for the next five minutes.
-const marketStatsCache = new Map(); // cacheKey -> { at, body }
+const marketStatsCache = require('../services/marketplaceStatsCache');
 
 router.get('/marketplace-stats', async (req, res) => {
   try {
     // Same scope the catalog list uses, so the tiles can only advertise what the
-    // visitor can actually browse.
+    // visitor can actually browse. Keyed by market: one shared entry would let
+    // the first visitor's country decide the headline for everyone else.
     const country = await visibilityCountry(req);
     const cacheKey = country || 'ALL';
     const cached = marketStatsCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < MARKET_STATS_TTL_MS) {
-      return res.json(cached.body);
+    if (cached) {
+      return res.json(cached);
     }
 
     const liveListing = withCountryMatch(
@@ -201,7 +198,7 @@ router.get('/marketplace-stats', async (req, res) => {
       generatedAt: new Date().toISOString(),
     };
 
-    marketStatsCache.set(cacheKey, { at: Date.now(), body });
+    marketStatsCache.set(cacheKey, body);
     res.json(body);
   } catch (error) {
     console.error('Marketplace stats error:', error);

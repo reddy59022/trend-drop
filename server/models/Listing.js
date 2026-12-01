@@ -276,4 +276,21 @@ listingSchema.index({ 'boost.active': 1, 'boost.endDate': 1 });
 listingSchema.index({ 'boost.priorityScore': -1 });
 listingSchema.index({ likesCount: -1 });
 
+// The public marketplace counters are cached per market; any write to a listing
+// can change them, so they are dropped here rather than remembered by every
+// write path (create, publish, pause, sell, moderate, delete). Lazy require plus
+// a swallow: a cache can never be allowed to break a listing write.
+const dropMarketStats = () => {
+  try {
+    require('../services/marketplaceStatsCache').clear();
+  } catch (e) { /* cache is optional */ }
+};
+listingSchema.post('save', dropMarketStats);
+listingSchema.post('insertMany', dropMarketStats);
+listingSchema.post('findOneAndUpdate', dropMarketStats);
+listingSchema.post('updateOne', dropMarketStats);
+listingSchema.post('updateMany', dropMarketStats);
+listingSchema.post('deleteOne', dropMarketStats);
+listingSchema.post('deleteMany', dropMarketStats);
+
 module.exports = mongoose.model('Listing', listingSchema);
