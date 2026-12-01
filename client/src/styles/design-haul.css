@@ -2431,3 +2431,89 @@ html {
     margin-top: 4px;
   }
 }
+
+/* 6. Search filters: the category/condition radios and checkboxes were UA
+   widgets. In dark the unchecked ring rendered as a grey disc on the dark
+   sheet (barely a control). Draw them from the theme tokens instead. */
+.filter-option input[type='radio'],
+.filter-option input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-content: center;
+  border: 2px solid var(--td-text-tertiary);
+  border-radius: 50%;
+  background: var(--td-surface-secondary);
+  cursor: pointer;
+}
+
+.filter-option input[type='checkbox'] {
+  border-radius: 6px;
+}
+
+.filter-option input[type='radio']:checked {
+  border-color: var(--td-primary);
+}
+
+.filter-option input[type='radio']:checked::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--td-primary);
+}
+
+.filter-option input[type='checkbox']:checked {
+  border-color: var(--td-primary);
+  background: var(--td-primary);
+}
+
+.filter-option input[type='checkbox']:checked::after {
+  content: '';
+  width: 10px;
+  height: 6px;
+  border-left: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  transform: rotate(-45deg) translateY(-1px);
+}
+
+/* 7. Cart quantity stepper. A 44px transparent target around a 14px glyph read
+   as two floating dashes; give the pair its own surface, border and a 16px
+   glyph so the control is recognisable on a phone. */
+.cart-qty-btn {
+  border: 1px solid var(--td-border);
+  border-radius: 10px;
+  background: var(--td-surface-secondary);
+  color: var(--td-text);
+}
+
+.cart-qty-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* 8. Listing-card action chips are always white discs, but their glyph came
+   from a theme text token — light grey on white in dark (1.78:1 for the heart,
+   2.41:1 for the bag). Fixed dark ink, whichever theme is running. */
+.like-btn,
+.quick-cart-btn {
+  color: #2C2A44;
+}
+
+/* 9. Footer columns. Below 480px the grid is one `1fr` track whose automatic
+   minimum grew to the widest footer content (304px inside a 280px box), so the
+   whole footer sat 4px past the right edge of a 320px screen and `.app` clipped
+   it. A zero minimum keeps the single column inside the viewport. */
+@media (max-width: 480px) {
+  .footer-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .footer-grid .footer-section {
+    min-width: 0;
+  }
+}
