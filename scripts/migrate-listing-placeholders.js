@@ -32,7 +32,10 @@ const { createRequire } = require('module');
 // cannot resolve it directly.
 const serverRequire = createRequire(path.join(__dirname, '..', 'server', 'package.json'));
 const mongoose = serverRequire('mongoose');
-const { assertScriptDatabaseTarget } = require(path.join(__dirname, '..', 'server', 'config', 'dbSafety'));
+const {
+  assertScriptDatabaseTarget,
+  assertConnectedScriptTarget,
+} = require(path.join(__dirname, '..', 'server', 'config', 'dbSafety'));
 
 const APPLY = process.argv.includes('--apply');
 const NEW_IMAGE = '/img/placeholders/listing.svg';
@@ -44,9 +47,9 @@ if (fs.existsSync(envPath)) {
     serverRequire('dotenv').config({ path: envPath });
   } catch (_) { /* dotenv optional: the shell can export MONGO_URI instead */ }
 }
-const MONGO_URI = process.env.MONGO_URI;
+const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
 if (!MONGO_URI) {
-  console.error('MONGO_URI is not set (server/.env or environment). Aborting.');
+  console.error('MONGO_URI (or MONGODB_URI) is not set (server/.env or environment). Aborting.');
   process.exit(1);
 }
 
@@ -76,7 +79,15 @@ const isLegacySilhouette = (value) => {
 };
 
 async function main() {
-  await mongoose.connect(MONGO_URI);
+  const connected = await mongoose.connect(MONGO_URI);
+  // Confirm the opened database matches the approved target before any write.
+  try {
+    assertConnectedScriptTarget(connected.connection, target, { args: process.argv.slice(2), env: process.env });
+  } catch (error) {
+    console.error(`Refusing to run: ${error.message}`);
+    await mongoose.disconnect();
+    process.exit(2);
+  }
   // Reuse the app's own model so the migration matches production schema.
   const Listing = require(path.join(__dirname, '..', 'server', 'models', 'Listing'));
 

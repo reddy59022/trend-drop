@@ -161,6 +161,34 @@ const assertScriptDatabaseTarget = (uri, { args = [], env = process.env } = {}) 
   return { ...target, production: isRemoteProtected, optIn: isRemoteProtected && hasProductionOptIn(args, env) };
 };
 
+/**
+ * Belt and braces for ops scripts: verify the database the driver actually
+ * opened, not just the string that was parsed. Catches a URI whose database
+ * path resolves differently (aliases, driver defaults, a copied URI with the
+ * wrong tail) and a protected database reached without the opt-in.
+ */
+const assertConnectedScriptTarget = (connection, target = {}, { args = [], env = process.env } = {}) => {
+  const database = connection && connection.name;
+  const host = connection && connection.host;
+  if (!database) return { host, database };
+
+  if (target.database && database !== target.database) {
+    throw makesGuardError(
+      `The script asked for database "${target.database}" but the server opened "${database}"; refusing to write to an unverified target.`,
+      'DATABASE_TARGET_MISMATCH',
+    );
+  }
+
+  if (productionDbNames(env).includes(database) && !isLoopbackHost(host) && !hasProductionOptIn(args, env)) {
+    throw makesGuardError(
+      `Opened the production database "${database}" on ${host} without an explicit opt-in.`,
+      'PRODUCTION_OPT_IN_REQUIRED',
+    );
+  }
+
+  return { host, database };
+};
+
 module.exports = {
   parseMongoTarget,
   isLoopbackHost,
@@ -170,5 +198,6 @@ module.exports = {
   developmentDbNames,
   hasProductionOptIn,
   assertScriptDatabaseTarget,
+  assertConnectedScriptTarget,
   PRODUCTION_OPT_IN_ENV,
 };

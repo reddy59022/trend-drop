@@ -40,7 +40,10 @@ const Transaction = require('../server/models/Transaction');
 // Register the model populate('seller') resolves against.
 require('../server/models/User');
 const { sellerParcelAddress } = require('../server/services/shippingPurchase');
-const { assertScriptDatabaseTarget } = require('../server/config/dbSafety');
+const {
+  assertScriptDatabaseTarget,
+  assertConnectedScriptTarget,
+} = require('../server/config/dbSafety');
 
 const args = process.argv.slice(2);
 const APPLY = args.includes('--apply');
@@ -86,7 +89,15 @@ const MISSING_ORIGIN = {
     + `host=${target.host} production=${Boolean(target.production)} `
     + `mode=${APPLY ? 'APPLY' : 'dry run'}`,
   );
-  await mongoose.connect(URI, { serverSelectionTimeoutMS: 10000 });
+  const connected = await mongoose.connect(URI, { serverSelectionTimeoutMS: 10000 });
+  // The parsed URI is not proof: confirm which database the driver opened.
+  try {
+    assertConnectedScriptTarget(connected.connection, target, { args, env: process.env });
+  } catch (error) {
+    console.error(`Refusing to run: ${error.message}`);
+    await mongoose.disconnect();
+    process.exit(2);
+  }
   console.log(`Connected. Mode: ${APPLY ? 'APPLY' : 'dry run (pass --apply to write)'}`);
 
   const query = { ...MISSING_ORIGIN };
