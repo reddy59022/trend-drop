@@ -24,6 +24,7 @@
     "qa:axe-extremes": "node scripts/ui-axe-extremes.js --base http://localhost:5001",
     "test:all": "npm run test:server && npm run test:e2e",
     "test:security": "node scripts/verify-test-hermetic.js",
+    "verify:prod-label": "node scripts/verify-prod-label-recreate.js",
     "test:ci": "npm run test:security && npm run test:server && npm run test:e2e"
   },
   "engines": {
