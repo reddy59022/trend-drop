@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { FaMapMarkerAlt, FaCheckCircle, FaEdit, FaUserPlus, FaUserMinus, FaTshirt, FaStore, FaInstagram, FaTiktok, FaPinterest, FaYoutube, FaEnvelope, FaTruck, FaStar } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -8,12 +8,14 @@ import ListingCard from '../components/ListingCard';
 
 const Profile = () => {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { user: currentUser } = useAuth();
   const [profile, setProfile] = useState(null);
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isFollowing, setIsFollowing] = useState(false);
   const [listingsCount, setListingsCount] = useState(0);
+  const [relistingId, setRelistingId] = useState(null);
 
   // Calculate isOwnProfile early so it can be used in handleFollow and JSX
   const isOwnProfile = currentUser && (currentUser.id || currentUser._id) === id;
@@ -43,6 +45,23 @@ const Profile = () => {
       toast.error('User not found');
     }
     setLoading(false);
+  };
+
+  // A sold piece can go back up as a fresh listing ("reposh"); the server
+  // copies title, photos and attributes and leaves the sold record intact.
+  const handleRelist = async (listing) => {
+    setRelistingId(listing._id);
+    try {
+      const res = await api.post(`/listings/${listing._id}/relist`, {});
+      toast.success('Relisted — your copy is live');
+      const created = res?.data?.listing;
+      if (created?._id) navigate(`/listing/${created._id}`);
+      else fetchProfile();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to relist item');
+    } finally {
+      setRelistingId(null);
+    }
   };
 
   const handleFollow = async () => {
@@ -191,6 +210,17 @@ const Profile = () => {
             {listings.map((listing, i) => (
               <div key={listing._id} style={{ animation: `fadeInUp 0.4s ease-out ${i * 0.03}s both` }}>
                 <ListingCard listing={listing} />
+                {isOwnProfile && listing.sold && (
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    style={{ marginTop: 8, width: '100%' }}
+                    onClick={() => handleRelist(listing)}
+                    disabled={relistingId === listing._id}
+                  >
+                    {relistingId === listing._id ? 'Relisting...' : 'Relist sold item'}
+                  </button>
+                )}
               </div>
             ))}
           </div>

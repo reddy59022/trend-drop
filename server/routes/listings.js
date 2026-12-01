@@ -1244,14 +1244,15 @@ router.delete('/:id/comments/:commentId', auth, async (req, res) => {
 
 router.post('/:id/share', auth, async (req, res) => {
   try {
-    const listing = await Listing.findById(req.params.id);
+    // Idempotent per buyer: $addToSet makes a double click (or two devices)
+    // one share, and the read/check/push/save it replaces could race.
+    const listing = await Listing.findByIdAndUpdate(
+      req.params.id,
+      { $addToSet: { shares: req.user._id } },
+      { new: true, projection: { shares: 1 } },
+    );
     if (!listing) {
       return res.status(404).json({ message: 'Listing not found' });
-    }
-
-    if (!listing.shares.includes(req.user._id)) {
-      listing.shares.push(req.user._id);
-      await listing.save();
     }
 
     res.json({ shares: listing.shares.length });

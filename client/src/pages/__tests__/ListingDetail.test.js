@@ -18,6 +18,14 @@ jest.mock('socket.io-client', () => {
   return { __esModule: true, io: ioMock, default: ioMock, connect: ioMock };
 });
 
+jest.mock('../../services/native', () => ({
+  __esModule: true,
+  shareItem: jest.fn(async () => true),
+  copyText: jest.fn(async () => true),
+  hapticTap: jest.fn(),
+  isNative: () => false,
+}));
+
 import api from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, renderPageWithRoute, authUser, sampleListing } from '../../test-utils';
 
@@ -48,6 +56,16 @@ const prime = (l = listing()) => {
 };
 
 describe('ListingDetail page', () => {
+  test('records the share on the listing when the buyer shares it', async () => {
+    prime();
+    renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });
+    await screen.findByText('Vintage Denim Jacket');
+
+    fireEvent.click(screen.getByRole('button', { name: /share/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/listings/listing123/share'));
+  });
+
   test('renders the listing title, price and seller', async () => {
     prime();
     renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });

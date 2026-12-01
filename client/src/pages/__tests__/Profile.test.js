@@ -53,4 +53,37 @@ describe('Profile page', () => {
     renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
     expect(await screen.findByText('Vintage Denim Jacket')).toBeInTheDocument();
   });
+
+  const primeSold = () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).startsWith('/users/'))
+        return Promise.resolve({ data: { user: { _id: 'user123', name: 'Test User', followers: [] }, listingsCount: 1 } });
+      if (String(url).startsWith('/listings/user/'))
+        return Promise.resolve({ data: { listings: [sampleListing({ sold: true })] } });
+      return Promise.resolve({ data: {} });
+    });
+  };
+
+  test('my own sold item offers a relist that creates the new listing', async () => {
+    primeSold();
+    api.post.mockResolvedValue({ data: { listing: { _id: 'relisted1' } } });
+    renderPageWithRoute(<Profile />, { route: '/profile/user123', path: '/profile/:id' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /relist sold item/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/listings/listing123/relist', {}));
+  });
+
+  test("someone else's sold item has no relist action", async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).startsWith('/users/'))
+        return Promise.resolve({ data: { user: { _id: 'seller1', name: 'Seller One', followers: [] }, listingsCount: 1 } });
+      if (String(url).startsWith('/listings/user/'))
+        return Promise.resolve({ data: { listings: [sampleListing({ sold: true })] } });
+      return Promise.resolve({ data: {} });
+    });
+    renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
+    await screen.findByText('Vintage Denim Jacket');
+    expect(screen.queryByRole('button', { name: /relist/i })).toBeNull();
+  });
 });

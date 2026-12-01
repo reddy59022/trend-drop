@@ -57,4 +57,34 @@ describe('VerifyEmail page', () => {
     expect(await screen.findByText('Verification Failed')).toBeInTheDocument();
     expect(screen.getByText('Link expired')).toBeInTheDocument();
   });
+
+  test('lets a stuck visitor resend the verification email', async () => {
+    api.post.mockImplementation((url) => {
+      if (url === '/auth/verify-email') return Promise.reject({ response: { data: { message: 'Link expired' } } });
+      return Promise.resolve({ data: { message: 'Verification email resent.' } });
+    });
+    renderPage(<VerifyEmail />, { route: '/verify-email?token=expired' });
+    await screen.findByText('Verification Failed');
+
+    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'lost@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/auth/resend-verification', { email: 'lost@example.com' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/verification email sent/i);
+  });
+
+  test('refuses to resend without a usable email address', async () => {
+    api.post.mockImplementation((url) => {
+      if (url === '/auth/verify-email') return Promise.reject({ response: { data: { message: 'Link expired' } } });
+      return Promise.resolve({ data: {} });
+    });
+    renderPage(<VerifyEmail />, { route: '/verify-email?token=expired' });
+    await screen.findByText('Verification Failed');
+
+    fireEvent.change(screen.getByLabelText(/email address/i), { target: { value: 'not-an-email' } });
+    fireEvent.click(screen.getByRole('button', { name: /resend verification email/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/email address you registered with/i);
+    expect(api.post).not.toHaveBeenCalledWith('/auth/resend-verification', expect.anything());
+  });
 });

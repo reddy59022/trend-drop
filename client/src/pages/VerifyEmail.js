@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams, Link, useNavigate } from 'react-router-dom';
+import { useSearchParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import api from '../services/api';
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
@@ -11,6 +11,12 @@ const VerifyEmail = () => {
   const { setAuthenticatedSession } = useAuth();
   const [status, setStatus] = useState('verifying');
   const [message, setMessage] = useState('Verifying your email...');
+  // Register hands the address over in navigation state, so the resend form is
+  // already filled for the common case: the link expired or never arrived.
+  const location = useLocation();
+  const [email, setEmail] = useState(location.state?.email || '');
+  const [resendState, setResendState] = useState('idle');
+  const [resendError, setResendError] = useState('');
 
   useEffect(() => {
     const token = searchParams.get('token');
@@ -40,6 +46,25 @@ const VerifyEmail = () => {
     verify();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
+
+  const handleResend = async (event) => {
+    event.preventDefault();
+    const value = email.trim();
+    if (!value || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+      setResendError('Enter the email address you registered with.');
+      return;
+    }
+    setResendError('');
+    setResendState('sending');
+    try {
+      await api.post('/auth/resend-verification', { email: value });
+      setResendState('sent');
+      toast.success('Verification email sent. Check your inbox.');
+    } catch (error) {
+      setResendState('idle');
+      setResendError(error.response?.data?.message || 'Could not send the email. Please try again.');
+    }
+  };
 
   return (
     <div className="auth-page">
@@ -79,7 +104,38 @@ const VerifyEmail = () => {
             </div>
             <h1 style={{ color: 'var(--td-error)' }}>Verification Failed</h1>
             <p className="auth-subtitle">{message}</p>
-            <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <form onSubmit={handleResend} noValidate style={{ marginTop: 24, textAlign: 'left' }}>
+              <label htmlFor="resend-email" style={{ display: 'block', marginBottom: 6, fontSize: 14, fontWeight: 600 }}>
+                Email address
+              </label>
+              <input
+                id="resend-email"
+                type="email"
+                className="form-input"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => { setEmail(event.target.value); setResendError(''); }}
+                disabled={resendState === 'sending'}
+                style={{ width: '100%', marginBottom: 8 }}
+              />
+              {resendError && (
+                <p role="alert" style={{ color: 'var(--td-error)', fontSize: 13, margin: '0 0 8px' }}>{resendError}</p>
+              )}
+              {resendState === 'sent' && (
+                <p role="status" style={{ color: 'var(--td-success)', fontSize: 13, margin: '0 0 8px' }}>
+                  Verification email sent. Check your inbox (and spam folder).
+                </p>
+              )}
+              <button
+                type="submit"
+                className="btn btn-outline btn-block"
+                disabled={resendState === 'sending'}
+                style={{ marginBottom: 12 }}
+              >
+                {resendState === 'sending' ? 'Sending...' : 'Resend verification email'}
+              </button>
+            </form>
+            <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <Link to="/login" className="btn btn-primary btn-block">Go to Login</Link>
               <Link to="/forgot-password" className="btn btn-outline btn-block">Request New Link</Link>
             </div>

@@ -90,6 +90,17 @@ const Notifications = () => {
     </div>
   );
 
+  // Opening a single notification clears its unread dot immediately and tells
+  // the server; the endpoint existed but the page only ever marked all read.
+  const markRead = (notification) => {
+    if (notification.read) return;
+    const setRead = (read) => setNotifications((prev) => prev.map((n) => (
+      n._id === notification._id ? { ...n, read } : n
+    )));
+    setRead(true);
+    api.put(`/notifications/${notification._id}/read`).catch(() => setRead(false));
+  };
+
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
@@ -115,6 +126,7 @@ const Notifications = () => {
         <div className="notifications-list" style={{ animation: 'fadeInUp 0.3s ease-out' }}>
           {notifications.map((notification, i) => (
             <Link key={notification._id} to={getNotificationLink(notification)}
+              onClick={() => markRead(notification)}
               className={`notification-item ${!notification.read ? 'unread' : ''}`}
               style={{ animationDelay: `${i * 0.03}s`, animation: 'fadeInUp 0.3s ease-out both' }}>
               <div className={`td-notif-icon td-tone-${getIconTone(notification.type)}`}>

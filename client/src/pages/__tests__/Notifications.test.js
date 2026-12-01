@@ -52,4 +52,20 @@ describe('Notifications page', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mark All Read/ }));
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/notifications/read'));
   });
+
+  test('opening one notification marks that notification read', async () => {
+    api.get.mockResolvedValue({ data: {
+      notifications: [{ _id: 'n1', type: 'like', message: 'Bob liked your jacket', read: false, createdAt: new Date().toISOString(), from: { _id: 'bob', avatar: '' } }],
+      unreadCount: 1,
+      total: 1,
+      totalPages: 1,
+      currentPage: 1,
+    } });
+    api.put.mockResolvedValue({ data: { read: true } });
+    renderPage(<Notifications />);
+
+    fireEvent.click(await screen.findByText('Bob liked your jacket'));
+
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith('/notifications/n1/read'));
+  });
 });

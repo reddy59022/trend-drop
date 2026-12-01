@@ -221,6 +221,11 @@ const ListingDetail = () => {
       await copyText(window.location.href);
       toast.success('Link copied to clipboard!');
     }
+    // The listing keeps a per-buyer share count and the seller's stats read it;
+    // the client used to share without telling the server, so it always read 0.
+    if (user) {
+      api.post(`/listings/${listing._id}/share`).catch(() => {});
+    }
   };
 
   const handleSubmitCounter = async () => {
