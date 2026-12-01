@@ -60,4 +60,13 @@ describe('MobileSettings page', () => {
     expect(api.post).not.toHaveBeenCalledWith('/mobile/push-token', expect.anything());
   });
 
+
+  test('offers a dark-mode switch that flips the theme', async () => {
+    setThemeStore({ theme: 'light' });
+    renderPage(<MobileSettings />);
+    const toggle = await screen.findByRole('switch', { name: /dark mode/i });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(globalThis.__tdTheme.toggleTheme).toHaveBeenCalled();
+  });
 });

@@ -250,10 +250,19 @@ const SellerDashboard = () => {
     <div className="page-container" style={{ maxWidth: 960, margin: '0 auto' }}>
       <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><FaStore /> Seller Dashboard</h1>
 
-      {/* Tabs */}
-      <div className="tabs" style={{ display: 'flex', gap: 4, marginBottom: 'var(--td-space-lg)', flexWrap: 'wrap' }}>
+      {/* Tabs. Not a `.tabs` rail: that rail is a horizontally scrollable pill,
+          and on iPhone Safari the wrapped rows inside it were clipped, so the
+          sections after Overview could not be reached. `.dashboard-tabs` is a
+          plain wrap on desktop and a two-column grid on phones. */}
+      <div className="dashboard-tabs">
         {tabs.map(tab => (
-          <button key={tab.id} className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-outline'}`} style={{ fontSize: 13 }} onClick={() => setActiveTab(tab.id)}>
+          <button
+            key={tab.id}
+            type="button"
+            className={`btn ${activeTab === tab.id ? 'btn-primary' : 'btn-outline'}`}
+            aria-pressed={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+          >
             <tab.icon size={14} style={{ marginRight: 6 }} />{tab.label}
           </button>
         ))}

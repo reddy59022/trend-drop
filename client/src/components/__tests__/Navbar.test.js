@@ -213,4 +213,12 @@ describe('Navbar Shop mega-menu — category navigation', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Kids/ }));
     expect(screen.queryByText('Shop by category')).not.toBeInTheDocument();
   });
+
+  test('C7 the hamburger menu carries a theme switch', async () => {
+    renderNavbar({ theme: 'dark' });
+    fireEvent.click(screen.getByRole('button', { name: /toggle menu/i }));
+    const toggle = await screen.findByRole('button', { name: /light mode/i });
+    fireEvent.click(toggle);
+    expect(globalThis.__tdThemeMock.toggleTheme).toHaveBeenCalledTimes(1);
+  });
 });

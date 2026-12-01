@@ -2264,3 +2264,170 @@ html {
   color: var(--td-tone-fg, var(--td-text-secondary));
   background: var(--td-tone-bg, var(--td-surface-tertiary));
 }
+
+/* =====================================================
+   MOBILE DARK-THEME SWEEP (iPhone Safari report)
+   ===================================================== */
+
+/* 1. Seller dashboard sections. The `.tabs` rail is a horizontally scrollable
+   pill; wrapped rows inside it were clipped on iOS Safari, which hid every
+   section after Overview. This is a plain wrap on desktop and a two-column
+   grid on phones so all five stay on screen and reachable. */
+.dashboard-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: var(--td-space-lg);
+}
+
+.dashboard-tabs .btn {
+  flex: 0 0 auto;
+  font-size: 13px;
+  min-height: 44px;
+}
+
+@media (max-width: 640px) {
+  .dashboard-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .dashboard-tabs .btn {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 6px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  /* Five sections: let the odd one out span the row instead of leaving a hole. */
+  .dashboard-tabs .btn:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* 2. `.btn-secondary` was #08081A ink on a #08081A fill in dark, so labels
+   such as the "All Statuses" filter on My Orders were literally invisible. */
+[data-theme='dark'] .btn-secondary {
+  background: var(--td-surface-tertiary);
+  color: var(--td-text);
+  border-color: var(--td-border);
+}
+
+[data-theme='dark'] .btn-secondary:hover {
+  background: var(--td-surface-hover);
+}
+
+/* 3. The preferences popover is glass on a glass navbar; over page content the
+   rows showed through each other. Keep it opaque so region/currency/language
+   and the theme toggle stay readable on any background. */
+.prefs-panel {
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  background: var(--td-surface);
+  border: 1px solid var(--td-border);
+  box-shadow: var(--td-shadow-xl);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* On phones the panel is anchored to the 50px-wide "US · USD" pill, so its
+   `max-width: 100%` collapsed it to 220px and cut off the country, currency
+   and language labels. Fixed positioning gives it the viewport as containing
+   block: full-width sheet with readable selects. */
+@media (max-width: 768px) {
+  .navbar .nav-dropdown-menu.prefs-panel {
+    position: fixed;
+    top: 60px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    min-width: 0;
+    max-width: none !important;
+    max-height: calc(100vh - 120px);
+    overflow-y: auto;
+  }
+}
+
+/* 4. Theme row in the hamburger menu. Desktop already has it in the prefs pill. */
+.mobile-menu-theme {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-menu-theme {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+  }
+}
+
+/* 5. The hamburger drawer was 72%-opaque glass with a backdrop blur. Where the
+   blur is unsupported (and over busy content even where it is) the page showed
+   straight through the menu, so "Feed / Browse / Shop / Sell" sat on top of the
+   order cards. Opaque sheet, one scroll area, clear of the floating tab bar. */
+@media (max-width: 768px) {
+  .navbar-menu,
+  .navbar-menu.active {
+    background: var(--td-surface);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-bottom: 1px solid var(--td-border);
+    max-height: calc(100vh - var(--td-navbar-h, 128px) - 92px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: calc(var(--td-space-md) + var(--td-safe-area-bottom, 0px));
+  }
+
+  /* Rows inside the drawer: the desktop links are inline pills, which left the
+     phone menu as five floating words of different widths. Wrap them into
+     full-width rows and keep the icon links together on one line. */
+  .navbar-menu.active {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: var(--td-space-sm);
+  }
+
+  .navbar-menu .nav-link,
+  .navbar-menu .nav-dropdown {
+    flex: 0 0 100%;
+  }
+
+  .navbar-menu .nav-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    color: var(--td-text);
+  }
+
+  .navbar-menu .nav-dropdown > .nav-dropdown-trigger {
+    width: 100%;
+    min-height: 44px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+    text-align: left;
+  }
+
+  .navbar-menu .nav-icon-link {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    justify-content: center;
+    border-radius: 12px;
+    background: var(--td-surface-secondary);
+  }
+
+  .navbar-menu .nav-dropdown:last-child {
+    margin-top: 4px;
+  }
+}

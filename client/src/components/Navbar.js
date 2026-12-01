@@ -445,6 +445,18 @@ const Navbar = () => {
             <FaPlusCircle size={14} /> Sell
           </Link>
 
+          {/* Theme has lived only behind the "US · USD" pill. On a phone that
+              is easy to miss, so the hamburger menu carries its own row. */}
+          <button
+            type="button"
+            className="nav-link mobile-menu-theme"
+            onClick={toggleTheme}
+            aria-pressed={theme === 'dark'}
+          >
+            {theme === 'dark' ? <FaSun size={14} /> : <FaMoon size={14} />}
+            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+          </button>
+
           {user ? (
             <>
               {/* Notification Bell */}

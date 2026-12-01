@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import api from '../services/api';
 import { isNative } from '../services/native';
+import { useTheme } from '../context/ThemeContext';
 import { FaBell, FaMapMarkerAlt, FaCamera, FaBarcode, FaFingerprint, FaMobileAlt, FaSave } from 'react-icons/fa';
 
 const DEFAULT_PREFERENCES = {
@@ -15,6 +16,9 @@ const DEFAULT_PREFERENCES = {
 
 function MobileSettings() {
   const { user, registerPushToken } = useAuth();
+  // Appearance belongs with the other device preferences: on a phone the
+  // theme was only reachable from the "US · USD" pill in the header.
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [registeringPush, setRegisteringPush] = useState(false);
@@ -118,6 +122,20 @@ function MobileSettings() {
       <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <FaMobileAlt /> Mobile Settings
       </h1>
+
+      <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)' }}>
+        <h3 style={{ marginBottom: 'var(--td-space-md)' }}>Appearance</h3>
+        <label className="flex-between" style={{ cursor: 'pointer', minHeight: 44 }}>
+          <span>Dark mode</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={theme === 'dark'}
+            onChange={toggleTheme}
+            aria-label="Dark mode"
+          />
+        </label>
+      </div>
 
       <form onSubmit={handleSubmit}>
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)' }}>
