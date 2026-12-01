@@ -2,6 +2,7 @@ const {
   parseMongoTarget,
   assertSafeDatabase,
   assertConnectedDatabaseIsSafe,
+  assertScriptDatabaseTarget,
 } = require('../config/dbSafety');
 
 const devEnv = (extra = {}) => ({ NODE_ENV: 'development', ...extra });
@@ -104,6 +105,37 @@ describe('DB safety guard', () => {
     });
   });
 
+
+  describe('assertScriptDatabaseTarget', () => {
+    const prodUri = 'mongodb+srv://u:p@cluster0.abcd.mongodb.net/trend-drop';
+
+    test('requires an explicit opt-in before a script opens production', () => {
+      throwsWithCode(() => assertScriptDatabaseTarget(prodUri, { args: [], env: {} }), 'PRODUCTION_OPT_IN_REQUIRED');
+      throwsWithCode(() => assertScriptDatabaseTarget(prodUri, { args: [], env: { ALLOW_PRODUCTION: '0' } }), 'PRODUCTION_OPT_IN_REQUIRED');
+    });
+
+    test('accepts the opt-in as a flag or an environment variable', () => {
+      expect(assertScriptDatabaseTarget(prodUri, { args: ['--allow-production'], env: {} }))
+        .toMatchObject({ database: 'trend-drop', production: true, optIn: true });
+      expect(assertScriptDatabaseTarget(prodUri, { args: [], env: { ALLOW_PRODUCTION: '1' } }))
+        .toMatchObject({ production: true, optIn: true });
+    });
+
+    test('never needs an opt-in for a development database or loopback host', () => {
+      expect(assertScriptDatabaseTarget('mongodb+srv://u:p@cluster0.abcd.mongodb.net/trenddrop', { args: [], env: {} }))
+        .toMatchObject({ production: false, optIn: false });
+      expect(assertScriptDatabaseTarget('mongodb://127.0.0.1:27017/trend-drop', { args: [], env: {} }))
+        .toMatchObject({ production: false, optIn: false });
+    });
+
+    test('requires the connection string to name a database', () => {
+      throwsWithCode(
+        () => assertScriptDatabaseTarget('mongodb+srv://u:p@cluster0.abcd.mongodb.net', { args: ['--allow-production'], env: {} }),
+        'DATABASE_NAME_REQUIRED',
+      );
+    });
+  });
+
   describe('connectDB integration', () => {
     const originalEnv = { ...process.env };
 
@@ -120,5 +152,20 @@ describe('DB safety guard', () => {
       const connectDB = require('../config/db');
       await expect(connectDB()).rejects.toMatchObject({ code: 'PROTECTED_DB_REFUSED' });
     });
+    test('logs the database name and environment at startup', () => {
+      jest.resetModules();
+      process.env.NODE_ENV = 'development';
+      process.env.MONGO_URI = 'mongodb://127.0.0.1:27017/trenddrop_backfill_test';
+      delete process.env.MONGODB_URI;
+      const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        require('../config/db');
+        const output = log.mock.calls.flat().join(' ');
+        expect(output).toMatch(/MongoDB target: database=trenddrop_backfill_test environment=development host=127\.0\.0\.1/);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
   });
 });

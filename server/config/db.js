@@ -1,5 +1,9 @@
 const mongoose = require('mongoose');
-const { assertSafeDatabase, assertConnectedDatabaseIsSafe } = require('./dbSafety');
+const {
+  assertSafeDatabase,
+  assertConnectedDatabaseIsSafe,
+  parseMongoTarget,
+} = require('./dbSafety');
 
 // Connect to MongoDB.
 // Precedence:
@@ -25,6 +29,16 @@ if (process.env.NODE_ENV === 'test') {
   }
 }
 const mongoUri = cleanUri(rawUri) || 'mongodb://localhost:27017/trend-drop';
+const startupTarget = parseMongoTarget(mongoUri);
+
+// Startup visibility: a mis-set MONGO_URI must be obvious in the logs. The host
+// and database name are operational facts; credentials are never printed.
+if (process.env.NODE_ENV !== 'test') {
+  console.log(
+    `MongoDB target: database=${startupTarget.database || '(driver default)'} `
+    + `environment=${process.env.NODE_ENV || 'development'} host=${startupTarget.host || 'unknown'}`,
+  );
+}
 
 const RETRY_COUNT = 3;
 const RETRY_DELAY_MS = 2000;
@@ -82,7 +96,11 @@ const connectDB = async () => {
       }
       // Avoid logging after Jest test teardown (suppress noisy post-test output).
       if (process.env.NODE_ENV !== 'test') {
-        console.log(`MongoDB Connected: ${conn.connection.host}`);
+        console.log(
+          `MongoDB Connected: ${conn.connection.host} `
+          + `database=${conn.connection.name || '(driver default)'} `
+          + `environment=${process.env.NODE_ENV || 'development'}`,
+        );
       }
       return conn;
     } catch (error) {

@@ -18,6 +18,8 @@
  *
  * Options:
  *   --apply            write the resolved address (default: report only)
+ *   --allow-production required to touch the protected production database
+ *                      (or set ALLOW_PRODUCTION=1); otherwise the guard refuses
  *   --limit=N          inspect at most N transactions
  *   --status=a,b       only transactions in these statuses
  */
@@ -38,6 +40,10 @@ const Transaction = require('../server/models/Transaction');
 // Register the model populate('seller') resolves against.
 require('../server/models/User');
 const { sellerParcelAddress } = require('../server/services/shippingPurchase');
+const {
+  assertScriptDatabaseTarget,
+  hasProductionOptIn,
+} = require('../server/config/dbSafety');
 
 const args = process.argv.slice(2);
 const APPLY = args.includes('--apply');
@@ -69,6 +75,25 @@ const MISSING_ORIGIN = {
 };
 
 (async () => {
+  // Never let an ops script open the protected production database just
+  // because a URI was copied into the shell. The opt-in is explicit and printed.
+  let target;
+  try {
+    target = assertScriptDatabaseTarget(URI, { args, env: process.env });
+  } catch (error) {
+    console.error(`Refusing to run: ${error.message}`);
+    process.exit(2);
+  }
+  console.log(
+    `Target database=${target.database} environment=${process.env.NODE_ENV || 'development'} `
+    + `host=${target.host} production=${Boolean(target.production)} `
+    + `mode=${APPLY ? 'APPLY' : 'dry run'}`,
+  );
+  if (target.production && !hasProductionOptIn(args, process.env)) {
+    console.error('Refusing to touch production without --allow-production (or ALLOW_PRODUCTION=1).');
+    process.exit(2);
+  }
+
   await mongoose.connect(URI, { serverSelectionTimeoutMS: 10000 });
   console.log(`Connected. Mode: ${APPLY ? 'APPLY' : 'dry run (pass --apply to write)'}`);
 

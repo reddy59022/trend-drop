@@ -25,17 +25,24 @@
  *   PROD_TXN_ID=<paid transaction id> \
  *   node scripts/verify-prod-label-recreate.js
  *
+ * PROD_LABEL_CHECK=1 is the explicit production opt-in (the same intent as the
+ * shared ALLOW_PRODUCTION=1 / --allow-production used by production scripts).
+ * Running against a non-production deployment still needs it, so the check can
+ * never fire by accident from a bare shell.
+ *
  * Optional:
  *   PROD_BASE_URL   defaults to https://trend-drop.onrender.com
  *
  * Exit codes: 0 = replacement label purchased, persisted and refunded;
  *             1 = check failed (the API's status/code is printed).
  */
+const { hasProductionOptIn } = require('../server/config/dbSafety');
+
 const BASE_URL = (process.env.PROD_BASE_URL || 'https://trend-drop.onrender.com').replace(/\/+$/, '');
 const EMAIL = process.env.PROD_SELLER_EMAIL;
 const PASSWORD = process.env.PROD_SELLER_PASSWORD;
 const TXN_ID = process.env.PROD_TXN_ID;
-const ENABLED = process.env.PROD_LABEL_CHECK === '1';
+const ENABLED = process.env.PROD_LABEL_CHECK === '1' || hasProductionOptIn(process.argv.slice(2));
 
 const fail = (message, detail) => {
   console.error(`FAIL  ${message}${detail ? `\n      ${detail}` : ''}`);
@@ -43,7 +50,10 @@ const fail = (message, detail) => {
 };
 
 if (!ENABLED) {
-  console.error('Refusing to touch production without PROD_LABEL_CHECK=1.');
+  console.error(
+    'Refusing to touch production without an explicit opt-in: set PROD_LABEL_CHECK=1 '
+    + '(or pass --allow-production / ALLOW_PRODUCTION=1).',
+  );
   process.exit(2);
 }
 if (!EMAIL || !PASSWORD || !TXN_ID) {

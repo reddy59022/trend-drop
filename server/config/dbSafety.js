@@ -120,6 +120,37 @@ const assertConnectedDatabaseIsSafe = (connection, env = process.env) => {
   return { host, database };
 };
 
+/**
+ * Scripts (backfill, ops tooling) are never started by the app, so they carry no
+ * NODE_ENV of their own. They must opt in explicitly before touching a remote
+ * protected database, and they must name the database they intend to open so a
+ * URI without a path can never silently land on the driver default.
+ */
+const PRODUCTION_OPT_IN_ENV = 'ALLOW_PRODUCTION';
+
+const hasProductionOptIn = (args = [], env = process.env) => (
+  env[PRODUCTION_OPT_IN_ENV] === '1' || args.includes('--allow-production')
+);
+
+const assertScriptDatabaseTarget = (uri, { args = [], env = process.env } = {}) => {
+  const target = parseMongoTarget(uri);
+  if (!target.database) {
+    throw makesGuardError(
+      'The connection string must name a database explicitly; scripts never rely on the driver default.',
+      'DATABASE_NAME_REQUIRED',
+    );
+  }
+  const isRemoteProtected = productionDbNames(env).includes(target.database) && !isLoopbackHost(target.host);
+  if (isRemoteProtected && !hasProductionOptIn(args, env)) {
+    throw makesGuardError(
+      `Refusing to open the production database "${target.database}" on ${target.host} without an explicit opt-in. `
+      + 'Pass --allow-production (or ALLOW_PRODUCTION=1) when that is really what you mean.',
+      'PRODUCTION_OPT_IN_REQUIRED',
+    );
+  }
+  return { ...target, production: isRemoteProtected, optIn: isRemoteProtected && hasProductionOptIn(args, env) };
+};
+
 module.exports = {
   parseMongoTarget,
   isLoopbackHost,
@@ -127,4 +158,7 @@ module.exports = {
   assertConnectedDatabaseIsSafe,
   productionDbNames,
   developmentDbNames,
+  hasProductionOptIn,
+  assertScriptDatabaseTarget,
+  PRODUCTION_OPT_IN_ENV,
 };
