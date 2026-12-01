@@ -142,6 +142,12 @@ describe('phone menu — every account area is reachable', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  test('the drawer links to the seller status screen', () => {
+    signedIn();
+    const drawer = openDrawer();
+    expect(within(drawer).getByRole('link', { name: /seller status/i })).toHaveAttribute('href', '/seller/status');
+  });
+
   test('logging out from the drawer closes the drawer', () => {
     signedIn();
     renderNavbar();

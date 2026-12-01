@@ -1,0 +1,207 @@
+/* Seller status — one screen for "can buyers see my closet, and why not". */
+.seller-status-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-space-md, 16px);
+  max-width: 860px;
+  margin: 0 auto;
+  padding-bottom: var(--td-space-xl, 32px);
+}
+
+.seller-status-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--td-space-sm, 12px);
+  flex-wrap: wrap;
+}
+
+.seller-status-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.seller-status-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--td-radius-full, 999px);
+  border: 1px solid var(--td-border);
+  background: var(--td-surface);
+  color: var(--td-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seller-status-refresh:hover { color: var(--td-primary); border-color: var(--td-primary); }
+
+.seller-status-muted { margin: 0; font-size: 13px; color: var(--td-text-secondary); }
+
+.seller-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--td-radius-md, 12px);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--td-tone-fg, var(--td-text));
+  background: var(--td-tone-bg, var(--td-surface-secondary));
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.seller-status-banner svg { margin-top: 3px; flex-shrink: 0; }
+
+.seller-status-blockers {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--td-text-secondary);
+}
+
+.seller-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--td-space-md, 16px);
+  border-radius: var(--td-radius-lg, 16px);
+  background: var(--td-surface);
+  border: 1px solid var(--td-border);
+}
+
+.seller-status-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.seller-status-card-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+}
+
+.seller-status-card-value { font-size: 13px; font-weight: 700; color: var(--td-text-secondary); }
+
+.seller-status-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--td-surface-secondary);
+  overflow: hidden;
+}
+
+.seller-status-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--td-primary), var(--td-primary-light));
+}
+
+.seller-status-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+.seller-status-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.seller-status-step-icon { color: var(--td-text-tertiary); flex-shrink: 0; }
+.seller-status-steps li.is-complete .seller-status-step-icon { color: var(--td-tone-success-fg, var(--td-success)); }
+.seller-status-steps li.is-pending .seller-status-step-label { color: var(--td-text-secondary); }
+.seller-status-step-label { flex: 1 1 auto; }
+
+.seller-status-step-state {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--td-surface-secondary);
+  color: var(--td-text-secondary);
+}
+
+.seller-status-steps li.is-complete .seller-status-step-state {
+  background: var(--td-tone-success-bg);
+  color: var(--td-tone-success-fg);
+}
+
+.seller-status-optional {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--td-text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.seller-status-count { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; }
+
+.seller-status-docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.seller-status-docs li.is-complete { color: var(--td-tone-success-fg); }
+.seller-status-docs li.is-pending { color: var(--td-tone-warning-fg); }
+
+.seller-status-note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--td-text-secondary); }
+.seller-status-note.is-danger { color: var(--td-tone-danger-fg); font-weight: 600; }
+
+.seller-status-link {
+  align-self: flex-start;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--td-primary);
+  text-decoration: none;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.seller-status-link:hover { text-decoration: underline; }
+
+.seller-status-error {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--td-tone-danger-fg);
+  background: var(--td-tone-danger-bg);
+  border-color: color-mix(in srgb, var(--td-tone-danger-fg) 25%, transparent);
+}
+
+/* Compact pill used on the seller dashboard and the member's own profile. */
+.seller-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--td-tone-fg, var(--td-text));
+  background: var(--td-tone-bg, var(--td-surface-secondary));
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.seller-status-pill:hover { filter: brightness(0.97); }
+
+.seller-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+@media (max-width: 480px) {
+  .seller-status-header { flex-direction: column; align-items: stretch; }
+  .seller-status-card-head h2 { font-size: 15px; }
+}

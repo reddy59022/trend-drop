@@ -349,6 +349,7 @@ app.use('/api', requireCurrentLegal);
 app.use('/api/auth', require('./routes/auth'));
 // Seller identity verification (KYC) and reinstatement requests.
 app.use('/api/verification', require('./routes/verification'));
+app.use('/api/seller', require('./routes/sellerStatus'));
 // Marketplace region endpoints (never region-gated)
 app.use('/api/marketplace', require('./routes/marketplace'));
 // Public feature flags (Feature 2) — never region-gated so blocked-region

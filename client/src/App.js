@@ -36,6 +36,7 @@ const Reviews = lazy(() => import('./pages/Reviews'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
 const SellerDashboard = lazy(() => import('./pages/SellerDashboard'));
+const SellerStatus = lazy(() => import('./pages/SellerStatus'));
 const SellerOnboarding = lazy(() => import('./pages/SellerOnboarding'));
 const SellerVerification = lazy(() => import('./pages/SellerVerification'));
 const SellerAnalytics = lazy(() => import('./pages/SellerAnalytics'));
@@ -264,6 +265,7 @@ function App() {
                     gates its own account-only actions. */}
                 <Route path="/cart" element={<CartPage />} />
                 <Route path="/seller-dashboard" element={<ProtectedRoute><SellerDashboard /></ProtectedRoute>} />
+                <Route path="/seller/status" element={<ProtectedRoute><SellerStatus /></ProtectedRoute>} />
                 <Route path="/seller/onboarding" element={<ProtectedRoute><SellerOnboarding /></ProtectedRoute>} />
                 <Route path="/seller/verification" element={<ProtectedRoute><SellerVerification /></ProtectedRoute>} />
                 <Route path="/seller/analytics" element={<ProtectedRoute><SellerAnalytics /></ProtectedRoute>} />

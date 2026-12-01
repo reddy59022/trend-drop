@@ -23,6 +23,7 @@ import {
   FaExchangeAlt,
   FaStar,
   FaShieldAlt,
+  FaClipboardCheck,
   FaPlusCircle,
   FaGavel,
   FaUndo,
@@ -358,6 +359,8 @@ const Navbar = () => {
     { to: `/profile/${user.id || user._id}`, label: 'My Profile', icon: FaUser },
     { to: `/closet/${user.id || user._id}`, label: 'My Closet', icon: FaTshirt },
     { to: '/seller-dashboard', label: 'Seller Dashboard', icon: FaStore },
+    // Onboarding / documents / trust window in one place, one tap away.
+    { to: '/seller/status', label: 'Seller Status', icon: FaClipboardCheck },
     { to: '/offers', label: 'Offers', icon: FaExchangeAlt },
     { to: '/transactions', label: 'Transactions', icon: FaShieldAlt },
     { to: '/auctions', label: 'Auctions', icon: FaGavel },

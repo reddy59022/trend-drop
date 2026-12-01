@@ -5,6 +5,7 @@ import { getPayoutDashboard, getCommissionInfo, getRatingsBySeller, getBundleRul
 import api from '../services/api';
 import StarRating from '../components/StarRating';
 import ShopBoostCard from '../components/ShopBoostCard';
+import SellerStatusPill from '../components/SellerStatusPill';
 import { formatPrice } from '../utils/helpers';
 import { useTheme } from '../context/ThemeContext';
 import { FaStore, FaDollarSign, FaChartLine, FaHistory, FaRocket, FaQuestionCircle, FaTags, FaBoxes, FaBullhorn, FaTrash, FaPlus, FaEdit, FaCheckCircle, FaSpinner, FaExchangeAlt, FaToggleOn, FaToggleOff } from 'react-icons/fa';
@@ -249,6 +250,7 @@ const SellerDashboard = () => {
   return (
     <div className="page-container" style={{ maxWidth: 960, margin: '0 auto' }}>
       <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><FaStore /> Seller Dashboard</h1>
+      <div style={{ marginBottom: 12 }}><SellerStatusPill /></div>
 
       {/* Tabs. Not a `.tabs` rail: that rail is a horizontally scrollable pill,
           and on iPhone Safari the wrapped rows inside it were clipped, so the

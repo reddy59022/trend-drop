@@ -5,6 +5,7 @@ import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import ListingCard from '../components/ListingCard';
+import SellerStatusPill from '../components/SellerStatusPill';
 
 const Profile = () => {
   const { id } = useParams();
@@ -184,6 +185,11 @@ const Profile = () => {
               <span className="badge badge-primary" title={`Shop boost: ${shopBoost.tier || 'active'}`}>Boosted shop</span>
             )}
           </h1>
+          {isOwnProfile && (
+            <div style={{ marginTop: 8 }}>
+              <SellerStatusPill />
+            </div>
+          )}
           {profile.closetName && <p className="closet-name"><FaStore aria-hidden="true" /> {profile.closetName}</p>}
           {profile.location && (
             <p className="profile-location"><FaMapMarkerAlt /> {profile.location}</p>

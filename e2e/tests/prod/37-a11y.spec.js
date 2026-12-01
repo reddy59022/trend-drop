@@ -185,6 +185,7 @@ test.describe('37 · Accessibility (axe-core)', () => {
 
     const routes = [
       ['/seller-dashboard', 'seller dashboard'],
+      ['/seller/status', 'seller status'],
       ['/seller/analytics', 'seller analytics'],
       ['/seller/listings/bulk', 'bulk listing manager'],
       ['/seller-badges', 'seller badges'],

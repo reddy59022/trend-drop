@@ -63,6 +63,7 @@ const SCREENS_BY_ROUTE = [
   { path: '/transactions', label: 'transactions', auth: 'jordan' },
   { path: '/notifications', label: 'notifications', auth: 'jordan' },
   { path: '/seller-dashboard', label: 'seller dashboard', auth: 'alex' },
+  { path: '/seller/status', label: 'seller status', auth: 'alex' },
   { path: () => `/listing/${state.listingId}`, label: 'listing detail', auth: 'guest' },
 ];
 
