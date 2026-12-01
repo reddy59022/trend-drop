@@ -14,6 +14,7 @@ const BulkListingManager = () => {
   const [csvFile, setCsvFile] = useState(null);
   const [bulkPrice, setBulkPrice] = useState('');
   const [operationLoading, setOperationLoading] = useState(false);
+  const [boostTier, setBoostTier] = useState('standard');
 
   useEffect(() => {
     fetchListings();
@@ -131,6 +132,43 @@ const BulkListingManager = () => {
     a.click();
   };
 
+  // The server exposes GET /listings/bulk-export and POST /listings/bulk-boost
+  // but the page offered neither, so sellers had no way to take their catalogue
+  // out or to boost a batch of listings.
+  const exportListings = async () => {
+    setOperationLoading(true);
+    try {
+      const res = await api.get('/listings/bulk-export', { responseType: 'blob' });
+      const blob = new Blob([res.data], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'trenddrop-listings.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Listings exported');
+    } catch (error) {
+      toast.error('Failed to export listings');
+    } finally {
+      setOperationLoading(false);
+    }
+  };
+
+  const boostSelected = async () => {
+    if (selectedListings.length === 0) return;
+    setOperationLoading(true);
+    try {
+      await api.post('/listings/bulk-boost', { listingIds: selectedListings, tier: boostTier });
+      toast.success(`Boost started for ${selectedListings.length} listing${selectedListings.length === 1 ? '' : 's'}`);
+      setSelectedListings([]);
+      fetchListings();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to boost listings');
+    } finally {
+      setOperationLoading(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="page-container" style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
@@ -209,6 +247,31 @@ const BulkListingManager = () => {
             disabled={selectedListings.length === 0 || operationLoading}
           >
             <FaTrash size={14} /> Delete Selected
+          </button>
+          <button
+            className="btn btn-outline"
+            onClick={exportListings}
+            disabled={operationLoading}
+          >
+            <FaDownload size={14} /> Export CSV
+          </button>
+          <select
+            aria-label="Boost tier"
+            className="form-input"
+            value={boostTier}
+            onChange={e => setBoostTier(e.target.value)}
+            style={{ width: 'auto', padding: '8px 32px 8px 12px' }}
+          >
+            <option value="standard">Standard boost</option>
+            <option value="premium">Premium boost</option>
+            <option value="elite">Elite boost</option>
+          </select>
+          <button
+            className="btn btn-primary"
+            onClick={boostSelected}
+            disabled={selectedListings.length === 0 || operationLoading}
+          >
+            <FaRocket size={14} /> Boost Selected
           </button>
         </div>
 

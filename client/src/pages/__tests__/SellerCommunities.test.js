@@ -51,4 +51,30 @@ describe('SellerCommunities page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+
+  test('opens a community leaderboard from the card', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/seller-communities') return Promise.resolve({ data: [{ _id: 'c1', name: 'Patch Club', members: [], challenges: [], campaigns: [] }] });
+      if (url === '/seller-communities/c1/leaderboard') return Promise.resolve({ data: [{ member: { _id: 'u1', name: 'Ann Seller' }, achievements: 2 }] });
+      return Promise.resolve({ data: null });
+    });
+    renderPage(<SellerCommunities />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /leaderboard/i }));
+
+    expect(await screen.findByText(/Ann Seller/)).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/seller-communities/c1/leaderboard');
+  });
+
+  test('creates a challenge from the community card', async () => {
+    api.get.mockResolvedValue({ data: [{ _id: 'c1', name: 'Patch Club', members: [], challenges: [], campaigns: [] }] });
+    api.post.mockResolvedValue({ data: { _id: 'c1' } });
+    renderPage(<SellerCommunities />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /new challenge/i }));
+    fireEvent.change(screen.getByLabelText(/challenge title/i), { target: { value: 'List 5 items' } });
+    fireEvent.click(screen.getByRole('button', { name: /^create challenge$/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/seller-communities/c1/challenges', expect.objectContaining({ title: 'List 5 items' })));
+  });
 });

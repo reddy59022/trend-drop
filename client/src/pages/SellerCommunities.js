@@ -11,6 +11,10 @@ const SellerCommunities = () => {
   const [communities, setCommunities] = useState([]);
   const [showCreate, setShowCreate] = useState(false);
   const [formData, setFormData] = useState({ name: '', description: '', isPrivate: false });
+  const [leaderboards, setLeaderboards] = useState({});
+  const [challengeFor, setChallengeFor] = useState(null);
+  const [challengeTitle, setChallengeTitle] = useState('');
+  const [challengeEnd, setChallengeEnd] = useState('');
 
   useEffect(() => {
     if (!user) {
@@ -49,6 +53,40 @@ const SellerCommunities = () => {
       fetchData();
     } catch (error) {
       console.error('Error joining community:', error);
+    }
+  };
+
+  // GET /seller-communities/:id/leaderboard and POST /:id/challenges had no UI.
+  const toggleLeaderboard = async (communityId) => {
+    if (leaderboards[communityId]) {
+      setLeaderboards((prev) => {
+        const next = { ...prev };
+        delete next[communityId];
+        return next;
+      });
+      return;
+    }
+    try {
+      const res = await api.get(`/seller-communities/${communityId}/leaderboard`);
+      setLeaderboards((prev) => ({ ...prev, [communityId]: res.data || [] }));
+    } catch (error) {
+      console.error('Error fetching leaderboard:', error);
+    }
+  };
+
+  const createChallenge = async (communityId) => {
+    if (!challengeTitle.trim()) return;
+    try {
+      await api.post(`/seller-communities/${communityId}/challenges`, {
+        title: challengeTitle.trim(),
+        endDate: challengeEnd || undefined,
+      });
+      setChallengeFor(null);
+      setChallengeTitle('');
+      setChallengeEnd('');
+      fetchData();
+    } catch (error) {
+      console.error('Error creating challenge:', error);
     }
   };
 
@@ -141,6 +179,74 @@ const SellerCommunities = () => {
                 <FaBullhorn /> {community.campaigns?.length || 0} active campaigns
               </div>
             </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+              <button
+                type="button"
+                onClick={() => toggleLeaderboard(community._id)}
+                className="btn btn-outline btn-sm"
+                style={{ flex: 1 }}
+              >
+                {leaderboards[community._id] ? 'Hide leaderboard' : 'Leaderboard'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChallengeFor(challengeFor === community._id ? null : community._id);
+                  setChallengeTitle('');
+                  setChallengeEnd('');
+                }}
+                className="btn btn-outline btn-sm"
+                style={{ flex: 1 }}
+              >
+                New challenge
+              </button>
+            </div>
+
+            {leaderboards[community._id] && (
+              <div style={{ marginBottom: 12 }}>
+                <h4 style={{ fontSize: 14, marginBottom: 8 }}>Leaderboard</h4>
+                {leaderboards[community._id].length === 0 ? (
+                  <p style={{ fontSize: 13, color: 'var(--td-text-secondary)' }}>No members yet.</p>
+                ) : (
+                  <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
+                    {leaderboards[community._id].map((row, index) => (
+                      <li key={row.member?._id || index} style={{ marginBottom: 4 }}>
+                        {row.member?.name || 'Member'} — {row.achievements || 0} achievement{(row.achievements || 0) === 1 ? '' : 's'}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+
+            {challengeFor === community._id && (
+              <div style={{ marginBottom: 12, display: 'grid', gap: 8 }}>
+                <input
+                  type="text"
+                  aria-label="Challenge title"
+                  placeholder="Challenge title"
+                  value={challengeTitle}
+                  onChange={(e) => setChallengeTitle(e.target.value)}
+                  className="input"
+                />
+                <input
+                  type="date"
+                  aria-label="Challenge end date"
+                  value={challengeEnd}
+                  onChange={(e) => setChallengeEnd(e.target.value)}
+                  className="input"
+                />
+                <button
+                  type="button"
+                  onClick={() => createChallenge(community._id)}
+                  className="btn btn-primary btn-sm"
+                  disabled={!challengeTitle.trim()}
+                >
+                  Create challenge
+                </button>
+              </div>
+            )}
 
             <button 
               onClick={() => handleJoin(community._id, community.inviteCode)}

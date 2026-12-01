@@ -68,4 +68,18 @@ describe('Notifications page', () => {
 
     await waitFor(() => expect(api.put).toHaveBeenCalledWith('/notifications/n1/read'));
   });
+
+  test('deletes a notification through the delete endpoint', async () => {
+    api.get.mockResolvedValue({ data: {
+      notifications: [{ _id: 'n1', type: 'like', message: 'Bob liked your jacket', read: false, createdAt: new Date().toISOString(), from: { _id: 'bob', avatar: '' } }],
+      unreadCount: 1, total: 1, totalPages: 1, currentPage: 1,
+    } });
+    api.delete.mockResolvedValue({ data: { message: 'Notification deleted' } });
+    renderPage(<Notifications />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /delete notification/i }));
+
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/notifications/n1'));
+    await waitFor(() => expect(screen.queryByText('Bob liked your jacket')).not.toBeInTheDocument());
+  });
 });

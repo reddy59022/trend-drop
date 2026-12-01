@@ -1,13 +1,15 @@
 import { defaultAvatar, timeAgo } from "../utils/helpers";
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { FaHeart, FaComment, FaUserPlus, FaTag, FaShoppingBag, FaShareAlt, FaBell, FaCheck, FaEnvelope, FaDollarSign, FaStar } from 'react-icons/fa';
+import { FaHeart, FaComment, FaUserPlus, FaTag, FaShoppingBag, FaShareAlt, FaBell, FaCheck, FaEnvelope, FaDollarSign, FaStar, FaTrash } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { toast } from 'react-toastify';
 
 const Notifications = () => {
   const { user } = useAuth();
+  const confirmDialog = useConfirm();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -31,6 +33,25 @@ const Notifications = () => {
       setNotifications(notifications.map(n => ({ ...n, read: true })));
       toast.success('All notifications marked as read');
     } catch (error) { toast.error('Failed to mark as read'); }
+  };
+
+  // DELETE /notifications/:id existed on the server but no screen offered it.
+  const handleDelete = async (notification) => {
+    const ok = await confirmDialog({
+      title: 'Delete notification?',
+      message: 'This notification will be removed from your list.',
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    const previous = notifications;
+    setNotifications((prev) => prev.filter((n) => n._id !== notification._id));
+    try {
+      await api.delete(`/notifications/${notification._id}`);
+    } catch (error) {
+      setNotifications(previous);
+      toast.error('Failed to delete notification');
+    }
   };
 
   const getIcon = (type) => {
@@ -125,24 +146,35 @@ const Notifications = () => {
       ) : (
         <div className="notifications-list" style={{ animation: 'fadeInUp 0.3s ease-out' }}>
           {notifications.map((notification, i) => (
-            <Link key={notification._id} to={getNotificationLink(notification)}
-              onClick={() => markRead(notification)}
+            <div key={notification._id}
               className={`notification-item ${!notification.read ? 'unread' : ''}`}
-              style={{ animationDelay: `${i * 0.03}s`, animation: 'fadeInUp 0.3s ease-out both' }}>
-              <div className={`td-notif-icon td-tone-${getIconTone(notification.type)}`}>
-                {getIcon(notification.type)}
-              </div>
-              <div className="notification-content">
-                <div className="notification-message">
-                  <img src={notification.from?.avatar || defaultAvatar} alt="" className="notification-avatar" />
-                  <p>{notification.message}</p>
+              style={{ display: 'flex', alignItems: 'center', gap: 8, animationDelay: `${i * 0.03}s`, animation: 'fadeInUp 0.3s ease-out both' }}>
+              <Link to={getNotificationLink(notification)}
+                onClick={() => markRead(notification)}
+                style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none' }}>
+                <div className={`td-notif-icon td-tone-${getIconTone(notification.type)}`}>
+                  {getIcon(notification.type)}
                 </div>
-                <span className="notification-time">{timeAgo(notification.createdAt)}</span>
-              </div>
-              {notification.listing?.images?.[0] && (
-                <img src={notification.listing.images[0]} alt="" className="notification-listing-image" />
-              )}
-            </Link>
+                <div className="notification-content">
+                  <div className="notification-message">
+                    <img src={notification.from?.avatar || defaultAvatar} alt="" className="notification-avatar" />
+                    <p>{notification.message}</p>
+                  </div>
+                  <span className="notification-time">{timeAgo(notification.createdAt)}</span>
+                </div>
+                {notification.listing?.images?.[0] && (
+                  <img src={notification.listing.images[0]} alt="" className="notification-listing-image" />
+                )}
+              </Link>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                aria-label="Delete notification"
+                onClick={() => handleDelete(notification)}
+              >
+                <FaTrash size={12} />
+              </button>
+            </div>
           ))}
         </div>
       )}

@@ -51,4 +51,29 @@ describe('BulkListingManager page', () => {
     await waitFor(() => expect(document.body).not.toBeEmptyDOMElement());
   });
 
+
+  test('exports the seller listings as a CSV download', async () => {
+    globalThis.URL.createObjectURL = jest.fn(() => 'blob:mock');
+    globalThis.URL.revokeObjectURL = jest.fn();
+    api.get.mockImplementation((url) => (url === '/listings/bulk-export'
+      ? Promise.resolve({ data: new Blob(['title\n'], { type: 'text/csv' }) })
+      : Promise.resolve({ data: { listings: [sampleListing()] } })));
+    renderPage(<BulkListingManager />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /export csv/i }));
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/listings/bulk-export', { responseType: 'blob' }));
+  });
+
+  test('boosts the selected listings through the bulk endpoint', async () => {
+    api.get.mockResolvedValue({ data: { listings: [sampleListing()] } });
+    api.post.mockResolvedValue({ data: { boosted: 1 } });
+    renderPage(<BulkListingManager />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /select vintage/i }));
+    fireEvent.change(screen.getByLabelText(/boost tier/i), { target: { value: 'premium' } });
+    fireEvent.click(screen.getByRole('button', { name: /boost selected/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/listings/bulk-boost', expect.objectContaining({ tier: 'premium', listingIds: expect.any(Array) })));
+  });
 });
