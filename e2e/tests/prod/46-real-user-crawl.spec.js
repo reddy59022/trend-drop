@@ -153,6 +153,8 @@ test.describe('46 · real-user crawl', () => {
     const title = listing.title;
     const probe = collect(page);
 
+    // Sign in for this test: S46.1 deliberately browses signed out.
+    await page.evaluate((token) => localStorage.setItem('token', token), buyerToken);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     const card = page.locator('.listing-card, a[href^="/listing/"]').filter({ hasText: title }).first();
     await expect(card).toBeVisible({ timeout: 20_000 });
