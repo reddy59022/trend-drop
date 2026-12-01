@@ -258,6 +258,28 @@ describe('realistic demo catalogue', () => {
     }
   });
 
+  test('ships every listing from the seller\'s own country', () => {
+    // The catalog is domestic-only per market: a Portland closet listing an item
+    // that ships from GB is invisible to the US visitor who owns it.
+    const mixed = [
+      { _id: 'us-seller', country: 'US', shippingAddress: { city: 'Portland', country: 'US' } },
+      { _id: 'gb-seller', country: 'GB' },
+      { _id: 'no-country-seller', shippingAddress: { city: 'Austin' } },
+    ];
+    const rows = buildDemoListings(mixed, NOW);
+
+    for (const row of rows) {
+      const seller = mixed.find((s) => s._id === row.seller);
+      const expected = (seller.shippingAddress && seller.shippingAddress.country)
+        || seller.country
+        || 'US';
+      if (row.shipsFrom !== expected) {
+        throw new Error(`${row.title} ships from ${row.shipsFrom}, but its seller is in ${expected}`);
+      }
+      expect(row.shipsFrom).toBe(expected);
+    }
+  });
+
   test('covers the catalogue categories and dates the listings apart', () => {
     expect(new Set(listings.map((listing) => listing.category)).size).toBeGreaterThanOrEqual(6);
 

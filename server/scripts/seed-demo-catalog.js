@@ -202,7 +202,11 @@ const isFixtureListing = (listing) => {
 // ── Helpers ────────────────────────────────────────────────────────────────
 const PLATFORM_FEE_PERCENT = 8;
 
-const catalogDoc = (entry) => {
+// `shipsFrom` is the item's market origin, not the brand's home country: a
+// domestic-only catalog hides anything shipping from another country, so a
+// US closet's listing must ship from the US. Callers pass their seller's
+// country; the catalog's own value is only a fallback.
+const catalogDoc = (entry, shipsFrom = entry.shipsFrom) => {
   const freeShipping = entry.price >= 75;
   const shippingCost = freeShipping ? 0 : 6.5;
   const platformFee = Math.round(entry.price * PLATFORM_FEE_PERCENT) / 100;
@@ -228,7 +232,7 @@ const catalogDoc = (entry) => {
       estimatedDays: '3-5',
       carrier: '',
     },
-    shipsFrom: entry.shipsFrom,
+    shipsFrom,
     paymentBreakdown: {
       sellerEarnings: Math.round(entry.price * (100 - PLATFORM_FEE_PERCENT)) / 100,
       platformFee,
@@ -319,7 +323,7 @@ const main = async () => {
   let unchanged = 0;
 
   for (const entry of CATALOG) {
-    const doc = catalogDoc(entry);
+    const doc = catalogDoc(entry, seller?.country || DEMO_SELLER.country);
     if (!seller) {
       created += 1;
       continue;

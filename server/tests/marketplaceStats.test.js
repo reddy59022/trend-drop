@@ -95,6 +95,33 @@ describe('GET /api/listings/marketplace-stats', () => {
     expect(res.body.totalCountries).toBeGreaterThan(0);
   });
 
+  it('counts only the listings a domestic-only market can browse', async () => {
+    // A US visitor browsing a domestic-only catalog sees the US listings, so the
+    // headline must not advertise a catalogue they cannot open.
+    const foreign = await Listing.create(baseListing({
+      seller: sellerA._id,
+      title: 'Stats GB listing',
+      shipsFrom: 'GB',
+    }));
+
+    try {
+      const us = await api.get('/api/listings/marketplace-stats').set('X-Country-Code', 'US');
+      expect(us.status).toBe(200);
+      expect(us.body.totalListings).toBe(2);
+      expect(us.body.totalSellers).toBe(1);
+      expect(us.body.marketScope).toEqual({ countryScoped: true, country: 'US' });
+
+      const gb = await api.get('/api/listings/marketplace-stats').set('X-Country-Code', 'GB');
+      expect(gb.status).toBe(200);
+      expect(gb.body.totalListings).toBe(1);
+      expect(gb.body.totalSellers).toBe(1);
+      expect(gb.body.categories).toEqual([{ name: 'Women', count: 1 }]);
+      expect(gb.body.marketScope).toEqual({ countryScoped: true, country: 'GB' });
+    } finally {
+      await Listing.deleteOne({ _id: foreign._id });
+    }
+  });
+
   it('never returns a negative or non-numeric count', async () => {
     const res = await api.get('/api/listings/marketplace-stats');
     for (const key of ['totalListings', 'totalSellers', 'totalCountries']) {

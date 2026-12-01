@@ -228,6 +228,13 @@ const sellerProfileUpdate = (profile = {}) => {
   return update;
 };
 
+/** The market a seller actually ships from. */
+const sellerCountry = (user = {}) => {
+  const address = user.shippingAddress || {};
+  const code = String(address.country || user.country || 'US').trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : 'US';
+};
+
 /**
  * Active, purchasable demo listings spread across the kept sellers.
  *
@@ -238,10 +245,14 @@ const sellerProfileUpdate = (profile = {}) => {
 const buildDemoListings = (sellers = [], now = new Date()) => {
   if (!sellers.length) throw new Error('At least one seller is required to seed listings.');
   return CATALOG.slice(0, DEMO_LISTING_COUNT).map((entry, index) => {
-    const doc = catalogDoc(entry);
+    const owner = sellers[index % sellers.length];
+    // The catalog is domestic-only per market, and the card shows the item's
+    // origin: a Portland closet cannot list an item that ships from GB, or the
+    // shopper browsing the US site would never see its own seller's listing.
+    const doc = catalogDoc(entry, sellerCountry(owner));
     return {
       ...doc,
-      seller: sellers[index % sellers.length]._id,
+      seller: owner._id,
       images: (doc.images || []).filter(Boolean),
       // Real social proof only: a reset must not invent likes or views.
       views: 0,
@@ -328,6 +339,7 @@ module.exports = {
   pickSeedSellers,
   planSeedSellers,
   buildDemoClosetAccount,
+  sellerCountry,
   buildSellerProfile,
   sellerProfileUpdate,
   buildDemoListings,
