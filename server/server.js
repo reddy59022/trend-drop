@@ -36,10 +36,31 @@ warnIfSenderNotConfigured();
 const connectDB = require('./config/db');
 const { initCronJobs } = require('./config/cron');
 const { initializeWebSocket } = require('./websocket');
+const { runPlatformAdminBootstrap } = require('./utils/adminGrant');
 const http = require('http');
 
 // Connect to MongoDB
-connectDB();
+const dbReady = connectDB();
+
+// Production launched with no administrator at all, and every admin route
+// requires the role, so there was no in-app way to create the first one. This
+// recorded one-shot grants the configured owner account admin access on the
+// first production boot; the AdminGrant marker makes it never repeat, so a
+// later deliberate demotion sticks. No-op outside production.
+if (process.env.NODE_ENV === 'production') {
+  dbReady
+    .then(() => runPlatformAdminBootstrap())
+    .then((result) => {
+      if (result.status === 'granted') {
+        console.log('Platform admin bootstrap: owner account granted admin access');
+      } else if (result.status === 'user_missing') {
+        console.log('Platform admin bootstrap: owner account not registered yet; will retry on next boot');
+      } else if (result.status !== 'already_granted' && result.status !== 'already_admin') {
+        console.warn(`Platform admin bootstrap skipped: ${result.status}`);
+      }
+    })
+    .catch((error) => console.error('Platform admin bootstrap error:', error.message));
+}
 
 // Initialize cron jobs for auto-expiration, auto-complete, reserve release
 initCronJobs();
