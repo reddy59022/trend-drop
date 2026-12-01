@@ -110,6 +110,9 @@ const Navbar = () => {
   const prefsRef = useRef(null);
   const prefsPanelRef = useRef(null);
   const prefsTriggerRef = useRef(null);
+  const menuToggleRef = useRef(null);
+  const userMenuTriggerRef = useRef(null);
+  const shopTriggerRef = useRef(null);
   const restorePrefsFocus = useRef(false);
   const navRef = useRef(null);
 
@@ -291,6 +294,9 @@ const Navbar = () => {
     logout();
     navigate('/');
     setDropdownOpen(false);
+    // Logging out from the phone drawer used to leave the sheet open over the
+    // signed-out home page.
+    setMenuOpen(false);
   };
 
   const closeAllMenus = () => {
@@ -300,13 +306,51 @@ const Navbar = () => {
     setPrefsOpen(false);
   };
 
-  // While the drawer covers the screen the floating tab bar would sit on top
-  // of its last rows; a body flag lets the stylesheet stand it down.
+  // The drawer covers the screen, so it owes an overlay's contract: the page
+  // behind it must not scroll, Escape must close it, and focus must come back
+  // to the button that opened it (otherwise a keyboard user is stranded at
+  // the top of the document). A body flag also stands the floating tab bar
+  // down, since it would sit on top of the drawer's last rows.
   useEffect(() => {
     if (typeof document === 'undefined') return undefined;
     document.body.classList.toggle('nav-drawer-open', menuOpen);
-    return () => document.body.classList.remove('nav-drawer-open');
+    if (!menuOpen) return () => document.body.classList.remove('nav-drawer-open');
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKey = (event) => {
+      if (event.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuToggleRef.current?.focus();
+    };
+    document.addEventListener('keydown', handleKey);
+
+    return () => {
+      document.removeEventListener('keydown', handleKey);
+      document.body.style.overflow = previousOverflow;
+      document.body.classList.remove('nav-drawer-open');
+    };
   }, [menuOpen]);
+
+  // Menus are popovers too: Escape dismisses the account menu and the Shop
+  // mega-menu and hands focus back to the trigger that opened them. Without
+  // this the only way out was a mouse click somewhere else on the page.
+  useEffect(() => {
+    if (!dropdownOpen && !shopOpen) return undefined;
+    const handleKey = (event) => {
+      if (event.key !== 'Escape') return;
+      if (dropdownOpen) {
+        setDropdownOpen(false);
+        userMenuTriggerRef.current?.focus();
+      }
+      if (shopOpen) {
+        setShopOpen(false);
+        shopTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [dropdownOpen, shopOpen]);
 
   // One list of account destinations feeds both the desktop dropdown and the
   // phone drawer, so the two can never drift apart.
@@ -438,6 +482,7 @@ const Navbar = () => {
               reachable in one click from anywhere, not only via the search box) */}
           <div className="nav-dropdown">
             <button
+              ref={shopTriggerRef}
               className="nav-dropdown-trigger"
               onClick={() => setShopOpen(!shopOpen)}
               aria-label="Shop categories"
@@ -537,6 +582,7 @@ const Navbar = () => {
                 {/* The visible first name must be part of the accessible name
                     (WCAG 2.5.3 Label in Name), so voice control can say it. */}
                 <button
+                  ref={userMenuTriggerRef}
                   className="nav-dropdown-trigger user-menu-trigger"
                   onClick={() => setDropdownOpen(!dropdownOpen)}
                   aria-label={`Profile menu, ${user.name?.split(' ')[0] || 'account'}`}
@@ -708,6 +754,7 @@ const Navbar = () => {
 
           {/* Menu Toggle (mobile) */}
           <button 
+            ref={menuToggleRef}
             className="menu-toggle" 
             onClick={() => setMenuOpen(!menuOpen)}
             aria-label="Toggle menu"

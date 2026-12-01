@@ -128,6 +128,63 @@ describe('phone menu — every account area is reachable', () => {
     expect(screen.getByRole('link', { name: /^login$/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^join$/i })).toBeInTheDocument();
   });
+
+  test('Escape closes the drawer and hands focus back to the menu button', () => {
+    signedIn();
+    renderNavbar();
+    const toggle = screen.getByRole('button', { name: /toggle menu/i });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  test('logging out from the drawer closes the drawer', () => {
+    signedIn();
+    renderNavbar();
+    const toggle = screen.getByRole('button', { name: /toggle menu/i });
+    fireEvent.click(toggle);
+    const drawer = document.querySelector('.navbar-mobile-account');
+    fireEvent.click(within(drawer).getByRole('button', { name: /logout/i }));
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.body.style.overflow).not.toBe('hidden');
+  });
+
+  test('the drawer locks the page behind it and releases it on close', () => {
+    signedIn();
+    renderNavbar();
+    const toggle = screen.getByRole('button', { name: /toggle menu/i });
+    fireEvent.click(toggle);
+    expect(document.body.style.overflow).toBe('hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: /close menu/i }));
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.body.style.overflow).not.toBe('hidden');
+  });
+});
+
+describe('desktop account menu — popover contract', () => {
+  const signedIn = (overrides = {}) => {
+    globalThis.__tdNavUser = { _id: 'u1', id: 'u1', name: 'Alex Rivera', avatar: '', role: 'seller', ...overrides };
+  };
+
+  test('Escape closes the account menu and returns focus to its trigger', () => {
+    signedIn();
+    renderNavbar();
+    const trigger = screen.getByRole('button', { name: /profile menu/i });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 
 describe('Navbar top-right — auto-selected country + currency (IP geo)', () => {

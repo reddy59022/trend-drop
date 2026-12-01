@@ -600,3 +600,12 @@
     max-width: 75ch;
   }
 }
+
+/* Stop the drawer's own scroll from chaining into the page behind it (iOS
+   rubber-bands the body otherwise, even with body overflow hidden). */
+@media (max-width: 1024px) {
+  .navbar-menu.active {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+}

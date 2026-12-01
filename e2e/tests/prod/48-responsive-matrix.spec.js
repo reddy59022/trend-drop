@@ -18,6 +18,9 @@
  *   · the fixed header does not cover the page's heading
  *   · a non-empty document title, <html lang> and a zoomable viewport
  *
+ * Three of the twelve sizes repeat in dark mode, so every rule is enforced on
+ * both themes.
+ *
  * The list of screens and sizes is data: add a row and the whole cross-product
  * is covered, so breadth grows without duplicating the rules.
  */
@@ -38,6 +41,13 @@ const SCREENS = [
   { name: 'Laptop 1440×900', width: 1440, height: 900, touch: false },
   { name: 'Desktop 1920×1080', width: 1920, height: 1080, touch: false },
   { name: 'Monitor 2560×1440', width: 2560, height: 1440, touch: false },
+
+  // Dark mode is a first-class theme, so it gets its own passes at the three
+  // shapes people actually use it on. `theme: 'dark'` seeds localStorage and
+  // the case asserts the document really switched before judging layout.
+  { name: 'iPhone 13 Safari dark 390×664', width: 390, height: 664, touch: true, theme: 'dark' },
+  { name: 'iPad dark 834×1112', width: 834, height: 1112, touch: true, theme: 'dark' },
+  { name: 'Desktop dark 1440×900', width: 1440, height: 900, touch: false, theme: 'dark' },
 ];
 
 /** The screens a shopper actually lives in, with the account each one needs. */
@@ -187,14 +197,17 @@ test.describe('48 · responsive / UX matrix', () => {
   for (const screen of SCREENS) {
     for (const route of SCREENS_BY_ROUTE) {
       test(`${route.label} · ${screen.name}`, async ({ browser }) => {
+        const theme = screen.theme || 'light';
         const context = await browser.newContext({
           baseURL: BASE_URL,
           viewport: { width: screen.width, height: screen.height },
           hasTouch: screen.touch,
           isMobile: screen.touch,
           deviceScaleFactor: screen.touch ? 2 : 1,
+          colorScheme: theme,
         });
         const page = await context.newPage();
+        await page.addInitScript((value) => localStorage.setItem('theme', value), theme);
         const token = route.auth === 'guest' ? null : tokens[route.auth];
         if (token) await page.addInitScript((t) => localStorage.setItem('token', t), token);
 
@@ -206,6 +219,10 @@ test.describe('48 · responsive / UX matrix', () => {
         // below when the timeout expires.
         await page.waitForSelector('h1', { timeout: 8000 }).catch(() => {});
         await page.waitForTimeout(250);
+
+        // Guard the guard: if dark mode silently failed to apply, every dark
+        // case would be a duplicate of its light twin.
+        expect(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), `${path} theme`).toBe(theme);
 
         const result = await page.evaluate(audit, { touch: screen.touch });
         await context.close();

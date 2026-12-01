@@ -77,6 +77,17 @@ describe('images are never given an empty source', () => {
   );
 });
 
+describe('images never fall back to an empty source', () => {
+  // `src={photo || ''}` looks harmless but renders <img src="">, which makes
+  // the browser re-request the page URL and paint a broken-image glyph.
+  test.each(images.map((image, index) => [`${relative(image.file)} #${index + 1}`, image]))(
+    '%s',
+    (_name, image) => {
+      expect(image.element).not.toMatch(/\bsrc=\{[^}]*\|\|\s*(''|""|null)/);
+    },
+  );
+});
+
 describe('new-tab links are safe', () => {
   const blank = anchors.filter((anchor) => /target="_blank"/.test(anchor.element));
   test.each(blank.map((anchor, index) => [`${relative(anchor.file)} #${index + 1}`, anchor]))(

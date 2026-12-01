@@ -3,7 +3,7 @@ import { FaTimes, FaSpinner, FaGavel, FaMoneyBillWave, FaHistory, FaCheck, FaArr
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
-import { formatPrice, formatPriceRaw, currencies, displayDateTime } from '../utils/helpers';
+import { formatPrice, formatPriceRaw, currencies, displayDateTime, defaultListingImage } from '../utils/helpers';
 import useDialogA11y from '../hooks/useDialogA11y';
 
 /**
@@ -271,7 +271,7 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
           {/* Listing Preview */}
           <div className="offer-listing-info glass-card" style={{ padding: 12, marginBottom: 16 }}>
             <img
-              src={listing.images?.[0] || ''}
+              src={listing.images?.[0] || defaultListingImage}
               alt={listing.title}
               className="offer-listing-image"
             />

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { getTransactions as fetchTransactionsApi } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { formatPrice, getStatusColor, getStatusLabel, formatDate } from '../utils/helpers';
+import { formatPrice, getStatusColor, getStatusLabel, formatDate, defaultListingImage } from '../utils/helpers';
 import { FaTruck, FaCheckCircle, FaClock, FaBox, FaShoppingBag, FaDollarSign, FaExclamationTriangle, FaChevronDown, FaChevronUp, FaChevronLeft, FaChevronRight, FaFilter } from 'react-icons/fa';
 
 // All possible transaction statuses grouped by category for the filter UI
@@ -340,7 +340,7 @@ function Transactions() {
                 <div
                   onClick={() => setExpandedId(isExpanded ? null : txn._id)}
                   style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 'var(--td-space-md)', cursor: 'pointer' }}>
-                  <img src={txn.listing?.images?.[0] || ''} alt="" style={{ width: 64, height: 64, borderRadius: 'var(--td-radius-sm)', objectFit: 'cover' }} />
+                  <img src={txn.listing?.images?.[0] || defaultListingImage} alt="" style={{ width: 64, height: 64, borderRadius: 'var(--td-radius-sm)', objectFit: 'cover' }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <Link to={`/listing/${txn.listing?._id}`} onClick={e => e.stopPropagation()}
                       style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, textDecoration: 'none', color: 'var(--td-text)', fontSize: 15 }}>
