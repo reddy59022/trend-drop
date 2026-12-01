@@ -361,8 +361,10 @@
     background-image: none;
     border-bottom: 1px solid var(--td-border);
     box-shadow: var(--td-shadow-lg);
-    max-height: calc(100vh - var(--td-navbar-h, 128px) - 92px);
-    max-height: calc(100dvh - var(--td-navbar-h, 128px) - 92px);
+    /* No reservation for the floating dock: it is hidden while the drawer is
+       open (body.nav-drawer-open below), so the sheet can use the height. */
+    max-height: calc(100vh - var(--td-navbar-h, 128px) - 8px);
+    max-height: calc(100dvh - var(--td-navbar-h, 128px) - 8px);
     overflow-y: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
@@ -374,6 +376,10 @@
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
+    /* With the dock stood down the sheet owns the rest of the screen: a panel
+       that stops 100px short reads like a broken overlay. */
+    height: calc(100dvh - var(--td-navbar-h, 128px));
+    max-height: calc(100dvh - var(--td-navbar-h, 128px));
   }
 
   /* Full-width rows instead of inline pills of different widths. */
@@ -391,6 +397,14 @@
     border-radius: 12px;
     background: var(--td-surface-secondary);
     color: var(--td-text);
+  }
+
+  /* Sell keeps its brand button: the shared rule above would otherwise paint
+     white #fff-on-light text (its color carries !important). */
+  .navbar-menu .nav-link.sell-link {
+    background: linear-gradient(135deg, var(--td-primary), var(--td-primary-light));
+    color: #fff;
+    font-weight: 600;
   }
 
   .navbar-menu .nav-dropdown > .nav-dropdown-trigger {
@@ -518,5 +532,13 @@
     z-index: calc(var(--td-z-dropdown) + 1);
     padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
     padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  }
+}
+
+/* The floating dock is part of the page, not of the open drawer: it would sit
+   over the drawer's last rows on phones and tablets. */
+@media (max-width: 1024px) {
+  body.nav-drawer-open .mobile-tab-bar {
+    display: none;
   }
 }

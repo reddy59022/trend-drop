@@ -300,6 +300,14 @@ const Navbar = () => {
     setPrefsOpen(false);
   };
 
+  // While the drawer covers the screen the floating tab bar would sit on top
+  // of its last rows; a body flag lets the stylesheet stand it down.
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.body.classList.toggle('nav-drawer-open', menuOpen);
+    return () => document.body.classList.remove('nav-drawer-open');
+  }, [menuOpen]);
+
   // One list of account destinations feeds both the desktop dropdown and the
   // phone drawer, so the two can never drift apart.
   const accountLinks = user ? [
