@@ -222,13 +222,18 @@ jobs:
       # The persistence spec drives the UI and then reads each record back from
       # the API. It must stay part of the in-memory suite CI runs, not only of
       # the local-database config (e2e/playwright.localdb.config.js).
-      - name: Verify the persistence spec ran in-memory
+      - name: Verify the browser specs ran in-memory
         run: |
-          if ! grep -q "40-localdb-persistence.spec.js" /tmp/e2e.log; then
-            echo "::error::40-localdb-persistence.spec.js did not run in the in-memory E2E suite"
-            exit 1
-          fi
-          echo "Persistence spec ran: $(grep -c '40-localdb-persistence.spec.js' /tmp/e2e.log) references in the E2E log"
+          fail=0
+          for spec in 40-localdb-persistence 41-ui-route-sweep 42-ui-interactions 43-ui-content-pages; do
+            if grep -q "$spec.spec.js" /tmp/e2e.log; then
+              echo "$spec ran ($(grep -c "$spec.spec.js" /tmp/e2e.log) test lines)"
+            else
+              echo "::error::$spec.spec.js did not run in the in-memory E2E suite"
+              fail=1
+            fi
+          done
+          exit $fail
 
       # Failure detail must be readable without the job log: the check-run
       # annotations endpoint is public for a public repository, so a failed

@@ -96,6 +96,12 @@ describe('ListingDetail page', () => {
     expect(await screen.findByText('This item has been sold')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add to Bag/ })).not.toBeInTheDocument();
   }, 10000);
+  test('records the visit so Recently Viewed can list it', async () => {
+    prime();
+    renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });
+    await screen.findByText('Vintage Denim Jacket');
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/recently-viewed/listing123'));
+  });
   test('missing listing navigates home after the error', async () => {
     api.get.mockRejectedValue({ response: { status: 404 } });
     renderPageWithRoute(<ListingDetail />, { route: '/listing/missing', path: '/listing/:id' });

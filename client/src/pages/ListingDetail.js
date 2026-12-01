@@ -58,7 +58,14 @@ const ListingDetail = () => {
 
   useEffect(() => {
     fetchListing();
-    if (user) fetchBuyerOffer();
+    if (user) {
+      fetchBuyerOffer();
+      // The server has always exposed POST /api/recently-viewed/:listingId but
+      // nothing called it, so "Recently Viewed" stayed empty forever. Record
+      // the visit for signed-in visitors; failures must never block the page.
+      // Promise.resolve: test mocks may return undefined; a rejected write must never surface.
+      Promise.resolve(api.post(`/recently-viewed/${id}`)).catch(() => {});
+    }
     // eslint-disable-next-line
   }, [id, user]);
 
