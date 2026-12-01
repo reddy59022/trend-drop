@@ -734,8 +734,14 @@ const Cart = () => {
                         <span className="sr-only">Quantity </span>{item.quantity}
                       </output>
                       <button className="btn btn-icon btn-ghost cart-qty-btn" onClick={() => {
-                        if (item.quantity < (item.available || Infinity)) updateQuantity(item.listingId, item.quantity + 1);
-                        else toast.error(`Only ${item.available} available`);
+                        // `available` is a stock COUNT on legacy lines but a
+                        // boolean flag when it came straight from the API, so
+                        // only a real number may cap the quantity.
+                        const stock = typeof item.available === 'number' && Number.isFinite(item.available) && item.available > 0
+                          ? item.available
+                          : Infinity;
+                        if (item.quantity < stock) updateQuantity(item.listingId, item.quantity + 1);
+                        else toast.error(`Only ${stock} available`);
                       }} aria-label={`Increase quantity of ${item.title || 'item'}`} style={{ width: 44, height: 44 }}><FaPlus size={12} /></button>
                     </div>
                     <div className="cart-item-price" style={{ textAlign: 'right', minWidth: 70 }}>

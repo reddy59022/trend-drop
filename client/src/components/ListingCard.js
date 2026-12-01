@@ -76,6 +76,8 @@ const ListingCard = React.memo(({ listing }) => {
         quantity: 1,
         thumbnail: listing.images?.[0] || '',
         available: availableQuantity,
+        sellerId: listing.seller?._id || listing.seller,
+        sellerName: listing.seller?.closetName || listing.seller?.name,
       });
       toast.success('Added to cart!');
     } catch (error) {

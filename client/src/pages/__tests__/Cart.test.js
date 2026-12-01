@@ -18,6 +18,7 @@ jest.mock('socket.io-client', () => {
   return { __esModule: true, io: ioMock, default: ioMock, connect: ioMock };
 });
 
+import { toast } from 'react-toastify';
 import api, { applyBundleDiscount } from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing } from '../../test-utils';
 
@@ -39,6 +40,30 @@ describe('Cart page', () => {
     expect(screen.getByText('Vintage Denim Jacket')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Proceed to Checkout/ })).toBeInTheDocument();
   });
+  test('increases quantity when stock arrived as a boolean flag (rehydrated cart)', () => {
+    // A server-synced line used to carry `available: true`, so the plus button
+    // compared `1 < true`, changed nothing and toasted "Only true available".
+    const store = setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: true }] });
+    api.get.mockResolvedValue({ data: {} });
+    renderPage(<Cart />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Increase quantity of Jacket/ }));
+
+    expect(store.updateQuantity).toHaveBeenCalledWith('listing123', 2);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  test('stops at the real stock and names the number, not the flag', () => {
+    const store = setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 1 }] });
+    api.get.mockResolvedValue({ data: {} });
+    renderPage(<Cart />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Increase quantity of Jacket/ }));
+
+    expect(store.updateQuantity).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith('Only 1 available');
+  });
+
   test('empty bag shows no checkout button and links to search', () => {
     setCartStore({ cart: [] });
     api.get.mockResolvedValue({ data: {} });

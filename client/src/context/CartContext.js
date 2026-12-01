@@ -25,6 +25,20 @@ const CartContext = createContext();
 
 export const useCart = () => useContext(CartContext);
 
+// The API exposes two different things: `available` is a BOOLEAN flag (can it
+// be bought?) and `quantity` is the stock count. Using the flag as the stock
+// coerces to 1, which capped every rehydrated line at one unit and made the
+// cart page compare `1 < true` ("Only true available").
+const stockCap = (value) => (
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : Infinity
+);
+
+const listingStock = (listing) => {
+  if (listing.sold || listing.available === false) return 0;
+  const quantity = Number(listing.quantity);
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : Infinity;
+};
+
 // Map a server cart item (populated listing) into the local app cart shape
 const toLocalItem = (serverItem) => {
   const listing = serverItem.listing || {};
@@ -35,9 +49,11 @@ const toLocalItem = (serverItem) => {
     currency: listing.currency || 'USD',
     quantity: serverItem.quantity || 1,
     thumbnail: (listing.images && listing.images[0]) || defaultListingImage,
-    available: listing.available ?? Infinity,
+    available: listingStock(listing),
     sellerId: listing.seller?._id || listing.seller,
-    sellerName: listing.seller?.name,
+    // The bag groups lines into packages per shop, so it needs the shop's own
+    // name — "Package 1 — Seller" told a shopper nothing.
+    sellerName: listing.seller?.closetName || listing.seller?.name,
     sellerCountry: listing.shipsFrom || 'US',
     weight: listing.weight,
     serverSynced: true,
@@ -129,7 +145,13 @@ export const CartProvider = ({ children }) => {
             api.post('/cart/items', { listingId: item.listingId, quantity: item.quantity })
               .catch((error) => {
                 const status = error?.response?.status;
-                if (status !== 404 && status !== 410) return;
+                // A line the server no longer accepts (deleted, sold out,
+                // unavailable) answers 4xx forever, so it is dropped instead of
+                // being re-posted on every page load — and repeated at checkout,
+                // where it would fail the order. Auth problems (401/403) must
+                // never discard the shopper's cart.
+                const rejectedLine = status >= 400 && status < 500 && status !== 401 && status !== 403;
+                if (!rejectedLine) return;
                 setCart(current => current.filter(entry => entry.listingId !== item.listingId));
                 // A cart can hold several dead items and this sync can run more
                 // than once; one toastId keeps it to a single notice.
@@ -170,10 +192,10 @@ export const CartProvider = ({ children }) => {
       const next = existing
         ? prev.map((i) =>
             i.listingId === item.listingId
-              ? { ...i, quantity: Math.min(i.available ?? Infinity, i.quantity + qtyToAdd) }
+              ? { ...i, quantity: Math.min(stockCap(i.available), i.quantity + qtyToAdd) }
               : i
           )
-        : [...prev, { ...item, quantity: item.quantity || 1 }];
+        : [...prev, { ...item, quantity: Math.min(qtyToAdd, stockCap(item.available)) }];
 
       // The server treats POST /cart/items quantity as the canonical total,
       // not an increment. Send the resulting quantity so local and server
@@ -206,9 +228,10 @@ export const CartProvider = ({ children }) => {
     }
   };
 
-  // Update the quantity of a specific cart entry
+  // Update the quantity of a specific cart entry, never past the real stock
   const updateQuantity = (listingId, quantity) => {
-    const qty = Math.max(1, quantity);
+    const current = cart.find((i) => i.listingId === listingId);
+    const qty = Math.max(1, Math.min(Math.floor(Number(quantity)) || 1, stockCap(current?.available)));
     setCart((prev) => prev.map((i) => (i.listingId === listingId ? { ...i, quantity: qty } : i)));
     if (isAuthed) {
       api.post('/cart/items', { listingId, quantity: qty }).catch(() => syncCartFromServer());

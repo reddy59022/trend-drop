@@ -162,7 +162,15 @@ router.get('/', auth, async (req, res) => {
       }
     }
 
-    await cart.populate('items.listing', 'title price images available sold quantity category weight');
+    // `quantity` is the stock count (the cart's quantity cap) and `currency` /
+    // `shipsFrom` keep a non-USD line priced and shipped for its own market.
+    // The seller's shop name is what the bag groups packages by, so it ships
+    // with the line instead of the client falling back to "Seller".
+    await cart.populate({
+      path: 'items.listing',
+      select: 'title price currency images available sold quantity category weight shipsFrom seller',
+      populate: { path: 'seller', select: 'name closetName' },
+    });
     res.json({ cart });
   } catch (error) {
     console.error('Get cart error:', error);
