@@ -333,7 +333,13 @@ const Home = () => {
       <section className="cta-section" aria-label="Call to action">
         <div className="container">
           <h2>Your Closet Has a Story.</h2>
-          <p>Turn it into a masterpiece — and a paycheck. Join {market && market.totalSellers ? `${market.totalSellers} verified seller${market.totalSellers === 1 ? '' : 's'}` : 'verified sellers'} already earning on TrendDrop.</p>
+          {/* Counts stay true to the data: no seller has completed a
+              verification or a sale on a fresh marketplace, so the CTA cannot
+              claim either. The count is appended once real stats arrive rather
+              than flashing a fallback claim while they load. */}
+          <p>Turn it into a masterpiece — and a paycheck.{market && market.totalSellers > 0
+            ? ` Join ${market.totalSellers} seller${market.totalSellers === 1 ? '' : 's'} listing on TrendDrop.`
+            : ''}</p>
           <div className="cta-actions">
             <Link to="/register" className="btn btn-primary btn-xl" aria-label="Get started free">
               Get Started Free

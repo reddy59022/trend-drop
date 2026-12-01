@@ -60,6 +60,24 @@ describe('Home page', () => {
     expect(screen.queryByText('No listings yet')).not.toBeInTheDocument();
   });
 
+  test('never claims sellers are verified or already earning', async () => {
+    // Live data on a fresh marketplace: no seller has isVerified set and no
+    // sale exists yet, so the closing CTA must not invent either fact.
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) {
+        return Promise.resolve({ data: { totalListings: 40, totalSellers: 3, totalCountries: 33, categories: [], marketScope: { countryScoped: true, country: 'US' } } });
+      }
+      return Promise.resolve({ data: { listings: [sampleListing()] } });
+    });
+
+    renderPage(<Home />);
+
+    const cta = await screen.findByRole('region', { name: 'Call to action' });
+    await waitFor(() => expect(cta).toHaveTextContent(/3 sellers listing on TrendDrop/i));
+    expect(cta).not.toHaveTextContent(/verified/i);
+    expect(cta).not.toHaveTextContent(/earning/i);
+  });
+
   test('renders error state with retry when the API fails', async () => {
     api.get.mockRejectedValue(new Error('network down'));
     renderPage(<Home />);
