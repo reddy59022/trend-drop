@@ -1,0 +1,130 @@
+/**
+ * Database identity guard.
+ *
+ * Development and production share one Atlas cluster, so nothing about the URI
+ * shape tells a developer apart from the live app — only the database name
+ * does. This module refuses to let a non-production process connect to a
+ * production database on a remote host, and refuses to let production connect
+ * to a development database, so a copied `server/.env` can never rewrite live
+ * data from a laptop.
+ *
+ * Local MongoDB is exempt: a loopback host is always a throwaway database,
+ * whatever it is named (`trend-drop` on 127.0.0.1 is the local default).
+ *
+ * Names are configurable, because a renamed production database must not
+ * silently lose the guard:
+ *   PRODUCTION_DB_NAMES   default: trend-drop
+ *   DEVELOPMENT_DB_NAMES  default: trenddrop,trend-drop-test
+ */
+
+const DEFAULT_PRODUCTION_DB_NAMES = 'trend-drop';
+const DEFAULT_DEVELOPMENT_DB_NAMES = 'trenddrop,trend-drop-test';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0', '[::1]']);
+
+const listOf = (value, fallback) => String(value || fallback)
+  .split(',')
+  .map((entry) => entry.trim())
+  .filter(Boolean);
+
+const productionDbNames = (env = process.env) => listOf(env.PRODUCTION_DB_NAMES, DEFAULT_PRODUCTION_DB_NAMES);
+const developmentDbNames = (env = process.env) => listOf(env.DEVELOPMENT_DB_NAMES, DEFAULT_DEVELOPMENT_DB_NAMES);
+
+/**
+ * Extract the host and database from a MongoDB URI without logging anything
+ * sensitive. Handles mongodb:// and mongodb+srv://, credentials, and
+ * comma-separated replica-set hosts.
+ */
+const parseMongoTarget = (uri) => {
+  if (typeof uri !== 'string' || !uri) return { host: null, database: null };
+  const match = uri.trim().match(/^mongodb(?:\+srv)?:\/\/(?:[^@/?]*@)?([^/?]+)(?:\/([^?]*))?/i);
+  if (!match) return { host: null, database: null };
+  const host = String(match[1].split(',')[0] || '').replace(/:\d+$/, '').toLowerCase();
+  let database = match[2] || null;
+  if (database) {
+    try { database = decodeURIComponent(database); } catch (_) { /* keep raw */ }
+  }
+  return { host: host || null, database: database || null };
+};
+
+const isLoopbackHost = (host) => {
+  if (!host) return true; // no host parsed: never treat as remote production
+  const normalised = host.toLowerCase();
+  return LOOPBACK_HOSTS.has(normalised) || normalised.endsWith('.localhost');
+};
+
+const makesGuardError = (message, code) => {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+};
+
+/**
+ * Validate a connection URI before connecting. Throws when a dev/test process
+ * points at a remote production database, or production points at a dev one.
+ */
+const assertSafeDatabase = (uri, env = process.env) => {
+  const { host, database } = parseMongoTarget(uri);
+  if (!database) return { host, database };
+
+  if (env.NODE_ENV !== 'production'
+    && productionDbNames(env).includes(database)
+    && !isLoopbackHost(host)) {
+    throw makesGuardError(
+      `Refusing to open the production database "${database}" on ${host} from a ${env.NODE_ENV || 'development'} process. `
+      + 'Development must use its own database (see DEVELOPMENT_DB_NAMES); run production-side work through the deploy, never a local server.',
+      'PROTECTED_DB_REFUSED',
+    );
+  }
+
+  if (env.NODE_ENV === 'production'
+    && developmentDbNames(env).includes(database)
+    && !isLoopbackHost(host)) {
+    throw makesGuardError(
+      `Refusing to start production against the development database "${database}" on ${host}. `
+      + 'Point production at its own database name.',
+      'DEV_DB_IN_PRODUCTION',
+    );
+  }
+
+  return { host, database };
+};
+
+/**
+ * Belt and braces: check the database that was actually opened, not just the
+ * string we asked for. A URI without a path resolves to the driver default, so
+ * the requested target can differ from the connected one.
+ */
+const assertConnectedDatabaseIsSafe = (connection, env = process.env) => {
+  const database = connection && connection.name;
+  const host = connection && connection.host;
+  if (!database) return { host, database };
+
+  if (env.NODE_ENV !== 'production'
+    && productionDbNames(env).includes(database)
+    && !isLoopbackHost(host)) {
+    throw makesGuardError(
+      `Connected to the production database "${database}" on ${host} from a ${env.NODE_ENV || 'development'} process. Refusing to use it.`,
+      'PROTECTED_DB_REFUSED',
+    );
+  }
+
+  if (env.NODE_ENV === 'production'
+    && developmentDbNames(env).includes(database)
+    && !isLoopbackHost(host)) {
+    throw makesGuardError(
+      `Production connected to the development database "${database}" on ${host}. Refusing to use it.`,
+      'DEV_DB_IN_PRODUCTION',
+    );
+  }
+
+  return { host, database };
+};
+
+module.exports = {
+  parseMongoTarget,
+  isLoopbackHost,
+  assertSafeDatabase,
+  assertConnectedDatabaseIsSafe,
+  productionDbNames,
+  developmentDbNames,
+};

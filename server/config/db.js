@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { assertSafeDatabase, assertConnectedDatabaseIsSafe } = require('./dbSafety');
 
 // Connect to MongoDB.
 // Precedence:
@@ -45,7 +46,21 @@ const connectDB = async () => {
   // to its own URI), honor the existing connection instead of re-connecting.
   // This prevents `Can't call openUri() on an active connection with
   // different connection strings` across worker-process reuse.
+  // Fail closed before anything else: a local process must never reach the
+  // production database just because it copied production's connection string.
+  // This runs even when another connection is already open (tests import the
+  // app after connecting), so the configured URI is always checked.
+  try {
+    assertSafeDatabase(mongoUri);
+  } catch (error) {
+    console.error(`FATAL: ${error.message}`);
+    throw error;
+  }
+
   if (mongoose.connection.readyState !== 0) {
+    // An already-open connection (tests, harness) still proves which database
+    // we are actually talking to before the app starts serving.
+    assertConnectedDatabaseIsSafe(mongoose.connection);
     return mongoose.connection;
   }
 
@@ -56,6 +71,15 @@ const connectDB = async () => {
       // useNewUrlParser/useUnifiedTopology are Mongoose 7 defaults; passing
       // them is deprecated and may log warnings — rely on the defaults.
       const conn = await mongoose.connect(mongoUri);
+      // The URI may omit a database path, in which case the driver opens its
+      // own default; verify what was actually opened, not what we asked for.
+      try {
+        assertConnectedDatabaseIsSafe(conn.connection);
+      } catch (error) {
+        console.error(`FATAL: ${error.message}`);
+        await mongoose.disconnect().catch(() => {});
+        throw error;
+      }
       // Avoid logging after Jest test teardown (suppress noisy post-test output).
       if (process.env.NODE_ENV !== 'test') {
         console.log(`MongoDB Connected: ${conn.connection.host}`);
