@@ -18,6 +18,7 @@
  * Usage:
  *   node scripts/migrate-listing-placeholders.js          # dry run
  *   node scripts/migrate-listing-placeholders.js --apply  # write changes
+ *   node scripts/migrate-listing-placeholders.js --apply --allow-production  # prod opt-in
  *
  * The Mongo connection string comes from server/.env (MONGO_URI) or the
  * environment. The URI is never printed (secret hygiene).
@@ -25,7 +26,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const mongoose = require('mongoose');
+const { createRequire } = require('module');
+
+// mongoose lives in the server's dependency tree; scripts at the repo root
+// cannot resolve it directly.
+const serverRequire = createRequire(path.join(__dirname, '..', 'server', 'package.json'));
+const mongoose = serverRequire('mongoose');
+const { assertScriptDatabaseTarget } = require(path.join(__dirname, '..', 'server', 'config', 'dbSafety'));
 
 const APPLY = process.argv.includes('--apply');
 const NEW_IMAGE = '/img/placeholders/listing.svg';
@@ -33,13 +40,28 @@ const NEW_IMAGE = '/img/placeholders/listing.svg';
 // Load MONGO_URI from server/.env without printing it.
 const envPath = path.join(__dirname, '..', 'server', '.env');
 if (fs.existsSync(envPath)) {
-  require('dotenv').config({ path: envPath });
+  try {
+    serverRequire('dotenv').config({ path: envPath });
+  } catch (_) { /* dotenv optional: the shell can export MONGO_URI instead */ }
 }
 const MONGO_URI = process.env.MONGO_URI;
 if (!MONGO_URI) {
   console.error('MONGO_URI is not set (server/.env or environment). Aborting.');
   process.exit(1);
 }
+
+// Same production opt-in as the other ops scripts: this migration writes.
+let target;
+try {
+  target = assertScriptDatabaseTarget(MONGO_URI, { args: process.argv.slice(2), env: process.env });
+} catch (error) {
+  console.error(`Refusing to run: ${error.message}`);
+  process.exit(2);
+}
+console.log(
+  `Target database=${target.database} environment=${process.env.NODE_ENV || 'development'} `
+  + `host=${target.host} production=${Boolean(target.production)} mode=${APPLY ? 'APPLY' : 'dry run'}`,
+);
 
 // Signature of the legacy grey avatar-silhouette placeholder.
 const SILHOUETTE_MARKERS = ['fill="#e0e0e0"', 'fill="#bdbdbd"'];

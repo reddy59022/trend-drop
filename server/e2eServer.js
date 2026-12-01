@@ -19,8 +19,29 @@ async function main() {
   let mongod = null;
   let uri;
   if (externalMongo) {
+    // The harness drops its database and replays buy/void/refund flows through
+    // the app, so an external server must never be production or an unvetted
+    // remote host. Localhost (the localdb config) stays frictionless.
+    const { parseMongoTarget, isLoopbackHost, productionDbNames } = require('./config/dbSafety');
+    const target = parseMongoTarget(externalMongo);
+    const fail = (message) => {
+      console.error(`[e2eServer] Refusing to start: ${message}`);
+      process.exit(1);
+    };
+    // A loopback URI may omit the database: the harness forces its own
+    // `trenddrop-e2e` database on the connection below. A remote URI must name
+    // one, because it could otherwise land on the driver default.
+    if (!target.database && !isLoopbackHost(target.host)) fail('E2E_MONGO_URI must name a database.');
+    if (!isLoopbackHost(target.host)) {
+      if (productionDbNames().includes(target.database)) {
+        fail(`E2E_MONGO_URI points at the production database "${target.database}".`);
+      }
+      if (process.env.E2E_ALLOW_REMOTE_DB !== '1') {
+        fail(`E2E_MONGO_URI points at remote host ${target.host}; set E2E_ALLOW_REMOTE_DB=1 only for a disposable test database.`);
+      }
+    }
     uri = externalMongo;
-    console.log(`[e2eServer] Using external MongoDB at ${uri}`);
+    console.log(`[e2eServer] Using external MongoDB host=${target.host} database=${target.database || 'trenddrop-e2e'}`);
   } else {
     mongod = await MongoMemoryServer.create();
     uri = mongod.getUri('trenddrop-e2e');

@@ -128,6 +128,17 @@ describe('DB safety guard', () => {
         .toMatchObject({ production: false, optIn: false });
     });
 
+    test('refuses a remote URI that names no database', () => {
+      throwsWithCode(
+        () => assertSafeDatabase('mongodb+srv://u:p@cluster0.abcd.mongodb.net', devEnv()),
+        'DATABASE_NAME_REQUIRED',
+      );
+      // A local URI without a database keeps its default; only remote targets
+      // are refused, because they would silently open the driver default.
+      expect(assertSafeDatabase('mongodb://127.0.0.1:27017', devEnv()))
+        .toEqual({ host: '127.0.0.1', database: null });
+    });
+
     test('requires the connection string to name a database', () => {
       throwsWithCode(
         () => assertScriptDatabaseTarget('mongodb+srv://u:p@cluster0.abcd.mongodb.net', { args: ['--allow-production'], env: {} }),

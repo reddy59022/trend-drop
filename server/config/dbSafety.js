@@ -64,7 +64,17 @@ const makesGuardError = (message, code) => {
  */
 const assertSafeDatabase = (uri, env = process.env) => {
   const { host, database } = parseMongoTarget(uri);
-  if (!database) return { host, database };
+  if (!database) {
+    // A remote URI without a database path opens the driver's default ("test")
+    // — neither the app nor an ops script should ever guess that.
+    if (!isLoopbackHost(host)) {
+      throw makesGuardError(
+        `The connection string for ${host} does not name a database; refusing to fall back to the driver default.`,
+        'DATABASE_NAME_REQUIRED',
+      );
+    }
+    return { host, database };
+  }
 
   if (env.NODE_ENV !== 'production'
     && productionDbNames(env).includes(database)

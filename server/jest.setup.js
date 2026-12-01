@@ -37,6 +37,19 @@ TEST_MONGO_URI =
   process.env.MONGO_URI ||
   'mongodb://localhost:27017/trend-drop-test';
 
+// A shell with the production MONGO_URI exported must never run the suite: the
+// cleanup hook below deletes every collection in whatever database it opens, and
+// several suites connect directly with this URI.
+{
+  const { assertSafeDatabase } = require('./config/dbSafety');
+  try {
+    assertSafeDatabase(TEST_MONGO_URI, { NODE_ENV: 'test' });
+  } catch (error) {
+    console.error(`Refusing to run tests: ${error.message}`);
+    process.exit(1);
+  }
+}
+
 if (!process.env.JWT_SECRET) process.env.JWT_SECRET = 'fallback_secret_change_me';
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = TEST_MONGO_URI;
