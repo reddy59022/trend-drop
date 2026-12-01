@@ -175,6 +175,7 @@ describe('Seller status page', () => {
     expect(await screen.findByText(/only if we ask — government id/i)).toBeInTheDocument();
     expect(screen.queryByText(/needed — government id/i)).not.toBeInTheDocument();
     expect(screen.getByText(/we request these only if a review needs/i)).toBeInTheDocument();
+    expect(screen.getByText(/only if we ask — government id/i)).toHaveClass('is-optional');
   });
 
   test('a ready seller gets a success chip and the visible-to-buyers message', async () => {

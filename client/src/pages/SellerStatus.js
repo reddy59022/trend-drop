@@ -167,7 +167,14 @@ const SellerStatus = () => {
         </p>
         <ul className="seller-status-docs">
           {verification.documentsRequired.map((kind) => (
-            <li key={kind} className={uploadedKinds.has(kind) ? 'is-complete' : 'is-pending'}>
+            <li
+              key={kind}
+              className={
+                uploadedKinds.has(kind)
+                  ? 'is-complete'
+                  : (verification.requiredForSelling ? 'is-pending' : 'is-optional')
+              }
+            >
               {uploadedKinds.has(kind)
                 ? 'Received'
                 : (verification.requiredForSelling ? 'Needed' : 'Only if we ask')} — {DOCUMENT_LABELS[kind] || kind}
