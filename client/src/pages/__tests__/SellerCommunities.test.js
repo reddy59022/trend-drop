@@ -77,4 +77,21 @@ describe('SellerCommunities page', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/seller-communities/c1/challenges', expect.objectContaining({ title: 'List 5 items' })));
   });
+
+  test('awards an achievement to a community member', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/seller-communities') return Promise.resolve({ data: [{ _id: 'c1', name: 'Patch Club', members: [{ _id: 'u1', name: 'Ann' }], challenges: [], campaigns: [] }] });
+      if (url === '/seller-communities/c1/leaderboard') return Promise.resolve({ data: [{ member: { _id: 'u1', name: 'Ann Seller' }, achievements: 0 }] });
+      return Promise.resolve({ data: null });
+    });
+    api.post.mockResolvedValue({ data: { _id: 'c1' } });
+    renderPage(<SellerCommunities />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Award achievement/i }));
+    fireEvent.change(await screen.findByLabelText(/Achievement member/i), { target: { value: 'u1' } });
+    fireEvent.change(screen.getByLabelText(/Achievement badge/i), { target: { value: 'Top Seller' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Award$/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/seller-communities/c1/achievements', { memberId: 'u1', badge: 'Top Seller' }));
+  });
 });

@@ -55,25 +55,41 @@ The 22 zero-reference endpoints split as follows.
 | `DELETE /notifications/:id` | per-row delete button on `/notifications` (confirm dialog) |
 | `GET /seller-communities/:id/leaderboard` | “Leaderboard” on each community card |
 | `POST /seller-communities/:id/challenges` | “New challenge” form on each community card |
+| `POST /seller-communities/:id/achievements` | “Award achievement” picker (member + badge) on each community card |
+| `POST /shipping/label/:transactionId`, `GET /shipping/label/:transactionId`, `POST /shipping/void/:transactionId` | seller “Shipping label” card on `/orders/:id` — purchase, PDF download, void with confirmation |
+| `POST /orders/:id/return-shipped` | buyer “Return the Item” card (tracking number → mark shipped) |
+| `POST /orders/:id/process-return` | seller “Return Received” card (condition + refund) |
+| `GET /admin/settlements/audit`, `POST /admin/settlements/reconcile` | admin “Settlements” tab: audit report + confirmed “Pay held settlements” |
+| `GET /shop-boost/status/:sellerId` | “Boosted shop” badge on `/profile/:id` |
 
 Tests: `client/src/pages/__tests__/{BulkListingManager,Notifications,SellerCommunities}.test.js`
 and `e2e/tests/prod/44-ui-gap-actions.spec.js` (5 browser tests, each asserts the
 response and the resulting server state).
 
-### Genuine gaps still open
+### Not UI-shaped (intentionally still server-only)
 
-| Endpoint | Missing surface | Risk |
-| --- | --- | --- |
-| `POST /shipping/label/:transactionId`, `GET /shipping/label/:transactionId`, `POST /shipping/void/:transactionId` | seller label purchase / download / void; `/orders/:id` only shows tracking once the label exists | money movement — needs product copy and refund behaviour agreed |
-| `POST /orders/:id/process-return`, `POST /orders/:id/return-shipped` | seller-side return handling; the buyer can request a return but the seller cannot progress it | state machine — needs its own workflow spec |
-| `POST /seller-communities/:id/achievements` | moderators cannot award a badge (leaderboard only counts them) | needs a member picker |
-| `GET /admin/settlements/audit`, `POST /admin/settlements/reconcile` | no admin settlements screen | money movement — needs finance review |
-| `GET /marketplace/geo-status` | no “marketplace unavailable in your region” banner | informational only |
-| `GET /shop-boost/status/:sellerId` | no boost status card outside the listing form | low |
+| Endpoint | Why no control |
+| --- | --- |
+| `GET /marketplace/geo-status` | aggregate ops counters for the IP-geo layer; no user-facing information |
+| `PUT /vendors/shared-inventory` | enterprise API surface used by API clients, not the storefront |
+| `GET /shipping/carriers`, `GET /shipping/tracking-statuses` | reference data for external label integrations |
+| `GET /notifications/unread-count` | superseded by `GET /notifications?unread=true`, which the client uses |
+
+### Fixed while wiring the flows
+
+`POST /orders/:id/process-return` rejected every call that was not already in
+`return_delivered`: it validated a transition to `return_delivered`, which the
+strict machine only allows from `return_in_transit`, so the seller refund action
+returned 400 in both reachable states. It now accepts either return state (the
+claim below already restricts itself to them), and `confirm-return-received`
+does the same for an already-delivered return.
 
 ## Verdict
 
 The real UI gap was **11 user-facing actions** behind 22 endpoints, not 140
-missing screens. Five are implemented and tested here; six remain, and each is
-blocked on either money movement (labels, settlements) or a workflow decision
-(returns) rather than on missing endpoints.
+missing screens. All eleven now have controls: five in the first pass (bulk
+export/boost, notification delete, community leaderboard, challenge creation)
+and six in the second (shipping label create/download/void, both directions of
+the return flow, community achievements, admin settlements, public boosted-shop
+status). What remains server-only is genuinely not UI-shaped — operational
+counters, reference data and the enterprise API.

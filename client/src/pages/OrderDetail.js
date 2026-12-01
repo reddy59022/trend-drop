@@ -2,12 +2,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useConfirm } from '../context/ConfirmContext';
 import { formatPrice, defaultListingImage, displayDate } from '../utils/helpers';
 import { toast } from 'react-toastify';
 import {
   FaArrowLeft, FaTruck, FaShieldAlt, FaCheckCircle, FaTimesCircle,
   FaClock, FaExclamationTriangle, FaUndo, FaFileInvoiceDollar,
-  FaSpinner, FaStar, FaLock, FaHandshake
+  FaSpinner, FaStar, FaLock, FaHandshake, FaDownload
 } from 'react-icons/fa';
 
 const StatusBadge = ({ status }) => {
@@ -93,6 +94,12 @@ const OrderDetail = () => {
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(null);
+  const confirmDialog = useConfirm();
+  const [labelLoading, setLabelLoading] = useState('');
+  const [returnTracking, setReturnTracking] = useState('');
+  const [returnCondition, setReturnCondition] = useState('Good');
+  const [transactionShipping, setTransactionShipping] = useState(null);
+  const [transactionStatus, setTransactionStatus] = useState(null);
   const [insurancePolicies, setInsurancePolicies] = useState([]);
   const [escrowLoading, setEscrowLoading] = useState(false);
   const [insuranceLoading, setInsuranceLoading] = useState(false);
@@ -203,6 +210,27 @@ const OrderDetail = () => {
     : [{ id, title: viewOrder.listing?.title, status: viewOrder.status }];
 
   const primaryTransactionId = actionUnits[0]?.id || id;
+
+  // Shipping label state lives on the Transaction. A consolidated Order only
+  // carries a coarse shipment summary, so voiding or re-buying a label never
+  // showed up in the UI without reading the transaction back.
+  useEffect(() => {
+    let cancelled = false;
+    api.get(`/transactions/${primaryTransactionId}`)
+      .then((res) => {
+        const tx = res.data.transaction || res.data;
+        if (!cancelled) {
+          setTransactionShipping(tx?.shipping || null);
+          setTransactionStatus(tx?.status || null);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [primaryTransactionId, order]);
+
+  const shippingInfo = transactionShipping || viewOrder.shipping;
+  const primaryStatus = transactionStatus || actionUnits[0]?.status || viewOrder.status;
+
   const discountTotal = Number(
     order?.totals?.discounts
       ?? viewOrder.totals?.discounts
@@ -296,6 +324,85 @@ const OrderDetail = () => {
       },
       'Continue'
     );
+  };
+
+  // Shipping labels and the seller side of a return had server routes but no
+  // control anywhere: a seller could never print or void a label, and a buyer
+  // holding an accepted return had no way to mark it shipped.
+  const createShippingLabel = async () => {
+    setLabelLoading('create');
+    try {
+      await api.post(`/shipping/label/${primaryTransactionId}`);
+      toast.success('Shipping label ready');
+      await refreshOrder();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to create shipping label');
+    } finally {
+      setLabelLoading('');
+    }
+  };
+
+  const downloadShippingLabel = async () => {
+    setLabelLoading('download');
+    try {
+      const res = await api.get(`/shipping/label/${primaryTransactionId}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `label-${primaryTransactionId}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error('Failed to download shipping label');
+    } finally {
+      setLabelLoading('');
+    }
+  };
+
+  const voidShippingLabel = async () => {
+    const ok = await confirmDialog({
+      title: 'Void shipping label?',
+      message: 'The label will be cancelled and its postage refunded. You can create a new one afterwards.',
+      confirmLabel: 'Void label',
+      danger: true,
+    });
+    if (!ok) return;
+    setLabelLoading('void');
+    try {
+      await api.post(`/shipping/void/${primaryTransactionId}`);
+      toast.success('Shipping label voided');
+      await refreshOrder();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to void shipping label');
+    } finally {
+      setLabelLoading('');
+    }
+  };
+
+  const shipReturn = async () => {
+    setActionLoading(`ship-return:${primaryTransactionId}`);
+    try {
+      await api.post(`/orders/${primaryTransactionId}/return-shipped`, { trackingNumber: returnTracking.trim() });
+      toast.success('Return marked as shipped');
+      await refreshOrder();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to mark the return as shipped');
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const refundReturn = async () => {
+    setActionLoading(`process-return:${primaryTransactionId}`);
+    try {
+      await api.post(`/orders/${primaryTransactionId}/process-return`, { condition: returnCondition });
+      toast.success('Return completed and buyer refunded');
+      await refreshOrder();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to process the return');
+    } finally {
+      setActionLoading(null);
+    }
   };
 
   const handleAction = async (action, data = {}) => {
@@ -694,6 +801,90 @@ const OrderDetail = () => {
                   )}
                 </div>
               ) : null}
+            </div>
+          ) : null}
+
+          {/* ===== Shipping Label (seller) ===== */}
+          {isSeller && !['cancelled', 'cancelled_by_buyer', 'cancelled_by_seller', 'refunded'].includes(primaryStatus) ? (
+            <div className="glass-card" style={{ padding: 'var(--td-space-lg)', borderLeft: '3px solid var(--td-primary)' }}>
+              <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FaTruck size={14} style={{ color: 'var(--td-primary)' }} /> Shipping Label
+              </h3>
+              {shippingInfo?.trackingNumber ? (
+                <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
+                  {shippingInfo.carrier || 'Carrier'} · {shippingInfo.trackingNumber}
+                  {shippingInfo.voided ? ' · voided' : ''}
+                </p>
+              ) : (
+                <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
+                  Buy and print the label so the carrier can scan the parcel.
+                </p>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {(!shippingInfo?.trackingNumber && !shippingInfo?.labelUrl) || shippingInfo?.voided ? (
+                  <button className="btn btn-primary btn-block" onClick={createShippingLabel} disabled={labelLoading === 'create'}>
+                    {labelLoading === 'create' ? <FaSpinner className="spinner-sm" /> : <FaTruck size={14} />} Create shipping label
+                  </button>
+                ) : null}
+                <button className="btn btn-outline btn-block" onClick={downloadShippingLabel} disabled={labelLoading === 'download'}>
+                  {labelLoading === 'download' ? <FaSpinner className="spinner-sm" /> : <FaDownload size={14} />} Download label
+                </button>
+                {(shippingInfo?.trackingNumber || shippingInfo?.labelUrl) && !shippingInfo?.voided ? (
+                  <button className="btn btn-outline btn-block" style={{ color: 'var(--td-error)' }} onClick={voidShippingLabel} disabled={labelLoading === 'void'}>
+                    {labelLoading === 'void' ? <FaSpinner className="spinner-sm" /> : <FaTimesCircle size={14} />} Void label
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {/* ===== Return: buyer ships the item back ===== */}
+          {isBuyer && primaryStatus === 'return_accepted' ? (
+            <div className="glass-card" style={{ padding: 'var(--td-space-lg)', borderLeft: '3px solid var(--td-warning)' }}>
+              <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FaUndo size={14} style={{ color: 'var(--td-warning)' }} /> Return the Item
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
+                The seller accepted the return. Add the tracking number once you hand the parcel to the carrier.
+              </p>
+              <input
+                type="text"
+                className="form-input"
+                aria-label="Return tracking number"
+                placeholder="Return tracking number"
+                value={returnTracking}
+                onChange={(e) => setReturnTracking(e.target.value)}
+                style={{ width: '100%', marginBottom: 12 }}
+              />
+              <button className="btn btn-primary btn-block" onClick={shipReturn} disabled={actionLoading === `ship-return:${primaryTransactionId}`}>
+                {actionLoading === `ship-return:${primaryTransactionId}` ? <FaSpinner className="spinner-sm" /> : <FaTruck size={14} />} Mark return shipped
+              </button>
+            </div>
+          ) : null}
+
+          {/* ===== Return: seller inspects and refunds ===== */}
+          {isSeller && ['return_in_transit', 'return_delivered'].includes(primaryStatus) ? (
+            <div className="glass-card" style={{ padding: 'var(--td-space-lg)', borderLeft: '3px solid var(--td-warning)' }}>
+              <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <FaUndo size={14} style={{ color: 'var(--td-warning)' }} /> Return Received
+              </h3>
+              <p style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginBottom: 12 }}>
+                The buyer's return arrived. Record the condition you received, then refund the buyer.
+              </p>
+              <select
+                className="form-input"
+                aria-label="Returned item condition"
+                value={returnCondition}
+                onChange={(e) => setReturnCondition(e.target.value)}
+                style={{ width: '100%', marginBottom: 12 }}
+              >
+                {['New with tags', 'New without tags', 'Good', 'Fair', 'Poor', 'Damaged'].map((option) => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+              </select>
+              <button className="btn btn-warning btn-block" onClick={refundReturn} disabled={actionLoading === `process-return:${primaryTransactionId}`}>
+                {actionLoading === `process-return:${primaryTransactionId}` ? <FaSpinner className="spinner-sm" /> : <FaUndo size={14} />} Refund buyer
+              </button>
             </div>
           ) : null}
 

@@ -225,7 +225,7 @@ jobs:
       - name: Verify the browser specs ran in-memory
         run: |
           fail=0
-          for spec in 40-localdb-persistence 41-ui-route-sweep 42-ui-interactions 43-ui-content-pages 44-ui-gap-actions; do
+          for spec in 40-localdb-persistence 41-ui-route-sweep 42-ui-interactions 43-ui-content-pages 44-ui-gap-actions 45-ui-labels-returns; do
             if grep -q "$spec.spec.js" /tmp/e2e.log; then
               echo "$spec ran ($(grep -c "$spec.spec.js" /tmp/e2e.log) test lines)"
             else

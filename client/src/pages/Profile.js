@@ -12,6 +12,7 @@ const Profile = () => {
   const { user: currentUser } = useAuth();
   const [profile, setProfile] = useState(null);
   const [listings, setListings] = useState([]);
+  const [shopBoost, setShopBoost] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isFollowing, setIsFollowing] = useState(false);
   const [listingsCount, setListingsCount] = useState(0);
@@ -37,6 +38,11 @@ const Profile = () => {
       setProfile(userRes.data.user);
       setListingsCount(userRes.data.listingsCount);
       setListings(listingsRes.data.listings);
+      // Public shop-boost status: the seller dashboard owns buying/ending the
+      // boost, but a visitor could not see that a closet was boosted at all.
+      api.get(`/shop-boost/status/${id}`)
+        .then((res) => setShopBoost(res.data))
+        .catch(() => setShopBoost(null));
       if (currentUser) {
         setIsFollowing(
           userRes.data.user.followers?.some(
@@ -174,6 +180,9 @@ const Profile = () => {
           <h1 style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {profile.name}
             {profile.isVerified && <FaCheckCircle size={22} color="var(--td-primary)" title="Verified Seller" />}
+            {shopBoost?.active && (
+              <span className="badge badge-primary" title={`Shop boost: ${shopBoost.tier || 'active'}`}>Boosted shop</span>
+            )}
           </h1>
           {profile.closetName && <p className="closet-name"><FaStore aria-hidden="true" /> {profile.closetName}</p>}
           {profile.location && (

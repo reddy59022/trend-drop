@@ -247,6 +247,9 @@ export const deleteCollection = (id) => withValidResourceId(id, 'collection', ()
 export const getAdminDashboard = () => api.get('/admin/dashboard');
 export const getAdminUsers = (params) => api.get('/admin/users', { params });
 export const getAdminUser = (id) => withValidResourceId(id, 'admin user', () => api.get(`/admin/users/${id}`));
+export const auditSettlements = () => api.get('/admin/settlements/audit');
+export const reconcileSettlements = () => api.post('/admin/settlements/reconcile', { apply: true, confirm: true });
+
 export const updateUserRole = (id, role) => withValidResourceId(id, 'admin user', () => api.put(`/admin/users/${id}/role`, { role }));
 export const suspendUser = (id) => withValidResourceId(id, 'admin user', () => api.post(`/admin/users/${id}/suspend`));
 export const unsuspendUser = (id) => withValidResourceId(id, 'admin user', () => api.post(`/admin/users/${id}/unsuspend`));

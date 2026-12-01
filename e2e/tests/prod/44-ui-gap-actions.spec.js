@@ -12,6 +12,7 @@ const { login } = require('../../helpers');
 
 const SELLER = { email: 'e2e-seller@trenddrop.test', password: 'E2ePass123!' };
 const SELLER2 = { email: 'e2e-seller2@trenddrop.test', password: 'E2ePass123!' };
+const ADMIN = { email: 'e2e-admin@trenddrop.test', password: 'E2ePass123!' };
 
 test.describe('44 · UI for previously unreachable endpoints', () => {
   test.setTimeout(240_000);
@@ -26,6 +27,8 @@ test.describe('44 · UI for previously unreachable endpoints', () => {
   let sellerPage;
   let seller2Ctx;
   let seller2Page;
+  let adminCtx;
+  let adminPage;
 
   test.beforeAll(async ({ browser }) => {
     api = await makeApi();
@@ -59,6 +62,10 @@ test.describe('44 · UI for previously unreachable endpoints', () => {
     seller2Ctx = await browser.newContext({ baseURL: BASE_URL, viewport: { width: 1280, height: 900 } });
     seller2Page = await seller2Ctx.newPage();
     await login(seller2Page, SELLER2);
+
+    adminCtx = await browser.newContext({ baseURL: BASE_URL, viewport: { width: 1280, height: 900 } });
+    adminPage = await adminCtx.newPage();
+    await login(adminPage, ADMIN);
   });
 
   test.afterAll(async () => {
@@ -67,6 +74,7 @@ test.describe('44 · UI for previously unreachable endpoints', () => {
     }
     if (sellerCtx) await sellerCtx.close();
     if (seller2Ctx) await seller2Ctx.close();
+    if (adminCtx) await adminCtx.close();
     if (api) await api.dispose();
   });
 
@@ -151,5 +159,43 @@ test.describe('44 · UI for previously unreachable endpoints', () => {
     await card.getByRole('button', { name: /^Create challenge$/ }).click();
     expect([200, 201]).toContain((await createResponse).status());
     await expect(card).toContainText(/1 active challenges/, { timeout: 20_000 });
+  });
+
+  test('S44.6 community moderator awards an achievement', async () => {
+    const card = sellerPage.locator('.glass-card', { hasText: `S44 ${RUN_ID} community` }).first();
+    await expect(card).toBeVisible({ timeout: 20_000 });
+    await card.getByRole('button', { name: /Award achievement/i }).click();
+
+    const memberSelect = card.getByLabel('Achievement member');
+    await expect(memberSelect).toBeVisible({ timeout: 20_000 });
+    const memberId = await memberSelect.locator('option').nth(1).getAttribute('value');
+    expect(memberId).toBeTruthy();
+    await memberSelect.selectOption(memberId);
+    await card.getByLabel('Achievement badge').fill('Top Seller');
+
+    const awardResponse = sellerPage.waitForResponse(
+      (r) => r.url().includes('/achievements') && r.request().method() === 'POST',
+      { timeout: 20_000 },
+    );
+    await card.getByRole('button', { name: /^Award$/ }).click();
+    expect([200, 201]).toContain((await awardResponse).status());
+  });
+
+  test('S44.7 admin reviews the settlement audit', async () => {
+    await adminPage.goto('/admin');
+    await adminPage.getByRole('tab', { name: /Settlements/i }).click();
+
+    await expect(adminPage.getByRole('heading', { name: /Settlement audit/i })).toBeVisible({ timeout: 20_000 });
+    await expect(adminPage.getByRole('button', { name: /Pay held settlements/i })).toBeVisible();
+  });
+
+  test('S44.8 a visitor sees the boosted-shop badge', async () => {
+    const activated = await api.req('post', '/api/shop-boost', { token: sellerToken, body: { durationDays: 7 } });
+    expect([200, 201], JSON.stringify(activated.data)).toContain(activated.status);
+
+    await seller2Page.goto(`/profile/${sellerId}`);
+    await expect(seller2Page.getByText('Boosted shop')).toBeVisible({ timeout: 20_000 });
+
+    await api.req('patch', '/api/shop-boost/deactivate', { token: sellerToken });
   });
 });

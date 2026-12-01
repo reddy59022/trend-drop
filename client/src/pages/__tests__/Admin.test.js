@@ -23,7 +23,7 @@ import {
   getAdminDashboard, getAdminUsers, updateUserRole, suspendUser, unsuspendUser,
   getAdminListings, deleteAdminListing, getAdminReports, updateAdminReportStatus,
   getAdminTransactions, adminRefundTransaction, autoSuspendUsers, getPendingSellerVerifications, reviewSellerBadge,
-  getInsuranceClaims, reviewInsuranceClaim,
+  getInsuranceClaims, reviewInsuranceClaim, auditSettlements, reconcileSettlements,
 } from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser } from '../../test-utils';
 import { toast } from 'react-toastify';
@@ -115,8 +115,9 @@ describe('Admin page', () => {
     await waitFor(() => expect(users).toHaveAttribute('aria-selected', 'true'));
     expect(document.activeElement).toBe(users);
     fireEvent.keyDown(users, { key: 'End' });
-    await waitFor(() => expect(screen.getByRole('tab', { name: /Insurance/ })).toHaveAttribute('aria-selected', 'true'));
-    fireEvent.keyDown(screen.getByRole('tab', { name: /Insurance/ }), { key: 'Home' });
+    // Settlements is now the last tab in the strip.
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Settlements/ })).toHaveAttribute('aria-selected', 'true'));
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Settlements/ }), { key: 'Home' });
     await waitFor(() => expect(screen.getByRole('tab', { name: /Dashboard/ })).toHaveAttribute('aria-selected', 'true'));
   });
   test('switching to the Users tab fetches users with the search box', async () => {
@@ -321,5 +322,19 @@ describe('Admin write actions: confirmation and announcement', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Force refund?', danger: true })));
     await waitFor(() => expect(adminRefundTransaction).toHaveBeenCalledWith('t1'));
     expect(toast.success).toHaveBeenCalledWith('Refund issued');
+  });
+
+  test('settlements tab audits and can pay the held backlog', async () => {
+    setAuth(authUser({ role: 'admin' }));
+    auditSettlements.mockResolvedValue({ data: { checked: 12, held: [], totalHeldAmount: 0 } });
+    reconcileSettlements.mockResolvedValue({ data: { checked: 12, held: [], totalHeldAmount: 0 } });
+    renderPage(<Admin />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Settlements/i }));
+    await waitFor(() => expect(auditSettlements).toHaveBeenCalled());
+    expect(await screen.findByText('Settlement audit')).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Pay held settlements/i }));
+    await waitFor(() => expect(reconcileSettlements).toHaveBeenCalled());
   });
 });

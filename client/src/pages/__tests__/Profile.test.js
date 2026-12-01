@@ -134,4 +134,18 @@ describe('Profile page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(trigger);
   });
+
+  test('shows the boosted-shop badge when the seller has an active boost', async () => {
+    api.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u.startsWith('/users/')) return Promise.resolve({ data: { user: { _id: 'seller1', name: 'Seller One', followers: [] }, listingsCount: 0 } });
+      if (u.startsWith('/listings/user/')) return Promise.resolve({ data: { listings: [] } });
+      if (u.startsWith('/shop-boost/status/')) return Promise.resolve({ data: { active: true, tier: 'premium', seller: 'seller1' } });
+      return Promise.resolve({ data: {} });
+    });
+    renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });
+
+    expect(await screen.findByText('Boosted shop')).toBeInTheDocument();
+    expect(api.get).toHaveBeenCalledWith('/shop-boost/status/seller1');
+  });
 });

@@ -212,4 +212,61 @@ describe('OrderDetail — immediate cancellation (enterprise)', () => {
     // Order still shows the Cancel Order action (still paid/confirmed)
     expect(screen.getByRole('button', { name: /Cancel Order/i })).toBeInTheDocument();
   });
+
+  test('seller creates, downloads and voids a shipping label', async () => {
+    setAuth(authUser({ _id: 'seller1', id: 'seller1' }));
+    let shipped = false;
+    api.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/orders/order123' || u === '/transactions/order123') {
+        return Promise.resolve({ data: order(shipped ? { shipping: { trackingNumber: 'TRK-1', carrier: 'UPS' } } : {}) });
+      }
+      if (u.startsWith('/shipping/label/')) return Promise.resolve({ data: new Blob(['%PDF-1.4'], { type: 'application/pdf' }) });
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockImplementation((url) => {
+      if (url === '/shipping/label/order123') shipped = true;
+      return Promise.resolve({ data: { message: 'ok', labelPdfUrl: '/api/shipping/label/order123' } });
+    });
+    renderPageWithRoute(<OrderDetail />, { route: '/orders/order123', path: '/orders/:id' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Create shipping label/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/shipping/label/order123'));
+
+    fireEvent.click(await screen.findByRole('button', { name: /Download label/i }));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/shipping/label/order123', { responseType: 'blob' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /Void label/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/shipping/void/order123'));
+  });
+
+  test('buyer marks an accepted return as shipped', async () => {
+    api.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/orders/order123' || u === '/transactions/order123') return Promise.resolve({ data: order({ status: 'return_accepted' }) });
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockResolvedValue({ data: { message: 'Return marked as shipped' } });
+    renderPageWithRoute(<OrderDetail />, { route: '/orders/order123', path: '/orders/:id' });
+
+    fireEvent.change(await screen.findByLabelText(/Return tracking number/i), { target: { value: 'RET-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Mark return shipped/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/orders/order123/return-shipped', { trackingNumber: 'RET-1' }));
+  });
+
+  test('seller refunds a return once it is delivered', async () => {
+    setAuth(authUser({ _id: 'seller1', id: 'seller1' }));
+    api.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/orders/order123' || u === '/transactions/order123') return Promise.resolve({ data: order({ status: 'return_delivered' }) });
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockResolvedValue({ data: { message: 'Return processed' } });
+    renderPageWithRoute(<OrderDetail />, { route: '/orders/order123', path: '/orders/:id' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Refund buyer/i }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/orders/order123/process-return', expect.objectContaining({ condition: expect.any(String) })));
+  });
 });

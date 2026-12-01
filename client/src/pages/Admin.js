@@ -27,6 +27,8 @@ import {
   reviewAdminIdentityVerification,
   getAdminReinstatements,
   reviewAdminReinstatement,
+  auditSettlements,
+  reconcileSettlements,
 } from '../services/api';
 import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt } from 'react-icons/fa';
 import { formatPrice } from '../utils/helpers';
@@ -36,6 +38,8 @@ const Admin = () => {
   const confirmDialog = useConfirm();
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [settlementAudit, setSettlementAudit] = useState(null);
+  const [settlementLoading, setSettlementLoading] = useState(false);
   const [dashboard, setDashboard] = useState(null);
   const [users, setUsers] = useState([]);
   const [listings, setListings] = useState([]);
@@ -87,6 +91,9 @@ const Admin = () => {
       } else if (activeTab === 'insurance') {
         const res = await getInsuranceClaims({ status: 'pending', limit: 50 });
         setInsuranceClaims(res.data.claims || []);
+      } else if (activeTab === 'settlements') {
+        const res = await auditSettlements();
+        setSettlementAudit(res.data);
       } else if (activeTab === 'risk') {
         const res = await getSellerRiskQueue({ page, limit: 20 });
         setSellerRisk(res.data.sellers || []);
@@ -344,6 +351,27 @@ const Admin = () => {
     }
   };
 
+  const handleReconcileSettlements = async () => {
+    const pending = settlementAudit?.held?.length ?? settlementAudit?.heldCount ?? 0;
+    const ok = await confirmDialog({
+      title: 'Pay the held settlement backlog?',
+      message: `This runs the audit again with apply enabled and pays every provably withheld settlement${pending ? ` (${pending} pending)` : ''}. It moves real money and cannot be undone.`,
+      confirmLabel: 'Pay held settlements',
+      danger: true,
+    });
+    if (!ok) return;
+    setSettlementLoading(true);
+    try {
+      const res = await reconcileSettlements();
+      setSettlementAudit(res.data);
+      toast.success('Settlement reconciliation complete');
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to reconcile settlements');
+    } finally {
+      setSettlementLoading(false);
+    }
+  };
+
   const tabs = [
     { id: 'dashboard', label: 'Dashboard', icon: <FaShieldAlt /> },
     { id: 'users', label: 'Users', icon: <FaUsers /> },
@@ -354,6 +382,7 @@ const Admin = () => {
     { id: 'transactions', label: 'Transactions', icon: <FaExchangeAlt /> },
     { id: 'verifications', label: 'Verifications', icon: <FaCheck /> },
     { id: 'insurance', label: 'Insurance', icon: <FaShieldAlt /> },
+    { id: 'settlements', label: 'Settlements', icon: <FaExchangeAlt /> },
   ];
 
   const visibleTabs = tabs.filter(tab => !['verifications', 'insurance', 'risk', 'identity'].includes(tab.id) || user?.role === 'admin');
@@ -767,6 +796,38 @@ const Admin = () => {
       )}
 
       {/* Seller risk / probation review Tab */}
+      {activeTab === 'settlements' && (
+        <div className="glass-card" style={{ padding: 'var(--td-space-lg)' }}>
+          <h3 style={{ marginTop: 0 }}>Settlement audit</h3>
+          <p style={{ fontSize: 14, color: 'var(--td-text-secondary)' }}>
+            Read-only inventory of payouts the ledger shows as withheld. Review it, then pay the provable backlog.
+          </p>
+          {loading && !settlementAudit ? (
+            <div className="skeleton" style={{ height: 120, borderRadius: 'var(--td-radius-sm)' }} />
+          ) : settlementAudit ? (
+            <div style={{ display: 'grid', gap: 8, fontSize: 14, marginBottom: 16 }}>
+              <div className="flex-between"><span>Checked</span><span style={{ fontWeight: 700 }}>{settlementAudit.checked ?? settlementAudit.scanned ?? 0}</span></div>
+              <div className="flex-between"><span>Held payouts</span><span style={{ fontWeight: 700 }}>{settlementAudit.held?.length ?? settlementAudit.heldCount ?? 0}</span></div>
+              <div className="flex-between"><span>Total held</span><span style={{ fontWeight: 700 }}>{settlementAudit.totalHeldAmount ?? settlementAudit.total ?? 0}</span></div>
+              {Array.isArray(settlementAudit.held) && settlementAudit.held.length > 0 && (
+                <ul style={{ margin: 0, paddingLeft: 20 }}>
+                  {settlementAudit.held.slice(0, 20).map((row, i) => (
+                    <li key={row.transactionId || row._id || i}>
+                      {row.transactionId || row._id || 'transaction'} — {row.amount ?? row.heldAmount ?? '?'}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : (
+            <p style={{ fontSize: 14 }}>No audit loaded.</p>
+          )}
+          <button className="btn btn-warning" onClick={handleReconcileSettlements} disabled={settlementLoading}>
+            {settlementLoading ? 'Reconciling…' : 'Pay held settlements'}
+          </button>
+        </div>
+      )}
+
       {activeTab === 'risk' && (
         <div>
           <div className="glass-card" style={{ padding: 'var(--td-space-md) var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>

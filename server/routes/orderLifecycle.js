@@ -1319,7 +1319,10 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
       return res.status(403).json({ message: 'Only seller can confirm return receipt' });
     }
 
-    if (!isValidTransition(txn.status, orderStates.RETURN_DELIVERED)) {
+    // A return the carrier already marked delivered must still be settleable:
+    // the strict state machine only allows in_transit → delivered, so an
+    // already-delivered return failed this check and could never be refunded.
+    if (![orderStates.RETURN_IN_TRANSIT, orderStates.RETURN_DELIVERED].includes(txn.status)) {
       return res.status(400).json({ message: 'Cannot confirm return receipt in current status' });
     }
 
@@ -1470,8 +1473,12 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
       return res.status(403).json({ message: 'Only seller can process return' });
     }
 
-    // Validate transition: process-return works from return_delivered
-    if (!isValidTransition(txn.status, orderStates.REFUNDED)) {
+    // This alias runs the full claw-back + refund path, and that path accepts a
+    // return the carrier has not formally delivered yet (the carrier event is
+    // not reliable). Gate on the return states the claim below actually allows,
+    // instead of the strict in_transit → delivered → refunded machine, which
+    // rejected every call from return_in_transit.
+    if (![orderStates.RETURN_IN_TRANSIT, orderStates.RETURN_DELIVERED].includes(txn.status)) {
       return res.status(400).json({ message: 'Cannot process return in current status' });
     }
 

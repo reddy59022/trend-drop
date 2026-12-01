@@ -15,6 +15,9 @@ const SellerCommunities = () => {
   const [challengeFor, setChallengeFor] = useState(null);
   const [challengeTitle, setChallengeTitle] = useState('');
   const [challengeEnd, setChallengeEnd] = useState('');
+  const [awardFor, setAwardFor] = useState(null);
+  const [awardMember, setAwardMember] = useState('');
+  const [awardBadge, setAwardBadge] = useState('');
 
   useEffect(() => {
     if (!user) {
@@ -71,6 +74,22 @@ const SellerCommunities = () => {
       setLeaderboards((prev) => ({ ...prev, [communityId]: res.data || [] }));
     } catch (error) {
       console.error('Error fetching leaderboard:', error);
+    }
+  };
+
+  const awardAchievement = async (communityId) => {
+    if (!awardMember || !awardBadge.trim()) return;
+    try {
+      await api.post(`/seller-communities/${communityId}/achievements`, {
+        memberId: awardMember,
+        badge: awardBadge.trim(),
+      });
+      setAwardFor(null);
+      setAwardMember('');
+      setAwardBadge('');
+      fetchData();
+    } catch (error) {
+      console.error('Error awarding achievement:', error);
     }
   };
 
@@ -201,7 +220,52 @@ const SellerCommunities = () => {
               >
                 New challenge
               </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!leaderboards[community._id]) await toggleLeaderboard(community._id);
+                  setAwardFor(awardFor === community._id ? null : community._id);
+                  setAwardMember('');
+                  setAwardBadge('');
+                }}
+                className="btn btn-outline btn-sm"
+                style={{ flex: 1 }}
+              >
+                Award achievement
+              </button>
             </div>
+
+            {awardFor === community._id && (
+              <div style={{ marginBottom: 12, display: 'grid', gap: 8 }}>
+                <select
+                  aria-label="Achievement member"
+                  className="input"
+                  value={awardMember}
+                  onChange={(e) => setAwardMember(e.target.value)}
+                >
+                  <option value="">Choose a member…</option>
+                  {(leaderboards[community._id] || []).map((row) => (
+                    <option key={row.member?._id} value={row.member?._id}>{row.member?.name || 'Member'}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  aria-label="Achievement badge"
+                  placeholder="Badge, e.g. Top Seller"
+                  value={awardBadge}
+                  onChange={(e) => setAwardBadge(e.target.value)}
+                  className="input"
+                />
+                <button
+                  type="button"
+                  onClick={() => awardAchievement(community._id)}
+                  className="btn btn-primary btn-sm"
+                  disabled={!awardMember || !awardBadge.trim()}
+                >
+                  Award
+                </button>
+              </div>
+            )}
 
             {leaderboards[community._id] && (
               <div style={{ marginBottom: 12 }}>
