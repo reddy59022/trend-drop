@@ -28,7 +28,15 @@ async function audit(page, label) {
   const rendered = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
   expect(rendered, `${label} must render in the ${theme} theme`).toBe(theme);
 
-  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  // Freeze entrance animations first: axe samples the rendered colours, so a
+  // card mid-fade reports its washed-out blended colours as a contrast failure
+  // that no settled screen would show.
+  await page.addStyleTag({ content: '*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition-duration:0s!important;transition-delay:0s!important}' });
+  await page.waitForTimeout(120);
+
+  // Stripe Elements paints its own iframe DOM (aria-hidden wrapper around a
+  // focusable input); that markup is not ours and cannot be changed from here.
+  const { violations } = await new AxeBuilder({ page }).withTags(TAGS).exclude('.StripeElement').analyze();
   const detail = violations
     .map((v) => [
       `${v.id} (${v.impact}) — ${v.help}`,
