@@ -169,12 +169,16 @@ const transactionSchema = new mongoose.Schema({
     phone: String,
   },
   sellerAddress: {
+    // The parcel origin bought with the first label. fullName/phone are stored
+    // too so a re-purchase never has to re-derive the sender from the profile.
+    fullName: String,
     street1: String,
     street2: String,
     city: String,
     state: String,
     postalCode: String,
     country: String,
+    phone: String,
   },
   // Stripe payment intent ID for webhook reconciliation
   stripePaymentIntentId: {

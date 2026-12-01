@@ -284,6 +284,13 @@ describe('Seller Full-Flow E2E (certifies web / iOS / Android API)', () => {
       expect(r.status).toBe(201);
       expect(r.body.status).toBe('paid');
       txnId = r.body._id;
+      // The label purchase stores its parcel origin on the transaction, so a
+      // later re-purchase after a void never has to look the seller up again.
+      const stored = await Transaction.findById(txnId).lean();
+      const seller = await User.findById(sellerId).lean();
+      expect(stored.sellerAddress?.street1).toBe(seller.shippingAddress.street1);
+      expect(stored.sellerAddress?.city).toBe(seller.shippingAddress.city);
+      expect(stored.sellerAddress?.fullName).toBeTruthy();
     });
 
     test('seller creates shipping label (single)', async () => {
@@ -344,6 +351,13 @@ describe('Seller Full-Flow E2E (certifies web / iOS / Android API)', () => {
       expect(l2After.sold).toBe(true);
       expect(l1After.available).toBe(false);
       expect(l2After.available).toBe(false);
+      // Batch checkout persists each line's parcel origin too.
+      const batchTxns = await Transaction.find({ _id: { $in: batchTxnIds } }).lean();
+      const seller = await User.findById(sellerId).lean();
+      for (const tx of batchTxns) {
+        expect(tx.sellerAddress?.street1).toBe(seller.shippingAddress.street1);
+        expect(tx.sellerAddress?.country).toBe(seller.shippingAddress.country);
+      }
     });
 
     test('payouts created as pending (confirm-batch behavior)', async () => {

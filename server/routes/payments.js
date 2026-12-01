@@ -1287,6 +1287,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
           country: toCountry,
           phone: shippingAddress?.phone,
         },
+        // Persist the parcel origin used for this purchase so a later re-purchase
+        // (after a void) never depends on looking the seller up again.
+        sellerAddress: plan.sellerAddress,
         shipping: shippingLabelPayload(label),
         // LIFECYCLE: born as 'paid' so buyer can cancel BEFORE shipment.
         // Move to 'shipped' only when a seller dispatches (order/:id/ship).
@@ -2032,6 +2035,9 @@ router.post('/confirm', auth, async (req, res) => {
         country: toCountry,
         phone: shippingAddress?.phone,
       },
+      // Same invariant as the batch path: the label's origin is stored with the
+      // transaction, not re-derived on a later re-purchase.
+      sellerAddress,
       shipping: shippingLabelPayload(label),
       // LIFECYCLE: born as 'paid' for pre-shipment cancellation (R3 fix same as batch)
       status: 'paid',
