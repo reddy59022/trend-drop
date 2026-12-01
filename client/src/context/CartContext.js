@@ -83,9 +83,6 @@ export const CartProvider = ({ children }) => {
     }
   });
   const [synced, setSynced] = useState(false);
-  // One notice per mount is enough: a cart can hold several items that were
-  // taken down while it sat in localStorage.
-  const staleItemNotified = useRef(false);
 
   // Persist cart changes back to localStorage (always keep a local fallback copy)
   useEffect(() => {
@@ -134,10 +131,11 @@ export const CartProvider = ({ children }) => {
                 const status = error?.response?.status;
                 if (status !== 404 && status !== 410) return;
                 setCart(current => current.filter(entry => entry.listingId !== item.listingId));
-                if (!staleItemNotified.current) {
-                  staleItemNotified.current = true;
-                  toast.error('An item in your cart is no longer available and was removed.');
-                }
+                // A cart can hold several dead items and this sync can run more
+                // than once; one toastId keeps it to a single notice.
+                toast.error('An item in your cart is no longer available and was removed.', {
+                  toastId: 'cart-item-unavailable',
+                });
               });
           });
         }
