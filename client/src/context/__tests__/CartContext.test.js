@@ -99,3 +99,45 @@ test('preserves accepted offer price when the server cart syncs after add', asyn
     expect(screen.getByTestId('offer')).toHaveTextContent('offer1');
   });
 });
+
+test('drops a stored cart item whose listing was deleted instead of re-posting it forever', async () => {
+  localStorage.setItem('cart', JSON.stringify([{
+    listingId: 'deleted-listing', title: 'Leather Tote Bag', price: 110, quantity: 1, available: true,
+  }]));
+  api.get.mockImplementation(async () => ({ data: { cart: { items: [] } } }));
+  api.post.mockRejectedValue({
+    response: { status: 404, data: { message: 'Listing not found' } },
+  });
+
+  const Probe = () => {
+    const { cart } = useCart();
+    return <output data-testid="count">{cart.length}</output>;
+  };
+
+  render(<CartProvider><Probe /></CartProvider>);
+
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/cart/items', {
+    listingId: 'deleted-listing', quantity: 1,
+  }));
+  await waitFor(() => expect(screen.getByTestId('count')).toHaveTextContent('0'));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('cart'))).toEqual([]));
+});
+
+test('keeps a stored cart item when the sync fails for a transient reason', async () => {
+  localStorage.setItem('cart', JSON.stringify([{
+    listingId: 'listing1', title: 'Still for sale', price: 40, quantity: 1, available: true,
+  }]));
+  api.get.mockImplementation(async () => ({ data: { cart: { items: [] } } }));
+  api.post.mockRejectedValue({ response: { status: 503, data: { message: 'Service unavailable' } } });
+
+  const Probe = () => {
+    const { cart } = useCart();
+    return <output data-testid="count">{cart.length}</output>;
+  };
+
+  render(<CartProvider><Probe /></CartProvider>);
+
+  await waitFor(() => expect(api.post).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByTestId('count')).toHaveTextContent('1');
+});
