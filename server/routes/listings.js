@@ -1056,6 +1056,12 @@ router.post('/:id/like', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
+    // A seller liking their own listing would inflate their own "popular"
+    // ranking and drop their item into their own wishlist.
+    if (String(listing.seller) === String(req.user._id)) {
+      return res.status(400).json({ message: 'You cannot like your own listing' });
+    }
+
     const Wishlist = require('../models/Wishlist');
     const userId = req.user._id;
     const alreadyLiked = (listing.likes || []).some((l) => l.toString() === userId.toString());

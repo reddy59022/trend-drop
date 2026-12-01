@@ -422,6 +422,13 @@ const ListingDetail = () => {
           {/* Header */}
           <div className="listing-detail-header">
 
+            {/* The seller is looking at their own stock: shopping actions are
+                hidden below, so say why instead of leaving a silent gap. */}
+            {isOwner && (
+              <span className="badge owner-listing-badge">
+                <FaEdit aria-hidden="true" /> Your listing
+              </span>
+            )}
             <h1>{listing.title}</h1>
             <div className="listing-detail-price">
               {buyerOffer && buyerOffer.status === 'accepted' && (

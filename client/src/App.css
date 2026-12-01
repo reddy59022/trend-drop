@@ -398,6 +398,43 @@
   z-index: 2;
 }
 
+/* A seller's own card: says why there is no bag, in the corner the shopper
+   actions would otherwise use. */
+.owner-badge {
+  position: absolute;
+  bottom: var(--td-space-sm);
+  left: var(--td-space-sm);
+  background: rgba(17, 18, 24, 0.82);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: var(--td-radius-xs);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  z-index: 2;
+  backdrop-filter: blur(6px);
+}
+
+.owner-manage-btn:hover {
+  color: var(--td-primary);
+  transform: scale(1.15);
+}
+
+.owner-listing-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--td-space-sm);
+  background: var(--td-primary);
+  color: #fff;
+  font-weight: 700;
+}
+
+[dir="rtl"] .owner-badge {
+  left: auto;
+  right: var(--td-space-sm);
+}
+
 .video-badge {
   position: absolute;
   top: var(--td-space-sm);

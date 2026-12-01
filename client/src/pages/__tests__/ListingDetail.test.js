@@ -89,6 +89,16 @@ describe('ListingDetail page', () => {
     like.click();
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/listings/listing123/like'));
   });
+  test('the owner sees it is their listing, with an edit path and no buy button', async () => {
+    prime(listing({ seller: { _id: 'user123', name: 'Me' } }));
+    renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });
+
+    expect(await screen.findByText('Vintage Denim Jacket')).toBeInTheDocument();
+    expect(screen.getByText(/your listing/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add to Bag/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /edit listing/i })).toHaveAttribute('href', '/listing/listing123/edit');
+  });
+
   test('sold listings show the sold state and no purchase CTA', async () => {
     prime(listing({ sold: true, available_quantity: 0 }));
     renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });

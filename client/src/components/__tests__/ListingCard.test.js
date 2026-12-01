@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom';
 import React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 jest.mock('../../services/api');
 jest.mock('../../context/AuthContext', () => ({ __esModule: true, useAuth: () => globalThis.__tdAuth }));
@@ -57,6 +57,43 @@ describe('ListingCard', () => {
     renderPage(<ListingCard listing={{ ...listing(), quantity: 0, sold: true }} />);
     expect(screen.queryByRole('button', { name: /Quick add/i })).not.toBeInTheDocument();
   });
+  describe("a seller's own listing", () => {
+    const ownListing = () => ({ ...listing(), seller: { _id: 'user123', name: 'Me' } });
+
+    test('is labelled and offers no way to buy it back', () => {
+      renderPage(<ListingCard listing={ownListing()} />);
+
+      expect(screen.getByText(/your listing/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Quick add/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /like/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /manage cool shirt/i })).toBeInTheDocument();
+    });
+
+    test('manage opens the listing editor', async () => {
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<ListingCard listing={ownListing()} />} />
+            <Route path="/listing/:id/edit" element={<div>listing editor</div>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /manage cool shirt/i }));
+      expect(await screen.findByText('listing editor')).toBeInTheDocument();
+      expect(globalThis.__tdCart.addToCart).not.toHaveBeenCalled();
+    });
+
+    test("does not change another seller's card", () => {
+      renderPage(<ListingCard listing={listing()} />);
+
+      expect(screen.queryByText(/your listing/i)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Quick add Cool Shirt to cart/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /like cool shirt/i })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /manage/i })).not.toBeInTheDocument();
+    });
+  });
+
   test('guests are prompted to log in when liking', async () => {
     setAuth(null);
     renderPage(<ListingCard listing={listing()} />);

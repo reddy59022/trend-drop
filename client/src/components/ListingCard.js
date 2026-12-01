@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { FaHeart, FaShoppingBag, FaCheckCircle, FaPlay } from 'react-icons/fa';
+import { Link, useNavigate } from 'react-router-dom';
+import { FaHeart, FaShoppingBag, FaCheckCircle, FaPlay, FaEdit } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
@@ -13,6 +13,7 @@ import { defaultAvatar, defaultListingImage, getConditionTone, formatPrice } fro
 const ListingCard = React.memo(({ listing }) => {
   const { user } = useAuth();
   const { addToCart } = useCart();
+  const navigate = useNavigate();
   // Subscribe to currency changes: formatPrice reads the preferred currency
   // store itself, this keeps the card live inside non-remounted trees too.
   useTheme();
@@ -26,6 +27,12 @@ const ListingCard = React.memo(({ listing }) => {
   const [likeCount, setLikeCount] = useState(listing.likes?.length || 0);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [addingToCart, setAddingToCart] = useState(false);
+
+  // A seller browsing their own stock gets a management card: no bag to buy
+  // their own item back, no self-like, and an edit action instead.
+  const currentUserId = user?.id || user?._id;
+  const sellerId = listing.seller?._id || listing.seller;
+  const isOwner = Boolean(currentUserId && sellerId && String(currentUserId) === String(sellerId));
 
   const discount = listing.originalPrice
     ? Math.round((1 - listing.price / listing.originalPrice) * 100)
@@ -191,9 +198,10 @@ const ListingCard = React.memo(({ listing }) => {
           <span className="discount-badge">-{discount}%</span>
         )}
         {listing.sold && <span className="sold-badge">SOLD</span>}
+        {isOwner && <span className="owner-badge">Your listing</span>}
 
         {/* Quick add to cart */}
-        {!listing.sold && availableQuantity > 0 && (
+        {!isOwner && !listing.sold && availableQuantity > 0 && (
           <button
             className="quick-cart-btn"
             onClick={handleAddToCart}
@@ -205,16 +213,31 @@ const ListingCard = React.memo(({ listing }) => {
           </button>
         )}
 
-        {/* Like button */}
-        <button
-          className={`like-btn ${liked ? 'liked' : ''}`}
-          onClick={handleLike}
-          title={liked ? 'Unlike' : 'Like'}
-          aria-label={liked ? `Unlike ${listing.title}` : `Like ${listing.title}`}
-          aria-pressed={liked}
-        >
-          <FaHeart />
-        </button>
+        {/* Owner: edit instead of liking their own listing. */}
+        {isOwner ? (
+          <button
+            className="like-btn owner-manage-btn"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              navigate(`/listing/${listing._id}/edit`);
+            }}
+            title="Manage listing"
+            aria-label={`Manage ${listing.title || 'listing'}`}
+          >
+            <FaEdit />
+          </button>
+        ) : (
+          <button
+            className={`like-btn ${liked ? 'liked' : ''}`}
+            onClick={handleLike}
+            title={liked ? 'Unlike' : 'Like'}
+            aria-label={liked ? `Unlike ${listing.title}` : `Like ${listing.title}`}
+            aria-pressed={liked}
+          >
+            <FaHeart />
+          </button>
+        )}
       </div>
 
       <div className="listing-card-info">

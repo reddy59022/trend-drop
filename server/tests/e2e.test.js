@@ -194,6 +194,21 @@ describe('RULE 2: Listings', () => {
     const r2 = await request(app).post(`/api/listings/${listingId}/like`).set('Authorization', `Bearer ${buyerToken}`);
     expect(r2.body.liked).toBe(false);
   });
+  test('2f2 a seller cannot like their own listing', async () => {
+    // Self-likes would inflate the seller's own "popular" ranking and put
+    // their item in their own wishlist.
+    const selfSeller = await createUser('Self Liker', mkEmail('selflike'));
+    const own = await createListing(selfSeller.user._id, { title: 'Self Like Guard' });
+    const r = await request(app).post(`/api/listings/${own._id}/like`).set('Authorization', `Bearer ${selfSeller.token}`);
+    expect(r.status).toBe(400);
+    const fresh = await Listing.findById(own._id);
+    expect((fresh.likes || []).map(String)).not.toContain(String(selfSeller.user._id));
+    // Someone else can still like it.
+    const shopper = await createUser('Shopper', mkEmail('shopper'));
+    const other = await request(app).post(`/api/listings/${own._id}/like`).set('Authorization', `Bearer ${shopper.token}`);
+    expect(other.status).toBe(200);
+    expect(other.body.liked).toBe(true);
+  });
   test('2g Unauthorized cannot create', async () => {
     const r = await request(app).post('/api/listings').field('title', 'T').field('description', 'D').field('price', '50').field('category', 'Men').field('condition', 'Good');
     expect(r.status).toBe(401);
