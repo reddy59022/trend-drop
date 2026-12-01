@@ -168,10 +168,18 @@ const SellerStatus = () => {
         <ul className="seller-status-docs">
           {verification.documentsRequired.map((kind) => (
             <li key={kind} className={uploadedKinds.has(kind) ? 'is-complete' : 'is-pending'}>
-              {uploadedKinds.has(kind) ? 'Received' : 'Needed'} — {DOCUMENT_LABELS[kind] || kind}
+              {uploadedKinds.has(kind)
+                ? 'Received'
+                : (verification.requiredForSelling ? 'Needed' : 'Only if we ask')} — {DOCUMENT_LABELS[kind] || kind}
             </li>
           ))}
         </ul>
+        {!verification.requiredForSelling && verification.missingDocuments?.length > 0 && (
+          <p className="seller-status-note">
+            <FaShieldAlt aria-hidden="true" /> You can sell without these. We request these only if a review needs
+            to confirm your identity.
+          </p>
+        )}
         {verification.requiredForSelling && (
           <p className="seller-status-note">
             <FaShieldAlt aria-hidden="true" /> Your account is on trust hold, so the requested documents are

@@ -147,6 +147,36 @@ describe('Seller status page', () => {
     expect(chip.closest('.td-status-chip')).toHaveClass('td-tone-neutral');
   });
 
+  test('documents are only called needed when they actually block selling', async () => {
+    stubStatus(fixture({
+      state: 'under_review', severity: 'warning', label: 'Under review', canSell: false, listingsVisible: false,
+      visibilityNotice: 'Buyers cannot see your listings while we review your account.',
+      blockers: ['Identity verification is under review.'],
+      verification: {
+        status: 'pending', documentsUploaded: 0, documentsRequired: ['government_id', 'selfie'],
+        missingDocuments: ['government_id', 'selfie'], documentsComplete: false, requiredForSelling: true,
+        submittedAt: '2026-01-01T00:00:00.000Z', rejectionReason: '',
+      },
+    }));
+    const { unmount } = renderPage(<SellerStatus />);
+    expect(await screen.findByText(/needed — government id/i)).toBeInTheDocument();
+    unmount();
+
+    stubStatus(fixture({
+      state: 'ready', severity: 'success', label: 'Ready to sell', canSell: true, listingsVisible: true,
+      visibilityNotice: 'Your listings are visible to buyers.', blockers: [],
+      verification: {
+        status: 'not_submitted', documentsUploaded: 0, documentsRequired: ['government_id', 'selfie'],
+        missingDocuments: ['government_id', 'selfie'], documentsComplete: false, requiredForSelling: false,
+        submittedAt: null, rejectionReason: '',
+      },
+    }));
+    renderPage(<SellerStatus />);
+    expect(await screen.findByText(/only if we ask — government id/i)).toBeInTheDocument();
+    expect(screen.queryByText(/needed — government id/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/we request these only if a review needs/i)).toBeInTheDocument();
+  });
+
   test('a ready seller gets a success chip and the visible-to-buyers message', async () => {
     stubStatus(fixture({
       state: 'ready',
