@@ -92,6 +92,44 @@ describe('Search page', () => {
       expect(calls.some((u) => u.includes('sort=price_low'))).toBe(true);
     });
   });
+  test('a deep link to page two loads page two results', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) return Promise.resolve({ data: { totalListings: 40, totalSellers: 3, categories: [] } });
+      if (String(url).includes('/listings')) {
+        return Promise.resolve({ data: { listings: [sampleListing({ title: 'Second Page Item' })], pagination: { total: 40, totalPages: 2, currentPage: 2 } } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderPage(<Search />, { route: '/search?page=2' });
+
+    expect(await screen.findByText('Second Page Item')).toBeInTheDocument();
+    const calls = api.get.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => /[?&]page=2(&|$)/.test(u))).toBe(true);
+    expect(calls.some((u) => /[?&]page=1(&|$)/.test(u))).toBe(false);
+  });
+
+  test('the pager keeps the page it moved to in the URL', async () => {
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('marketplace-stats')) return Promise.resolve({ data: { totalListings: 40, totalSellers: 3, categories: [] } });
+      if (String(url).includes('/listings')) {
+        return Promise.resolve({ data: { listings: [sampleListing()], pagination: { total: 40, totalPages: 2, currentPage: 1 } } });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    renderPage(<Search />, { route: '/search?category=Women' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Page 2' }));
+
+    await waitFor(() => {
+      const calls = api.get.mock.calls.map((c) => String(c[0]));
+      expect(calls.some((u) => /[?&]page=2(&|$)/.test(u))).toBe(true);
+    });
+    // The filter the shopper applied must survive paging.
+    const calls = api.get.mock.calls.map((c) => String(c[0]));
+    expect(calls[calls.length - 1]).toContain('category=Women');
+  });
+
   test('clear-all resets active filter chips', async () => {
     primeSearch();
     renderPage(<Search />, { route: '/search?category=Women' });

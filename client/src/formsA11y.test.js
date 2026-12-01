@@ -87,7 +87,9 @@ describe('empty search offers a way forward and announces results', () => {
     expect(src).toContain('/listings/marketplace-stats');
     expect(src).toMatch(/\.filter\(\(c\) => c\.count > 0\)/);
     expect(src).toContain('Try one of these instead');
-    expect(src).toContain('navigate(`/search?category=${encodeURIComponent(cat.name)}`)');
+    // Clicking a recovery chip applies that category (the filter change also
+    // writes it to the URL).
+    expect(src).toContain("onClick={() => handleFilterChange('category', cat.name)}");
     expect(src).toContain('Browse all listings');
     // Clear filters is only useful when a filter is actually set.
     expect(src).toMatch(/activeFilters\.length > 0 && \(\s*<button[^>]*onClick=\{clearFilters\}/);

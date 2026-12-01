@@ -13,7 +13,10 @@ const Search = () => {
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState(null);
-  const [page, setPage] = useState(1);
+  // The URL owns the page. A shared or bookmarked /search?page=2 has to show
+  // page two, and paging has to leave history so Back returns to the last page.
+  const pageFromUrl = parseInt(searchParams.get('page'), 10);
+  const page = Number.isInteger(pageFromUrl) && pageFromUrl > 0 ? pageFromUrl : 1;
   const [showFilters, setShowFilters] = useState(false);
 
   const [filters, setFilters] = useState({
@@ -100,9 +103,32 @@ const Search = () => {
     if (seq === fetchSeqRef.current) setLoading(false);
   };
 
-  const handleFilterChange = (key, value) => { setFilters(prev => ({ ...prev, [key]: value })); setPage(1); };
-  const handlePageChange = (newPage) => { setPage(newPage); window.scrollTo(0, 0); };
-  const clearFilters = () => { setFilters({ category: '', brand: '', size: '', condition: '', minPrice: '', maxPrice: '', sort: 'newest' }); setPage(1); };
+  // Keep the address bar in step with what is on screen, so filters and pages
+  // can be shared and the Back button behaves. Page moves push history; filter
+  // edits replace the current entry instead of flooding it.
+  const syncUrl = (nextPage, nextFilters = filters, replace = true) => {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    Object.entries(nextFilters).forEach(([key, value]) => {
+      if (!value || (key === 'sort' && value === 'newest')) return;
+      params.set(key, value);
+    });
+    if (nextPage > 1) params.set('page', String(nextPage));
+    const search = params.toString();
+    navigate(search ? `/search?${search}` : '/search', { replace });
+  };
+
+  const handleFilterChange = (key, value) => {
+    const next = { ...filters, [key]: value };
+    setFilters(next);
+    syncUrl(1, next);
+  };
+  const handlePageChange = (newPage) => { syncUrl(newPage, filters, false); window.scrollTo(0, 0); };
+  const clearFilters = () => {
+    const cleared = { category: '', brand: '', size: '', condition: '', minPrice: '', maxPrice: '', sort: 'newest' };
+    setFilters(cleared);
+    syncUrl(1, cleared);
+  };
 
   const categories = ['Women', 'Men', 'Kids', 'Electronics', 'Home', 'Beauty', 'Accessories'];
   const conditions = ['New with tags', 'New without tags', 'Good', 'Fair', 'Poor'];
@@ -360,7 +386,7 @@ const Search = () => {
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', marginTop: 10 }}>
                     {popularCategories.map(cat => (
                       <button key={cat.name} type="button" className="btn btn-sm btn-outline"
-                        onClick={() => { clearFilters(); handleFilterChange('category', cat.name); navigate(`/search?category=${encodeURIComponent(cat.name)}`); }}>
+                        onClick={() => handleFilterChange('category', cat.name)}>
                         {cat.name} <span className="result-count">· {cat.count}</span>
                       </button>
                     ))}
@@ -369,7 +395,7 @@ const Search = () => {
               )}
               {!isMarketEmpty(marketStats) && (
                 <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 'var(--td-space-md)' }}
-                  onClick={() => { clearFilters(); navigate('/search'); }}>
+                  onClick={clearFilters}>
                   Browse all listings
                 </button>
               )}
