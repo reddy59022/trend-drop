@@ -17,6 +17,7 @@
     "test:server:mutation": "cd server && npm run test:mutation",
     "test:client:mutation": "cd client && npm run test:mutation",
     "test:e2e": "E2E_RUN_ID=$(date +%Y%m%d%H%M%S) npx playwright test --config=e2e/playwright.inmem.config.js",
+    "test:e2e:localdb": "E2E_RUN_ID=$(date +%Y%m%d%H%M%S) npx playwright test --config=e2e/playwright.localdb.config.js",
     "test:e2e:ui": "npx playwright test --config=e2e/playwright.config.js",
     "test:e2e:prod": "E2E_RUN_ID=$(date +%Y%m%d%H%M%S) npx playwright test --config=e2e/playwright.prod.config.js",
     "qa:responsive": "node scripts/ui-responsive-audit.js --base http://localhost:5001",

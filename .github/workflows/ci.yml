@@ -219,6 +219,17 @@ jobs:
           npm run test:e2e 2>&1 | tee /tmp/e2e.log
           echo "summary=$(grep -E '[0-9]+ (passed|failed)' /tmp/e2e.log | tail -1)" >> "$GITHUB_OUTPUT"
 
+      # The persistence spec drives the UI and then reads each record back from
+      # the API. It must stay part of the in-memory suite CI runs, not only of
+      # the local-database config (e2e/playwright.localdb.config.js).
+      - name: Verify the persistence spec ran in-memory
+        run: |
+          if ! grep -q "40-localdb-persistence.spec.js" /tmp/e2e.log; then
+            echo "::error::40-localdb-persistence.spec.js did not run in the in-memory E2E suite"
+            exit 1
+          fi
+          echo "Persistence spec ran: $(grep -c '40-localdb-persistence.spec.js' /tmp/e2e.log) references in the E2E log"
+
       # Failure detail must be readable without the job log: the check-run
       # annotations endpoint is public for a public repository, so a failed
       # E2E run reports which tests broke and why right where the run lists its

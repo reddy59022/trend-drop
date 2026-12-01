@@ -11,9 +11,20 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 process.env.MONGOMS_VERSION = process.env.MONGOMS_VERSION || '7.0.14';
 
 async function main() {
-  // 1. Spin up in-memory MongoDB
-  const mongod = await MongoMemoryServer.create();
-  const uri = mongod.getUri('trenddrop-e2e');
+  // 1. Database. Default: a throwaway in-memory MongoDB, so the suite needs no
+  //    installed mongod (this is what CI runs). E2E_MONGO_URI points the same
+  //    harness at a real server instead (e2e/playwright.localdb.config.js), so
+  //    every user flow can be replayed against durable storage.
+  const externalMongo = process.env.E2E_MONGO_URI;
+  let mongod = null;
+  let uri;
+  if (externalMongo) {
+    uri = externalMongo;
+    console.log(`[e2eServer] Using external MongoDB at ${uri}`);
+  } else {
+    mongod = await MongoMemoryServer.create();
+    uri = mongod.getUri('trenddrop-e2e');
+  }
 
   // 2. Configure environment BEFORE requiring server.js
   process.env.NODE_ENV = 'production';
@@ -84,6 +95,12 @@ async function main() {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   await mongoose.connect(uri, { dbName: 'trenddrop-e2e' });
+  if (externalMongo) {
+    // A real mongod keeps its data between runs; drop the E2E database so the
+    // seed below always starts from the same state the in-memory run gets.
+    await mongoose.connection.dropDatabase();
+    console.log('[e2eServer] Dropped trenddrop-e2e before seeding the external database');
+  }
 
   const User = require('./models/User');
   const Listing = require('./models/Listing');
