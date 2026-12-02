@@ -20,6 +20,7 @@ jest.mock('socket.io-client', () => {
 jest.mock('browser-image-compression', () => ({ __esModule: true, default: jest.fn(async (f) => f) }));
 
 import api from '../../services/api';
+import { toast } from 'react-toastify';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing } from '../../test-utils';
 
 import Feed from '../Feed';
@@ -44,6 +45,15 @@ describe('Feed page', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('sort=price_low')));
     expect(screen.getByText('Your feed is empty')).toBeInTheDocument();
   });
+  test('a failed load is reported instead of looking like an empty feed', async () => {
+    api.get.mockRejectedValue(Object.assign(new Error('boom'), { response: { status: 500 } }));
+    renderPage(<Feed />);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    // The empty state must not claim there is nothing to see when the request failed.
+    expect(screen.queryByText('Your feed is empty')).not.toBeInTheDocument();
+  });
+
   test('guest users see trending items and a sign-in nudge', async () => {
     setAuth(null);
     api.get.mockResolvedValue({ data: { listings: [], total: 0, totalPages: 1, currentPage: 1 } });

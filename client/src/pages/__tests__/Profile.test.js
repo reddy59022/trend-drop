@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { Link } from 'react-router-dom';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../services/api');
@@ -48,6 +49,38 @@ describe('Profile page', () => {
     fireEvent.click(btn);
     await waitFor(() => expect(api.post).toHaveBeenCalled());
   });
+  test('a slow earlier profile cannot overwrite the profile now on screen', async () => {
+    // Both loads write the same state with no ordering guard, so a slow request
+    // for the previous seller could land last and paint THEIR name and closet
+    // under the new seller's URL.
+    let resolveA;
+    const slowA = new Promise((resolve) => { resolveA = resolve; });
+    api.get.mockImplementation((url) => {
+      if (url === '/users/sellerA') return slowA;
+      if (url === '/users/sellerB') return Promise.resolve({ data: { user: { _id: 'sellerB', name: 'Seller B', followers: [] }, listingsCount: 1 } });
+      if (String(url).startsWith('/listings/user/')) return Promise.resolve({ data: { listings: [] } });
+      return Promise.resolve({ data: {} });
+    });
+    renderPageWithRoute(
+      <><Link to="/profile/sellerB">next seller</Link><Profile /></>,
+      { route: '/profile/sellerA', path: '/profile/:id' },
+    );
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/users/sellerA'));
+    fireEvent.click(await screen.findByText('next seller'));
+    expect(await screen.findByText('Seller B')).toBeInTheDocument();
+
+    // Flush the late response inside act: a bare waitFor("not in document")
+    // passes before React has processed the stale state update.
+    await act(async () => {
+      resolveA({ data: { user: { _id: 'sellerA', name: 'Seller A', followers: [] }, listingsCount: 9 } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.queryByText('Seller A')).not.toBeInTheDocument();
+    expect(screen.getByText('Seller B')).toBeInTheDocument();
+  });
+
   test('renders the seller listings grid', async () => {
     prime(false);
     renderPageWithRoute(<Profile />, { route: '/profile/seller1', path: '/profile/:id' });

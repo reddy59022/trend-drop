@@ -1,5 +1,5 @@
 import { defaultAvatar, formatPrice, formatPriceRaw, getConditionTone, normalizeComment, displayDate } from "../utils/helpers";
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { FaHeart, FaShareAlt, FaArrowLeft, FaShieldAlt, FaCheckCircle, FaChartLine, FaShippingFast, FaStore, FaRulerCombined, FaPalette, FaTag, FaEdit, FaComment, FaBolt, FaExchangeAlt, FaClock, FaFlag } from 'react-icons/fa';
 import api, { checkInWishlist } from '../services/api';
@@ -57,6 +57,18 @@ const ListingDetail = () => {
   );
 
   useEffect(() => {
+    // A different listing is now in the URL. Drop the previous item's data (and
+    // any open purchase UI) so its title, price and Buy button can never render
+    // under the new listing's URL while it loads.
+    setListing(null);
+    setSimilar([]);
+    setComments([]);
+    setBuyerOffer(null);
+    setPriceHistory([]);
+    setOfferModalOpen(false);
+    setChatModalOpen(false);
+    setCounterModalOpen(false);
+    setLoading(true);
     fetchListing();
     if (user) {
       fetchBuyerOffer();
@@ -125,9 +137,15 @@ const ListingDetail = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  // Sequence guard: opening listing B while A is still loading must not let
+  // A's slower response paint A's item (and A's Buy button) under B's URL.
+  const listingSeqRef = useRef(0);
   const fetchListing = async () => {
+    const seq = ++listingSeqRef.current;
+    const isCurrent = () => seq === listingSeqRef.current;
     try {
       const res = await api.get(`/listings/${id}`);
+      if (!isCurrent()) return;
       setListing(res.data.listing);
       setSimilar(res.data.similar || []);
       setComments(res.data.listing.comments || []);
@@ -137,7 +155,7 @@ const ListingDetail = () => {
       // collection, so the embedded listing.comments array is not the source of truth).
       try {
         const cRes = await api.get(`/comments/${id}`);
-        setComments(cRes.data.comments?.map(normalizeComment) || []);
+        if (isCurrent()) setComments(cRes.data.comments?.map(normalizeComment) || []);
       } catch (e) {
         // Fall back to any legacy embedded comments if present
         setComments((res.data.listing.comments || []).map(normalizeComment));
@@ -146,7 +164,7 @@ const ListingDetail = () => {
       // Fetch price history
       try {
         const phRes = await api.get(`/pricehistory/${id}`);
-        setPriceHistory(phRes.data.history || []);
+        if (isCurrent()) setPriceHistory(phRes.data.history || []);
       } catch (e) {
         // Price history may not be available
       }
@@ -154,10 +172,11 @@ const ListingDetail = () => {
         // Check wishlist first, fallback to likes array
         try {
           const wishlistRes = await checkInWishlist(id);
-          setLiked(wishlistRes.data.inWishlist);
+          if (isCurrent()) setLiked(wishlistRes.data.inWishlist);
         } catch (e) {
-          setLiked(res.data.listing.likes?.includes(user.id || user._id) || false);
+          if (isCurrent()) setLiked(res.data.listing.likes?.includes(user.id || user._id) || false);
         }
+        if (!isCurrent()) return;
         setIsFollowing(
           res.data.listing.seller?.followers?.some(
             (f) => (f._id || f) === (user.id || user._id)
@@ -165,10 +184,11 @@ const ListingDetail = () => {
         );
       }
     } catch (error) {
+      if (!isCurrent()) return;
       toast.error('Listing not found');
       navigate('/');
     }
-    setLoading(false);
+    if (isCurrent()) setLoading(false);
   };
 
   // Realtime comment updates: join the listing room so viewers see new/deleted comments live.

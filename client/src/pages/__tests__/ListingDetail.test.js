@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../services/api');
 jest.mock('../../context/AuthContext', () => ({ __esModule: true, useAuth: () => globalThis.__tdAuth }));
@@ -56,6 +56,39 @@ const prime = (l = listing()) => {
 };
 
 describe('ListingDetail page', () => {
+  test('a slow earlier listing cannot replace the listing now on screen', async () => {
+    // The page keeps one listing in state with no ordering guard, so the
+    // previous item's response could land last: its title, price and Buy
+    // button would then sit under the new item's URL.
+    const current = listing({ _id: 'listingB', title: 'Leather Boots', price: 80 });
+    let resolveA;
+    const slowA = new Promise((resolve) => { resolveA = resolve; });
+    api.checkInWishlist.mockResolvedValue({ data: { inWishlist: false } });
+    api.post.mockResolvedValue({ data: { cost: 0 } });
+    api.get.mockImplementation((url) => {
+      if (url === '/listings/listingA') return slowA;
+      if (url === '/listings/listingB') return Promise.resolve({ data: { listing: current, similar: [] } });
+      return Promise.resolve({ data: [] });
+    });
+
+    renderPageWithRoute(
+      <><Link to="/listing/listingB">next item</Link><ListingDetail /></>,
+      { route: '/listing/listingA', path: '/listing/:id' },
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/listings/listingA'));
+
+    fireEvent.click(await screen.findByText('next item'));
+    expect(await screen.findByText('Leather Boots')).toBeInTheDocument();
+
+    await act(async () => {
+      resolveA({ data: { listing: listing({ _id: 'listingA', title: 'Vintage Denim Jacket' }), similar: [] } });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(screen.queryByText('Vintage Denim Jacket')).not.toBeInTheDocument();
+    expect(screen.getByText('Leather Boots')).toBeInTheDocument();
+  });
+
   test('records the share on the listing when the buyer shares it', async () => {
     prime();
     renderPageWithRoute(<ListingDetail />, { route: '/listing/listing123', path: '/listing/:id' });

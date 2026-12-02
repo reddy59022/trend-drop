@@ -26,24 +26,37 @@ const Profile = () => {
   const isOwnProfile = currentUser && (currentUser.id || currentUser._id) === id;
 
   useEffect(() => {
+    // Never keep showing the previous seller's identity, closet or boost badge
+    // while the profile now in the URL loads (or if it fails to load).
+    setProfile(null);
+    setListings([]);
+    setShopBoost(null);
+    setLoading(true);
     fetchProfile();
     // eslint-disable-next-line
   }, [id]);
 
+  // Sequence guard: two profiles can be loading at once (open A, then B).
+  // Without it A's slower response lands last and paints A's name, stats and
+  // closet under B's URL — the wrong person's data on the wrong page.
+  const profileSeqRef = useRef(0);
   const fetchProfile = async () => {
+    const seq = ++profileSeqRef.current;
+    const isCurrent = () => seq === profileSeqRef.current;
     try {
       const [userRes, listingsRes] = await Promise.all([
         api.get(`/users/${id}`),
         api.get(`/listings/user/${id}?limit=20`),
       ]);
+      if (!isCurrent()) return;
       setProfile(userRes.data.user);
       setListingsCount(userRes.data.listingsCount);
       setListings(listingsRes.data.listings);
       // Public shop-boost status: the seller dashboard owns buying/ending the
       // boost, but a visitor could not see that a closet was boosted at all.
       api.get(`/shop-boost/status/${id}`)
-        .then((res) => setShopBoost(res.data))
-        .catch(() => setShopBoost(null));
+        .then((res) => { if (isCurrent()) setShopBoost(res.data); })
+        .catch(() => { if (isCurrent()) setShopBoost(null); });
       if (currentUser) {
         setIsFollowing(
           userRes.data.user.followers?.some(
@@ -52,9 +65,9 @@ const Profile = () => {
         );
       }
     } catch (error) {
-      toast.error('User not found');
+      if (isCurrent()) toast.error('User not found');
     }
-    setLoading(false);
+    if (isCurrent()) setLoading(false);
   };
 
   // A sold piece can go back up as a fresh listing ("reposh"); the server

@@ -13,6 +13,9 @@ const Feed = () => {
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState(null);
   const [sort, setSort] = useState('popular');
+  // A failed request used to render as "Your feed is empty" with no toast, so
+  // an outage looked like the shopper follows nobody.
+  const [loadError, setLoadError] = useState(null);
 
   // Sequence guard: rapid sort/page changes fire overlapping requests; a slow
   // stale response must not overwrite fresher data.
@@ -20,7 +23,8 @@ const Feed = () => {
   const fetchFeed = useCallback(async (pageNum = 1) => {
     const seq = ++fetchSeqRef.current;
     const isCurrent = () => seq === fetchSeqRef.current;
-    setLoading(true);
+          setLoading(true);
+    setLoadError(null);
     try {
       const url = user
         ? `/users/feed?page=${pageNum}&limit=20&sort=${sort}`
@@ -46,8 +50,14 @@ const Feed = () => {
             currentPage: res.data.currentPage || pageNum,
           });
         } catch (fallbackError) {
-          if (isCurrent()) toast.error('Failed to load feed');
+          if (isCurrent()) {
+            setLoadError('Failed to load feed');
+            toast.error('Failed to load feed');
+          }
         }
+      } else if (isCurrent()) {
+        setLoadError('Failed to load feed');
+        toast.error('Failed to load feed');
       }
     }
     if (isCurrent()) setLoading(false);
@@ -105,6 +115,13 @@ const Feed = () => {
               </div>
             </div>
           ))}
+        </div>
+      ) : loadError ? (
+        <div className="empty-state" role="alert" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
+          <div className="empty-state-icon"><FaPen aria-hidden="true" /></div>
+          <h2>Could not load your feed</h2>
+          <p>Check your connection and try again.</p>
+          <button className="btn btn-primary btn-lg" onClick={() => fetchFeed(1)}>Try again</button>
         </div>
       ) : listings.length === 0 ? (
         <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
