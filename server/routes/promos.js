@@ -258,9 +258,12 @@ router.post('/validate', auth, async (req, res) => {
     }
 
     // Calculate discount
+    // Promo values are USD (a fixed discount is subtracted from a USD charge),
+    // so the discount is computed on the USD value of the eligible lines: 10%
+    // of a €100 cart is 10% of $108.70, not 10% of 100.
     let discountAmount;
     if (promo.discountType === 'percentage') {
-      discountAmount = (total * promo.discountValue) / 100;
+      discountAmount = (eligibleUsd * promo.discountValue) / 100;
       if (promo.maxDiscountAmount > 0 && discountAmount > promo.maxDiscountAmount) {
         discountAmount = promo.maxDiscountAmount;
       }
@@ -271,7 +274,7 @@ router.post('/validate', auth, async (req, res) => {
     // CAP: a discount can never exceed what the buyer is paying, otherwise
     // checkout totals go NEGATIVE (a $100-off code on a $40 cart must
     // discount $40, not $100).
-    discountAmount = Math.max(0, Math.min(discountAmount, total));
+    discountAmount = Math.max(0, Math.min(discountAmount, eligibleUsd));
 
     res.json({
       valid: true,
@@ -280,8 +283,10 @@ router.post('/validate', auth, async (req, res) => {
         code: promo.code,
         discountType: promo.discountType,
         discountValue: promo.discountValue,
+        // Both amounts are USD values of the eligible lines.
         discountAmount: Math.round(discountAmount * 100) / 100,
-        eligibleTotal: Math.round(eligibleTotal * 100) / 100,
+        discountCurrency: 'USD',
+        eligibleTotal: Math.round(eligibleUsd * 100) / 100,
         description: promo.description,
       },
     });

@@ -624,8 +624,10 @@ const Cart = () => {
   // discount is converted into the preferred currency before it is subtracted
   // from (and displayed next to) the converted totals.
   const bundleDiscountPreferred = convertAmount(bundleDiscount, cart[0]?.currency || 'USD', currency || 'USD');
+  // Promo amounts are authored in the promo's own currency (USD), whatever the
+  // cart is priced in, and the server says which one it used.
   const promoDiscountPreferred = appliedPromo?.discountAmount
-    ? convertAmount(appliedPromo.discountAmount, cart[0]?.currency || 'USD', currency || 'USD')
+    ? convertAmount(appliedPromo.discountAmount, appliedPromo.discountCurrency || 'USD', currency || 'USD')
     : 0;
   const totalDiscountPreferred = bundleDiscountPreferred + promoDiscountPreferred;
   const displayTotal = totalDiscountPreferred > 0
@@ -780,7 +782,7 @@ const Cart = () => {
                           });
                           if (res.data.valid) {
                             setAppliedPromo(res.data.promo);
-                            toast.success(`Promo applied! Save ${formatPrice(res.data.promo.discountAmount, cart[0]?.currency || 'USD')}`);
+                            toast.success(`Promo applied! Save ${formatPrice(res.data.promo.discountAmount, res.data.promo.discountCurrency || 'USD')}`);
                           }
                         } catch (err) {
                           setPromoError(err.response?.data?.message || 'Invalid promo code');
@@ -791,7 +793,7 @@ const Cart = () => {
                   </div>
                 ) : (
                   <div className="badge badge-success" style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                    <span>Code <strong>{appliedPromo.code}</strong> — Save {formatPrice(appliedPromo.discountAmount, cart[0]?.currency || 'USD')}</span>
+                    <span>Code <strong>{appliedPromo.code}</strong> — Save {formatPrice(appliedPromo.discountAmount, appliedPromo.discountCurrency || 'USD')}</span>
                     <button className="btn btn-icon btn-ghost" onClick={() => { setAppliedPromo(null); setPromoCode(''); }}
                       aria-label={`Remove promo code ${appliedPromo.code || ''}`.trim()}
                       style={{ color: '#fff', width: 24, height: 24 }}><FaTrash size={10} /></button>

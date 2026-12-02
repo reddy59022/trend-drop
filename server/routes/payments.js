@@ -427,10 +427,12 @@ router.post('/create-intent', auth, async (req, res) => {
             message: `Minimum purchase amount ${formatMoney(promo.minPurchaseAmount, 'USD')} not met`,
           });
         }
+        // Promo values are USD: the percentage applies to the USD value of the
+        // seller's lines, and a fixed amount is capped by that same USD value.
         if (promo.discountType === 'percentage') {
-          promoDiscount = Math.round(sellerSubtotal * (promo.discountValue / 100) * 100) / 100;
+          promoDiscount = Math.round(sellerSubtotalUsd * (promo.discountValue / 100) * 100) / 100;
         } else {
-          promoDiscount = Math.min(promo.discountValue, sellerSubtotal);
+          promoDiscount = Math.min(promo.discountValue, sellerSubtotalUsd);
         }
         promoDiscount = Math.round(promoDiscount * 100) / 100;
         appliedPromo = promo;
