@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const { isValidObjectId, asNumber, escapeRegex } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
+const { priceRangeClauses } = require('../utils/priceFilter');
+const { currencies, countryCurrencyMap } = require('../config/currencies');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const Auction = require('../models/Auction');
@@ -85,6 +87,7 @@ router.get('/', optionalAuth, async (req, res) => {
     const sort = asText(req.query.sort);
     const minPrice = asNumber(req.query.minPrice, undefined);
     const maxPrice = asNumber(req.query.maxPrice, undefined);
+    const priceCurrency = asText(req.query.priceCurrency);
     const page = asNumber(req.query.page, 1);
     const limit = asNumber(req.query.limit, 20);
     const pageNum = Math.max(1, Math.min(page || 1, 100));
@@ -98,18 +101,35 @@ router.get('/', optionalAuth, async (req, res) => {
     if (brand) query.brand = { $regex: escapeRegex(brand), $options: 'i' };
     if (size) query.size = size;
     if (condition) query.condition = condition;
-    if (minPrice || maxPrice) {
-      query.price = {};
-      if (minPrice) query.price.$gte = Number(minPrice);
-      if (maxPrice) query.price.$lte = Number(maxPrice);
+    // Domestic-only market: the catalog is the viewer's own origin country.
+    // Applied to the FILTER (not post-fetch) so pagination totals/counts match
+    // exactly what is visible — every own-country listing, nothing foreign.
+    const country = await visibilityCountry(req);
+
+    // A price filter is entered in the shopper's display currency, but a listing
+    // stores the seller's currency; comparing the raw numbers mixed them.
+    const requestedCurrency = String(priceCurrency || '').toUpperCase();
+    const userCurrency = String(req.user?.currency || '').toUpperCase();
+    const viewerCurrency = currencies[requestedCurrency]
+      ? requestedCurrency
+      : currencies[userCurrency]
+        ? userCurrency
+        : (countryCurrencyMap[country] || 'USD');
+    const priceClauses = priceRangeClauses({ minPrice, maxPrice, currency: viewerCurrency });
+    if (priceClauses.length) {
+      query.$and = [...(query.$and || []), { $or: priceClauses }];
     }
     if (search) {
       const safeSearch = escapeRegex(search);
-      query.$or = [
-        { title: { $regex: safeSearch, $options: 'i' } },
-        { brand: { $regex: safeSearch, $options: 'i' } },
-        { description: { $regex: safeSearch, $options: 'i' } },
-      ];
+      // $and keeps the text search compatible with the price clauses above,
+      // which also need a top-level $or.
+      query.$and = [...(query.$and || []), {
+        $or: [
+          { title: { $regex: safeSearch, $options: 'i' } },
+          { brand: { $regex: safeSearch, $options: 'i' } },
+          { description: { $regex: safeSearch, $options: 'i' } },
+        ],
+      }];
     }
 
     let sortOption = { 'boost.priorityScore': -1, createdAt: -1 }; // Feature 3: boosted first
@@ -117,11 +137,6 @@ router.get('/', optionalAuth, async (req, res) => {
     else if (sort === 'price_high') sortOption = { price: -1 };
     else if (sort === 'popular') sortOption = { likesCount: -1 };
     else if (sort === 'newest') sortOption = { createdAt: -1 };
-
-    // Domestic-only market: the catalog is the viewer's own origin country.
-    // Applied to the FILTER (not post-fetch) so pagination totals/counts match
-    // exactly what is visible — every own-country listing, nothing foreign.
-    const country = await visibilityCountry(req);
 
     const result = await paginate(Listing, {
       page: pageNum,

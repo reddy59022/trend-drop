@@ -1,7 +1,9 @@
 /**
- * The minimum-purchase rejection said "$200" for a EUR cart. Promo minimums
- * are compared against a raw sum of the seller's line prices, so the only
- * honest currency to quote is the one those lines share.
+ * A promo's minimum purchase amount is authored in USD (the seller dashboard
+ * shows it as "$X" and fixed discounts are subtracted from a USD charge). The
+ * comparison added raw line amounts whatever their currency, so a EUR 100 item
+ * counted as "100" toward a $200 minimum instead of $108.70. Every line is now
+ * converted to USD before it is counted.
  */
 const request = require('supertest');
 const mongoose = require('mongoose');
@@ -24,6 +26,16 @@ const makeUser = async (name, email, currency, country) => {
   return user;
 };
 
+const makeListing = async (seller, price, currency) => {
+  const listing = await Listing.create({
+    seller: seller._id, title: `Promo ${RUN}`, description: 'x', price, currency,
+    category: 'Men', condition: 'Good', available: true, sold: false, status: 'active',
+    quantity: 10, shipsFrom: 'DE',
+  });
+  ids.listings.push(listing._id);
+  return listing;
+};
+
 afterAll(async () => {
   await Promo.deleteMany({ _id: { $in: ids.promos } });
   await Listing.deleteMany({ _id: { $in: ids.listings } });
@@ -31,29 +43,15 @@ afterAll(async () => {
   await mongoose.connection.close();
 });
 
-describe('promo minimum purchase message currency', () => {
-  test('an all-EUR promo quotes its minimum in EUR, not dollars', async () => {
-    const seller = await makeUser('Promo Seller', `promo_seller_${RUN}@test.com`, 'EUR', 'DE');
-    const buyer = await makeUser('Promo Buyer', `promo_buyer_${RUN}@test.com`, 'EUR', 'DE');
-    const token = jwt.sign({ id: buyer._id }, secret, { expiresIn: '1h' });
+describe('promo minimum purchase is compared in USD', () => {
+  let seller; let buyer; let token; let promo;
 
-    const listing = await Listing.create({
-      seller: seller._id,
-      title: 'Linen shirt',
-      description: 'Light',
-      price: 100,
-      currency: 'EUR',
-      category: 'Men',
-      condition: 'Good',
-      available: true,
-      sold: false,
-      status: 'active',
-      quantity: 1,
-      shipsFrom: 'DE',
-    });
-    ids.listings.push(listing._id);
+  beforeAll(async () => {
+    seller = await makeUser('Promo Seller', `promo_seller_${RUN}@test.com`, 'EUR', 'DE');
+    buyer = await makeUser('Promo Buyer', `promo_buyer_${RUN}@test.com`, 'EUR', 'DE');
+    token = jwt.sign({ id: buyer._id }, secret, { expiresIn: '1h' });
 
-    const promo = await Promo.create({
+    promo = await Promo.create({
       code: `EUR${RUN.slice(-6)}`,
       seller: seller._id,
       discountType: 'percentage',
@@ -62,6 +60,23 @@ describe('promo minimum purchase message currency', () => {
       isActive: true,
     });
     ids.promos.push(promo._id);
+  });
+
+  test('a EUR cart worth enough dollars clears the minimum', async () => {
+    // 184 EUR at 0.92 = 200 USD exactly.
+    const listing = await makeListing(seller, 184, 'EUR');
+
+    const res = await request(app)
+      .post('/api/promos/validate')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: promo.code, items: [{ listingId: String(listing._id), quantity: 1 }] });
+
+    expect(res.status).toBe(200);
+    expect(res.body.valid).toBe(true);
+  });
+
+  test('a EUR cart that is short in dollars is rejected and quotes the USD minimum', async () => {
+    const listing = await makeListing(seller, 100, 'EUR'); // 108.70 USD
 
     const res = await request(app)
       .post('/api/promos/validate')
@@ -69,7 +84,7 @@ describe('promo minimum purchase message currency', () => {
       .send({ code: promo.code, items: [{ listingId: String(listing._id), quantity: 1 }] });
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toContain('EUR 200');
+    expect(res.body.message).toContain('USD 200');
     expect(res.body.message).not.toContain('$200');
   });
 });

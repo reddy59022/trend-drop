@@ -12,8 +12,8 @@ const Offer = require('../models/Offer');
 const Promo = require('../models/Promo');
 const BundleRule = require('../models/BundleRule');
 const Order = require('../models/Order');
-const { toUsdCents } = require('../config/currencies');
-const { formatMoney, sharedCurrency } = require('../utils/money');
+const { toUsdCents, toUsdAmount } = require('../config/currencies');
+const { formatMoney } = require('../utils/money');
 const {
   stripe,
   countryCommissions,
@@ -411,15 +411,20 @@ router.post('/create-intent', auth, async (req, res) => {
         // only discounts THAT seller's items — never other sellers' lines in
         // a multi-vendor cart. The discount base is the promo owner's
         // items only.
-        const sellerSubtotal = itemData
-          .filter(d => String(d.listing.seller) === String(promo.seller))
+        const promoLines = itemData
+          .filter(d => String(d.listing.seller) === String(promo.seller));
+        const sellerSubtotal = promoLines
           .reduce((sum, d) => sum + d.salePrice * d.quantity, 0);
         if (sellerSubtotal <= 0) {
           return res.status(400).json({ message: 'This promo code does not apply to the items in your cart' });
         }
-        if (sellerSubtotal < (promo.minPurchaseAmount || 0)) {
+        // The threshold is authored in USD, so each line counts at its USD value
+        // rather than at face value in whatever currency the listing uses.
+        const sellerSubtotalUsd = promoLines
+          .reduce((sum, d) => sum + toUsdAmount(d.salePrice * d.quantity, d.listing.currency), 0);
+        if (Math.round(sellerSubtotalUsd * 100) / 100 + 1e-9 < (promo.minPurchaseAmount || 0)) {
           return res.status(400).json({
-            message: `Minimum purchase amount ${formatMoney(promo.minPurchaseAmount, sharedCurrency(itemData.filter((d) => String(d.listing.seller) === String(promo.seller)).map((d) => d.listing.currency)))} not met`,
+            message: `Minimum purchase amount ${formatMoney(promo.minPurchaseAmount, 'USD')} not met`,
           });
         }
         if (promo.discountType === 'percentage') {

@@ -426,7 +426,7 @@ describe('create-intent validation branches', () => {
       const promo = await makePromo({ minPurchaseAmount: 500 });
       const res = await runCreateIntent(buyer, { ...validBuy(listing), promoCode: promo.code });
       expect(res.status).toBe(400);
-      expect(res.body.message).toContain('Minimum purchase amount $500 not met');
+      expect(res.body.message).toContain('Minimum purchase amount USD 500 not met');
     });
 
     test('valid percentage promo applies its discount to the total', async () => {

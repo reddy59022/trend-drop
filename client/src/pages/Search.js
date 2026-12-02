@@ -5,7 +5,7 @@ import api, { getSearchBrands, getSearchColors, getSearchSizes, saveSearchFilter
 import ListingCard from '../components/ListingCard';
 import Pagination from '../components/Pagination';
 import { toast } from 'react-toastify';
-import { countryName, isMarketEmpty } from '../utils/helpers';
+import { countryName, isMarketEmpty, getPreferredCurrency } from '../utils/helpers';
 
 const Search = () => {
   const [searchParams] = useSearchParams();
@@ -91,6 +91,10 @@ const Search = () => {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
       Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+      // Price bounds are typed in the shopper's display currency; the server
+      // converts them per listing currency. Without this the bounds were
+      // compared against raw numbers in whatever currency each seller listed in.
+      if (filters.minPrice || filters.maxPrice) params.set('priceCurrency', getPreferredCurrency());
       params.set('page', page);
       params.set('limit', 20);
       const res = await api.get(`/listings?${params.toString()}`);
