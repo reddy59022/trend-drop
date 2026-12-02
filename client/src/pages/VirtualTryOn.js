@@ -18,7 +18,6 @@ const VirtualTryOn = () => {
   const { listingId } = useParams();
   
   const [selectedTab, setSelectedTab] = useState('camera'); // camera, upload, history
-  const [listing, setListing] = useState(null);
   // Which listing the page is trying on right now. Leaving a listing try-on
   // for the general page used to keep the previous listing in state, so a
   // saved try-on was still attributed to the garment the visitor had already
@@ -64,13 +63,11 @@ const VirtualTryOn = () => {
   // Declared before the effect that uses it. It takes the id as an argument, so
   // it holds no reactive state of its own and can be listed safely as a
   // dependency.
+  // The page never displays the listing, but it does refuse a try-on page for
+  // an id that does not exist, so the lookup stays as an existence check.
   const fetchListing = useCallback(async (id) => {
     try {
-      const res = await api.get(`/listings/${id}`);
-      if (listingIdRef.current !== id) return;
-      // Server wraps in { listing, similar } — ListingDetail uses
-      // res.data.listing; this page previously stored the wrapper itself.
-      setListing(res.data?.listing || res.data);
+      await api.get(`/listings/${id}`);
     } catch (error) {
       if (listingIdRef.current !== id) return;
       toast.error('Listing not found');
@@ -90,8 +87,6 @@ const VirtualTryOn = () => {
     } catch { /* older Safari */ }
     if (listingId) {
       fetchListing(listingId);
-    } else {
-      setListing(null);
     }
     if (user) {
       fetchTryOnHistory();
@@ -334,9 +329,6 @@ const VirtualTryOn = () => {
         hasUserPhoto: Boolean(capturedImage || photoFile),
       });
       setFitAnalysis(res.data.fitAnalysis);
-      if (listingId) {
-        setListing(res.data.listingId);
-      }
       toast.success('Try-on saved!');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to save try-on');
