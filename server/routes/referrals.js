@@ -4,6 +4,7 @@ const { auth } = require('../middleware/auth');
 const Referral = require('../models/Referral');
 const User = require('../models/User');
 const { applyReferralCode, ReferralError } = require('../services/referrals');
+const { convertPriceFloor } = require('../config/currencies');
 
 // ===================== REFERRAL PROGRAM =====================
 // Track referrals with unique codes and reward both parties
@@ -161,8 +162,13 @@ router.post('/claim', auth, async (req, res) => {
     // Credit once for every eligible referred user. The UI and referral policy
     // expose rewardAmount per successful referral, so paying only one amount
     // would silently shortchange referrers with multiple conversions.
+    // The policy reward is USD; the balance it is paid into is local money.
+    // Paying the USD number as euros overpaid every non-US referrer.
+    const referrer = await User.findById(req.user._id).select('currency').lean();
+    const creditCurrency = (referrer?.currency || 'USD').toUpperCase();
     const eligibleIds = new Set(eligibleUsers.map((user) => String(user._id)));
-    const rewardTotal = referral.rewardAmount * eligibleUsers.length;
+    const rewardPerUser = convertPriceFloor(referral.rewardAmount, creditCurrency);
+    const rewardTotal = Math.round(rewardPerUser * eligibleUsers.length * 100) / 100;
     const user = await User.findByIdAndUpdate(
       req.user._id,
       { $inc: { 'balance.available': rewardTotal, 'balance.totalEarned': rewardTotal } },
@@ -180,7 +186,8 @@ router.post('/claim', auth, async (req, res) => {
     }
 
     res.json({
-      message: `Reward of ${rewardTotal} ${referral.currency} claimed successfully`,
+      message: `Reward of ${rewardTotal} ${creditCurrency} claimed successfully`,
+      currency: creditCurrency,
       newBalance: user.balance.available,
     });
   } catch (error) {

@@ -5,7 +5,7 @@ const ShippingInsurance = require('../models/ShippingInsurance');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const { isValidObjectId } = require('../utils/validators');
-const { toUsdAmount, currencies } = require('../config/currencies');
+const { toUsdAmount, currencies, convertPrice } = require('../config/currencies');
 const { adminAuth } = require('../middleware/admin');
 
 // ===================== SELLER SHIPPING INSURANCE =====================
@@ -270,10 +270,16 @@ router.put('/:id/claim/review', auth, adminAuth, async (req, res) => {
       return res.json({ insurance });
     }
 
-    const maxPayout = Math.min(
-      Number(insurance.itemValue) || 0,
+    // Coverage limits are USD platform amounts; the payout is credited to a
+    // local-currency balance, so the limit and premium are converted into the
+    // policy currency first. Without this a €1000 parcel with $100 of basic
+    // cover paid out €100 (≈$109) and deducted a USD premium as euros.
+    const policyCurrency = String(insurance.currency || 'USD').toUpperCase();
+    const limitLocal = convertPrice(
       ShippingInsurance.getCoverageLimit(insurance.coverageType),
+      policyCurrency,
     );
+    const maxPayout = Math.min(Number(insurance.itemValue) || 0, limitLocal);
     const grossPayout = payoutAmount === undefined || payoutAmount === null
       ? maxPayout
       : Number(payoutAmount);
@@ -283,11 +289,12 @@ router.put('/:id/claim/review', auth, adminAuth, async (req, res) => {
 
     // Collect the premium from the payout (never below zero). `premiumDeducted`
     // makes the later refund idempotent and avoids deducting it twice.
-    const netPayout = Math.max(0, Math.round((grossPayout - (insurance.premium || 0)) * 100) / 100);
+    const premiumLocal = convertPrice(insurance.premium || 0, policyCurrency);
+    const netPayout = Math.max(0, Math.round((grossPayout - premiumLocal) * 100) / 100);
     insurance.claim.status = 'approved';
     insurance.claim.payoutAmount = netPayout;
     insurance.claim.premiumDeducted = true;
-    insurance.claim.payoutCurrency = insurance.currency || 'USD';
+    insurance.claim.payoutCurrency = policyCurrency;
     await insurance.save();
 
     res.json({ insurance });
@@ -345,12 +352,17 @@ router.post('/:id/refund', auth, async (req, res) => {
 
     // New approvals store the net (premium-deducted) amount. Legacy approvals
     // stored the gross coverage, so deduct the premium unless already done.
+    const settlementCurrency = String(claimed.currency || 'USD').toUpperCase();
     let payoutAmount = claimed.claim?.payoutAmount;
     if (payoutAmount === undefined || payoutAmount === null) {
-      payoutAmount = Math.min(claimed.itemValue, ShippingInsurance.getCoverageLimit(claimed.coverageType));
+      // Legacy approvals stored no payout; rebuild it in the policy currency.
+      payoutAmount = Math.min(
+        claimed.itemValue,
+        convertPrice(ShippingInsurance.getCoverageLimit(claimed.coverageType), settlementCurrency),
+      );
     }
     if (!claimed.claim?.premiumDeducted) {
-      payoutAmount = Math.max(0, Math.round((payoutAmount - (claimed.premium || 0)) * 100) / 100);
+      payoutAmount = Math.max(0, Math.round((payoutAmount - convertPrice(claimed.premium || 0, settlementCurrency)) * 100) / 100);
     }
     const seller = await User.findOneAndUpdate(
       { _id: req.user._id },

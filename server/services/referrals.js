@@ -1,5 +1,6 @@
 const Referral = require('../models/Referral');
 const User = require('../models/User');
+const { convertPriceFloor } = require('../config/currencies');
 
 class ReferralError extends Error {
   constructor(status, message) {
@@ -98,8 +99,16 @@ async function applyReferralCode({ userId, code }) {
     throw new ReferralError(400, 'User already used a referral code');
   }
 
+  // rewardAmount is a platform amount quoted in USD. Crediting the raw number
+  // into a EUR/AUD/INR balance paid €10 for a $10 reward (more than promised),
+  // so the reward is converted — truncated, never rounded up — into the
+  // invited member's own currency and the credit names that currency.
   const parsedReward = Number(referral.rewardAmount);
-  const rewardAmount = Number.isFinite(parsedReward) && parsedReward > 0 ? parsedReward : 0;
+  const invitedUser = await User.findById(userId).select('currency').lean();
+  const creditCurrency = (invitedUser?.currency || 'USD').toUpperCase();
+  const rewardAmount = Number.isFinite(parsedReward) && parsedReward > 0
+    ? convertPriceFloor(parsedReward, creditCurrency)
+    : 0;
   let creditedUser = null;
   if (rewardAmount > 0) {
     creditedUser = await User.findByIdAndUpdate(
@@ -116,7 +125,7 @@ async function applyReferralCode({ userId, code }) {
   return {
     referral: appliedReferral,
     rewardAmount,
-    currency: referral.currency,
+    currency: creditCurrency,
     newBalance: creditedUser?.balance?.available,
   };
 }

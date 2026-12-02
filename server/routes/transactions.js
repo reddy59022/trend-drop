@@ -11,7 +11,7 @@ const { isValidObjectId } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { calculatePaymentBreakdown, authorizePaymentIntent, findPaymentIntent, verifyIntentBinding, verifyIntentAmount, releaseAuthorization, issueRefund } = require('../config/payments');
-const { toUsdCents } = require('../config/currencies');
+const { toUsdCents, getCurrencyByCountry } = require('../config/currencies');
 const {
   createShippingLabel,
   shippingLabelPayload,
@@ -253,14 +253,19 @@ router.post('/guest', async (req, res) => {
     // Create or find guest user
     let guestUser = await User.findOne({ email: buyerEmail.toLowerCase() });
     if (!guestUser) {
+      // A guest's account is created in the money of the country they ship to,
+      // not USD: an Italian guest was given a USD ledger and wallet for a euro
+      // purchase, so their receipts and future credit never matched the market.
+      const guestCountry = shippingAddress.country || buyerCountry || 'US';
+      const guestCurrency = getCurrencyByCountry(guestCountry)?.code || 'USD';
       guestUser = await User.create({
         name: buyerName,
         email: buyerEmail.toLowerCase(),
         password: null,
         emailVerified: true,
         authProvider: 'guest',
-        country: shippingAddress.country || buyerCountry || 'US',
-        currency: 'USD',
+        country: guestCountry,
+        currency: guestCurrency,
         shippingAddress: {
           fullName: buyerName,
           street1: shippingAddress.street1 || shippingAddress.street,
@@ -271,7 +276,7 @@ router.post('/guest', async (req, res) => {
           country: shippingAddress.country,
           phone: buyerPhone || shippingAddress.phone || '',
         },
-        balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
+        balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: guestCurrency },
         stats: { totalSales: 0, totalPurchases: 0, strikes: 0 },
       });
     }

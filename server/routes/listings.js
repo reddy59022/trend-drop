@@ -4,7 +4,7 @@ const { isValidObjectId, asNumber, escapeRegex } = require('../utils/validators'
 const { formatMoney } = require('../utils/money');
 const { priceRangeClauses } = require('../utils/priceFilter');
 const { paginateByUsdPrice } = require('../utils/usdPriceSort');
-const { currencies, countryCurrencyMap, toUsdAmount } = require('../config/currencies');
+const { currencies, countryCurrencyMap, toUsdAmount, getCurrencyByCountry } = require('../config/currencies');
 
 // Platform catalog floor, denominated in USD (the platform's settlement
 // currency). A listing priced in another currency must clear the USD value of
@@ -546,9 +546,18 @@ router.post('/', auth, requireSellerReady, upload.array('images', 10), validateU
     if (!Number.isFinite(numericPrice)) {
       return res.status(400).json({ message: 'Price must be a valid number' });
     }
+    // A listing created without an explicit currency is priced in the money of
+    // the country it ships from, not USD. Defaulting to USD put dollar prices
+    // on Italian and Australian listings from API/mobile clients that relied on
+    // the server's country resolution.
+    const listingCountry = String(shipsFrom || req.user.country || 'US').toUpperCase();
+    const requestedCurrency = currency
+      ? String(currency).toUpperCase()
+      : (countryCurrencyMap[listingCountry] || 'USD');
+
     // The floor is USD 5: a €4 or ¥600 item is below it even though the raw
     // number is not.
-    if (belowMinPrice(numericPrice, currency ? String(currency).toUpperCase() : 'USD')) {
+    if (belowMinPrice(numericPrice, requestedCurrency)) {
       return res.status(400).json({ message: minPriceMessage });
     }
 
@@ -559,7 +568,7 @@ router.post('/', auth, requireSellerReady, upload.array('images', 10), validateU
       }
     }
 
-    let normalizedCurrency = 'USD';
+    let normalizedCurrency = requestedCurrency;
     if (currency) {
       const { getAllCurrencyCodes } = require('../config/currencies');
       normalizedCurrency = String(currency).toUpperCase();

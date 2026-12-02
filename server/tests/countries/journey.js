@@ -204,6 +204,21 @@ const runMarketJourney = (market) => {
       expect(body.shipsFrom).toBe(market.code);
       expect(Number(body.price)).toBe(250);
 
+      // A client that omits the currency still gets the market's money: the
+      // server derives it from the country the item ships from.
+      const noCurrencyRes = await authed(request(app).post('/api/listings'), state.seller.token)
+        .field('title', `Release Derive ${RUN}`)
+        .field('description', 'currency derived from country')
+        .field('price', '300')
+        .field('category', 'Women')
+        .field('condition', 'Good')
+        .field('quantity', '1')
+        .field('shipsFrom', market.code)
+        .field('weight', '0.5')
+        .field('weightUnit', 'kg');
+      expect(noCurrencyRes.status).toBe(201);
+      expect(noCurrencyRes.body.listing.currency).toBe(market.currency);
+
       const search = await request(app).get('/api/listings?search=Release%20Coat');
       const found = (search.body.listings || search.body).find((l) => String(l._id) === String(listing._id));
       expect(found).toBeTruthy();
