@@ -93,6 +93,14 @@ const transactionSchema = new mongoose.Schema({
     // free-shipping listing) did not cover it. Together they prove the platform
     // never paid postage out of money it did not collect.
     labelCost: { type: Number, default: 0 },
+    // Checkout's carrier quote vs the label actually bought. `shippingCost` is
+    // what the buyer paid; `postageVariance` is internal platform accounting
+    // and must never be added to a buyer total or seller payout.
+    shippingQuoteAmount: { type: Number, default: 0 },
+    shippingQuoteSource: { type: String, default: '' },
+    shippingQuoteCarrier: { type: String, default: '' },
+    shippingQuoteService: { type: String, default: '' },
+    postageVariance: { type: Number, default: 0 },
     sellerPostageSubsidy: { type: Number, default: 0 },
     sellerEarnings: { type: Number, required: true },
     // Round 4 (money matrix): the EXACT amount of seller money this sale

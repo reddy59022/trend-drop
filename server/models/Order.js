@@ -17,6 +17,12 @@ const shipmentSchema = new mongoose.Schema({
   // shown to buyer/seller so two parcels from the same closet are distinct.
   shipFromCountry: { type: String, default: 'US' },
   shippingCost: { type: Number, default: 0 },
+  // The carrier-rate quote shown/authorized at checkout and the actual label
+  // cost at purchase. Their difference is postage reconciliation, not a
+  // buyer charge or a seller deduction.
+  quotedShippingCost: { type: Number, default: 0 },
+  labelCost: { type: Number, default: 0 },
+  postageVariance: { type: Number, default: 0 },
   currency: { type: String, default: 'USD' },
   labelStatus: { type: String, enum: ['created', 'pending', 'failed'], default: 'created' },
   status: { type: String, enum: ['pending', 'ready', 'shipped', 'in_transit', 'delivered', 'confirmed', 'cancelled'], default: 'pending' },

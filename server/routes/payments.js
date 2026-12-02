@@ -53,6 +53,7 @@ const { releasePromoUse } = require('../utils/promoUsage');
 const {
   shippingLabelPayload,
   ShippingProviderError,
+  normalizeAddress,
 } = require('../services/easypostService');
 const {
   purchaseBatchLabels,
@@ -73,6 +74,7 @@ const {
   applyGroupShipping,
   quoteShippingGroup,
 } = require('../utils/shippingGroups');
+const { quoteCheckoutGroup } = require('../services/checkoutShippingQuote');
 
 // Flat per-sale boost fee: price × tier.feePercent / 100
 // Charged ONLY upon successful sale (never upfront)
@@ -222,6 +224,108 @@ router.post('/breakdown', (req, res) => {
   } catch (error) {
     console.error(error);
     res.status(error.statusCode || 500).json({ message: error.message || 'Error calculating breakdown' });
+  }
+});
+
+// Real carrier-rate preview for the cart. Authentication is required because
+// each uncached call asks EasyPost for a live commercial rate; the endpoint is
+// a quote only and never authorizes, captures or buys postage.
+router.post('/shipping-quote', auth, async (req, res) => {
+  try {
+    const { items, shippingAddress } = req.body || {};
+    if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+      return res.status(400).json({ message: 'items must contain between 1 and 50 listings' });
+    }
+
+    let destination;
+    try {
+      destination = normalizeAddress({
+        ...(shippingAddress || req.user.shippingAddress || {}),
+        fullName: shippingAddress?.fullName
+          || req.user.shippingAddress?.fullName
+          || req.user.name,
+      }, 'buyer address');
+    } catch (error) {
+      return res.status(400).json({
+        code: error.code || 'SHIPPING_ADDRESS_INVALID',
+        message: error.message,
+      });
+    }
+
+    const rows = [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object' || !isValidObjectId(item.listingId)) {
+        return res.status(400).json({ message: 'Each item requires a valid listingId' });
+      }
+      if (item.quantity !== undefined && !isPositiveIntegerQuantity(item.quantity)) {
+        return res.status(400).json({ message: 'quantity must be a positive integer' });
+      }
+      const listing = await Listing.findById(item.listingId);
+      if (!listing) return res.status(404).json({ message: 'Listing not found' });
+      if (!listing.available || listing.sold || listing.status !== 'active') {
+        return res.status(400).json({ message: `"${listing.title}" is no longer available` });
+      }
+      const seller = await User.findById(listing.seller);
+      if (!seller) return res.status(404).json({ message: 'Seller not found' });
+      let sellerAddress;
+      try {
+        sellerAddress = sellerParcelAddress(seller, listing.shipsFrom || seller.country || 'US');
+      } catch (error) {
+        return res.status(error.status || 409).json({
+          code: error.code || 'SELLER_SHIP_FROM_MISSING',
+          message: error.message,
+        });
+      }
+      const quantity = item.quantity || 1;
+      rows.push({
+        listing,
+        seller,
+        sellerAddress,
+        quantity,
+        sellerCountry: listing.shipsFrom || seller.country || 'US',
+        toCountry: destination.country || 'US',
+        currency: listing.currency || 'USD',
+        weightKg: Math.round(((listing.weight || 0.5) * quantity) * 1000) / 1000,
+        itemSubtotal: Math.round((listing.price * quantity) * 100) / 100,
+        unitPrice: listing.price,
+        freeShipping: !!listing.shipping?.freeShipping,
+      });
+    }
+
+    const groups = buildShippingGroups(rows.map((row) => ({
+      sellerId: row.seller._id,
+      shipFrom: row.sellerCountry,
+      toCountry: row.toCountry,
+      currency: row.currency,
+      weightKg: row.weightKg,
+      itemSubtotal: row.itemSubtotal,
+      unitPrice: row.unitPrice,
+      freeShipping: row.freeShipping,
+      ref: row,
+    })));
+
+    const quotes = await Promise.all(groups.map(async (group) => {
+      const lead = group.lines[0]?.ref;
+      const quote = await quoteCheckoutGroup(group, {
+        fromAddress: lead?.sellerAddress,
+        toAddress: destination,
+      });
+      return {
+        key: group.key,
+        shippingCost: quote.amount,
+        currency: quote.currency,
+        source: quote.source,
+        carrier: quote.carrier || '',
+        service: quote.service || '',
+        deliveryDays: quote.deliveryDays || null,
+        fallbackReason: quote.fallbackReason || '',
+      };
+    }));
+
+    return res.json({ quotes, quotedAt: new Date().toISOString() });
+  } catch (error) {
+    console.error('Shipping quote error:', error.message);
+    return res.status(error.status || 500).json({ message: 'Could not quote shipping' });
   }
 });
 
@@ -385,11 +489,18 @@ router.post('/create-intent', auth, async (req, res) => {
       const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
       const lineTotal = Math.round((itemSubtotal + shippingCostTotal + protectionTotal) * 100) / 100;
 
+      // A missing/incomplete ship-from address must not block authorization:
+      // the carrier quote falls back to the rate table and the label purchase
+      // still enforces the saved origin before any money moves.
+      let sellerAddress = null;
+      try { sellerAddress = sellerParcelAddress(seller, sellerCountry); } catch (e) { sellerAddress = null; }
+
       breakdowns.push(breakdown);
       itemData.push({
         listing, seller, sellerCountry, toCountry, salePrice, breakdown,
         isNegotiated, exchangeRate, quantity: qty,
         combinedWeight, itemSubtotal, protectionTotal, shippingCostTotal, totalPaidTotal: lineTotal,
+        sellerAddress,
       });
     }
 
@@ -408,9 +519,19 @@ router.post('/create-intent', auth, async (req, res) => {
       exchangeRate: d.exchangeRate,
       ref: d,
     })));
-    for (const group of shippingGroups) {
-      applyGroupShipping(group, quoteShippingGroup(group));
-    }
+    const destinationAddress = {
+      ...(shippingAddress || req.user.shippingAddress || {}),
+      fullName: shippingAddress?.fullName || req.user.shippingAddress?.fullName || req.user.name,
+    };
+    await Promise.all(shippingGroups.map(async (group) => {
+      const lead = group.lines[0]?.ref;
+      const quote = await quoteCheckoutGroup(group, {
+        fromAddress: lead?.sellerAddress,
+        toAddress: destinationAddress,
+      });
+      group.quote = quote;
+      applyGroupShipping(group, quote.amount);
+    }));
 
     // The card is charged in USD while a listing/ledger amount is in its own
     // currency. Authorize the USD value of every line, in integer cents, so a
@@ -559,6 +680,24 @@ router.post('/create-intent', auth, async (req, res) => {
       && accountBalanceCents >= accountCurrencyOrderCents
     );
 
+    // Persist every group quote in the intent. Capture must reuse these exact
+    // amounts: re-quoting at a later carrier price would change the order total
+    // after the buyer authorized it. One metadata key per parcel keeps each
+    // value under Stripe's 500-character limit.
+    const shippingQuoteMetadata = {};
+    shippingGroups.forEach((group, index) => {
+      const leadCurrency = group.lines[0]?.ref?.listing?.currency || 'USD';
+      shippingQuoteMetadata[`shippingQuote_${index}`] = JSON.stringify({
+        key: group.key,
+        amount: group.shippingCost,
+        currency: leadCurrency,
+        source: group.quote?.source || 'fallback',
+        carrier: group.quote?.carrier || '',
+        service: group.quote?.service || '',
+        quotedAt: group.quote?.quotedAt || new Date().toISOString(),
+      });
+    });
+
     // Authorize payment for total amount (all items combined)
     const metadata = {
       buyerId: req.user._id.toString(),
@@ -582,6 +721,8 @@ router.post('/create-intent', auth, async (req, res) => {
       // Card-free checkout marker (see the account-credit block above).
       creditOnly: creditOnly ? 'true' : '',
       accountCreditRequested: requestedCredit.toString(),
+      shippingGroupCount: String(shippingGroups.length),
+      ...shippingQuoteMetadata,
     };
 
     const paymentIntent = await authorizePaymentIntent(
@@ -602,6 +743,13 @@ router.post('/create-intent', auth, async (req, res) => {
       promoDiscount,
       bundleDiscount: bundleDiscountTotal,
       appliedPromo: appliedPromo ? { code: appliedPromo.code, discountAmount: promoDiscount } : null,
+      shippingQuotes: shippingGroups.map((group) => ({
+        key: group.key,
+        shippingCost: group.shippingCost,
+        source: group.quote?.source || 'fallback',
+        carrier: group.quote?.carrier || '',
+        service: group.quote?.service || '',
+      })),
       status: paymentIntent.status,
       items: itemData.map(d => ({
         listingId: d.listing._id,
@@ -981,8 +1129,34 @@ router.post('/confirm-batch', auth, async (req, res) => {
       freeShipping: !!plan.listing.shipping?.freeShipping,
       ref: plan,
     })));
+    const authorizedQuotes = new Map();
+    const quoteCount = Math.min(50, Math.max(0, Number(paymentIntent.metadata?.shippingGroupCount) || 0));
+    for (let index = 0; index < quoteCount; index += 1) {
+      try {
+        const quote = JSON.parse(paymentIntent.metadata[`shippingQuote_${index}`]);
+        if (
+          quote
+          && typeof quote.key === 'string'
+          && Number.isFinite(Number(quote.amount))
+          && Number(quote.amount) >= 0
+        ) {
+          authorizedQuotes.set(quote.key, { ...quote, amount: Math.round(Number(quote.amount) * 100) / 100 });
+        }
+      } catch (e) {
+        // Legacy or malformed metadata falls back to the deterministic quote.
+      }
+    }
     for (const group of shippingGroups) {
-      applyGroupShipping(group, quoteShippingGroup(group));
+      const quote = authorizedQuotes.get(group.key) || {
+        amount: quoteShippingGroup(group),
+        currency: group.lines[0]?.ref?.listing?.currency || 'USD',
+        source: 'fallback',
+        carrier: '',
+        service: '',
+        quotedAt: new Date().toISOString(),
+      };
+      group.quote = quote;
+      applyGroupShipping(group, quote.amount);
     }
 
     // REVENUE INTEGRITY (round 25): binding + amount parity BEFORE any money
@@ -1388,6 +1562,16 @@ router.post('/confirm-batch', auth, async (req, res) => {
           // item. The buyer still sees the shipping charge on the receipt.
           shippingPayout: 0,
           labelCost: postageFunding.labelCost,
+          // The carrier quote the buyer authorized, plus the actual label cost
+          // variance. The quote is the customer-facing price; the variance is
+          // internal postage reconciliation and is never re-charged to them.
+          shippingQuoteAmount: plan.shippingGroupQuote?.amount ?? plan.shippingCostTotal,
+          shippingQuoteSource: plan.shippingGroupQuote?.source || 'fallback',
+          shippingQuoteCarrier: plan.shippingGroupQuote?.carrier || '',
+          shippingQuoteService: plan.shippingGroupQuote?.service || '',
+          postageVariance: plan.isShippingGroupLead
+            ? Math.round((((plan.label?.cost || 0) - (plan.shippingGroupQuote?.amount ?? plan.shippingCostTotal)) * 100)) / 100
+            : 0,
           sellerPostageSubsidy: postageFunding.sellerSubsidy,
           sellerEarnings: sellerCreditAfterPostage,
           sellerCredit: sellerCreditAfterPostage,
@@ -1643,6 +1827,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
           seller: group.seller._id,
           items: shipmentTxns,
           shippingCost: Math.round(chargedShipping * 100) / 100,
+          quotedShippingCost: Math.round((first.plan.shippingGroupQuote?.amount ?? chargedShipping) * 100) / 100,
+          labelCost: Math.round((first.plan.label?.cost || 0) * 100) / 100,
+          postageVariance: Math.round((((first.plan.label?.cost || 0) - (first.plan.shippingGroupQuote?.amount ?? chargedShipping)) * 100)) / 100,
           currency: first.plan.breakdown.sellerCurrency || 'USD',
           shipFromCountry: group.shipFromCountry,
           labelStatus: 'created',

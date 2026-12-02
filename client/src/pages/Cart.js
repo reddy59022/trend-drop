@@ -35,6 +35,15 @@ const shippingErrorId = (name) => `ship-${name}-error`;
 // listing lines are in the bag. Keep this in sync with server/utils/shippingGroups.js.
 const cartShippingGroupKey = (item) => `${item.sellerId || 'unknown'}::${String(item.shipsFrom || item.sellerCountry || 'US').toUpperCase()}`;
 
+// A carrier rate needs a deliverable route, not just a country. Until the
+// buyer completes the checkout form the cart keeps the internal estimate.
+const hasCompleteShippingAddress = (info = {}) => {
+  if (!['fullName', 'street1', 'city', 'country'].every((field) => String(info[field] || '').trim())) return false;
+  if (countryRequiresState(info.country) && !String(info.state || '').trim()) return false;
+  if (countryUsesPostalCode(info.country) && !String(info.postalCode || '').trim()) return false;
+  return true;
+};
+
 const Cart = () => {
   const navigate = useNavigate();
   const { cart, removeFromCart, updateQuantity, clearCart } = useCart();
@@ -520,6 +529,9 @@ const Cart = () => {
 
   const [itemBreakdowns, setItemBreakdowns] = useState({});
   const [shippingGroupQuotes, setShippingGroupQuotes] = useState({});
+  // Real carrier quotes override the deterministic table once an address is
+  // complete. The server remains authoritative at create-intent/confirm.
+  const [carrierGroupQuotes, setCarrierGroupQuotes] = useState({});
 
   // Keyed to the cart contents, matching the effect that calls it below, so the
   // effect still re-runs on exactly the same trigger as before.
@@ -607,6 +619,45 @@ const Cart = () => {
     }
   }, [cart, shippingInfo.country, fetchBundleDiscounts]);
 
+  // Ask the server for one live carrier rate per seller + origin parcel.
+  // Debounced so typing an address does not hammer the provider, and skipped
+  // until every required delivery field is present.
+  useEffect(() => {
+    if (cart.length === 0 || !user || !hasCompleteShippingAddress(shippingInfo)) {
+      setCarrierGroupQuotes((prev) => (Object.keys(prev).length ? {} : prev));
+      return undefined;
+    }
+    // Never leave a rate from the previous address on screen while the new
+    // quote is in flight.
+    setCarrierGroupQuotes((prev) => (Object.keys(prev).length ? {} : prev));
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.post('/payments/shipping-quote', {
+          items: cart.map((item) => ({ listingId: item.listingId, quantity: normalizeQuantity(item.quantity) })),
+          shippingAddress: shippingInfo,
+        });
+        if (cancelled) return;
+        const quotes = {};
+        (res.data?.quotes || []).forEach((quote) => {
+          if (!quote?.key || !Number.isFinite(Number(quote.shippingCost))) return;
+          quotes[quote.key] = {
+            buyer: { shippingCost: Number(quote.shippingCost) },
+            currency: quote.currency || 'USD',
+            source: quote.source || 'fallback',
+            carrier: quote.carrier || '',
+            service: quote.service || '',
+          };
+        });
+        setCarrierGroupQuotes(quotes);
+      } catch (e) {
+        // Keep the deterministic estimate; checkout re-quotes server-side.
+        if (!cancelled) setCarrierGroupQuotes({});
+      }
+    }, 450);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [cart, shippingInfo, user]);
+
   // Group cart items by seller + ship-from origin for package display.
   const sellerGroups = {};
   cart.forEach(item => {
@@ -652,9 +703,15 @@ const Cart = () => {
     }
   });
   Object.values(sellerGroups).forEach((group) => {
-    const quote = shippingGroupQuotes[group.key];
+    const quote = carrierGroupQuotes[group.key] || shippingGroupQuotes[group.key];
     if (quote?.buyer) {
-      group.shipping = convertAmount(quote.buyer.shippingCost, group.items[0]?.currency || 'USD', currency || 'USD');
+      group.shipping = convertAmount(
+        quote.buyer.shippingCost,
+        quote.currency || group.items[0]?.currency || 'USD',
+        currency || 'USD',
+      );
+      group.quoteSource = quote.source || '';
+      group.quoteCarrier = quote.carrier || '';
     } else {
       // One fallback charge, not one per line: use the largest line preview.
       group.shipping = Math.max(0, ...group.items.map((item) => {
@@ -770,6 +827,11 @@ const Cart = () => {
                     Shipping: {formatPrice(pkg.shipping, currency || 'USD')}
                   </span>
                 </div>
+                {pkg.quoteSource === 'carrier' && (
+                  <div style={{ fontSize: 11, color: 'var(--td-text-secondary)', padding: '6px 16px 0' }}>
+                    Live carrier rate{pkg.quoteCarrier ? ` · ${pkg.quoteCarrier}` : ''}
+                  </div>
+                )}
                 
                 {pkg.items.map((item, i) => (
                   <div key={item.listingId} className="cart-item-row" style={{ 

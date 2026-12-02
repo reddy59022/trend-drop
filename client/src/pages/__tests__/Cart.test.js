@@ -11,7 +11,13 @@ jest.mock('../../context/ConfirmContext', () => ({ __esModule: true, useConfirm:
 jest.mock('../../context/SocketContext', () => ({ __esModule: true, useSocket: () => globalThis.__tdSocket || { socket: null, connected: false }, SocketProvider: ({ children }) => <>{children}</> }));
 jest.mock('react-toastify', () => ({ toast: { success: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() } }));
 jest.mock('@stripe/stripe-js', () => ({ __esModule: true, loadStripe: jest.fn(() => Promise.resolve({})) }));
-jest.mock('@stripe/react-stripe-js', () => ({ __esModule: true, Elements: ({ children }) => <div>{children}</div> }));
+jest.mock('@stripe/react-stripe-js', () => ({
+  __esModule: true,
+  Elements: ({ children }) => <div>{children}</div>,
+  useStripe: () => ({}),
+  useElements: () => ({}),
+}));
+jest.mock('../../components/StripeCheckoutForm', () => ({ __esModule: true, default: () => <div>Card form</div> }));
 jest.mock('socket.io-client', () => {
   const mkSocket = () => ({ on: jest.fn(), emit: jest.fn(), disconnect: jest.fn() });
   const ioMock = (...args) => mkSocket();
@@ -118,6 +124,50 @@ describe('Cart page', () => {
     expect(screen.queryByText('Shipping: $13.98')).not.toBeInTheDocument();
     expect(screen.getAllByText(/Package \d+/)).toHaveLength(1);
     expect(screen.getByText(/ships from US/)).toBeInTheDocument();
+  });
+
+  test('quotes a live carrier rate once the delivery address is complete', async () => {
+    setCartStore({ cart: [
+      { listingId: 'l1', title: 'Linen Shirt', price: 20, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1', sellerName: 'Alex', sellerCountry: 'US', weight: 1 },
+    ] });
+    api.get.mockImplementation((url) => Promise.resolve({
+      data: String(url).includes('/listings/')
+        ? { listing: { _id: 'l1', title: 'Linen Shirt', available: true, sold: false, quantity: 5 } }
+        : String(url).includes('/payments/publishable-key')
+          ? { configured: true, publishableKey: 'pk_test_carrier_quotes' }
+          : {},
+    }));
+    api.post.mockImplementation((url, body) => {
+      if (url === '/payments/shipping-quote') {
+        expect(body.items).toEqual([{ listingId: 'l1', quantity: 1 }]);
+        return Promise.resolve({ data: { quotes: [{
+          key: 'seller1::US', shippingCost: 10.5, currency: 'USD',
+          source: 'carrier', carrier: 'USPS', service: 'Ground Advantage',
+        }] } });
+      }
+      return Promise.resolve({ data: {
+        buyer: { itemPrice: 20, shippingCost: 3.99, buyerProtectionFee: 1, totalPaid: 24.99 },
+      } });
+    });
+    const { loadStripe } = require('@stripe/stripe-js');
+    loadStripe.mockReturnValue(Promise.resolve({}));
+    renderPage(<Cart />);
+
+    // Stripe initialization resolves after its key request. Retry the click
+    // until the payment form is mounted rather than racing that state.
+    await waitFor(() => {
+      const checkout = screen.queryByRole('button', { name: /Proceed to Checkout/ });
+      if (checkout) fireEvent.click(checkout);
+      expect(screen.queryByLabelText('Full name')).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Alex Buyer' } });
+    fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '10 Buyer Way' } });
+    fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Austin' } });
+    fireEvent.change(screen.getByLabelText('State or region'), { target: { value: 'TX' } });
+    fireEvent.change(screen.getByLabelText('ZIP or postal code'), { target: { value: '78701' } });
+
+    await waitFor(() => expect(screen.getByText('Shipping: $10.50')).toBeInTheDocument());
+    expect(screen.getByText(/Live carrier rate/)).toBeInTheDocument();
   });
 
   test('promo apply flow calls validatePromo', async () => {

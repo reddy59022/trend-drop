@@ -396,6 +396,77 @@ const createShippingLabel = async ({
 };
 
 /**
+ * Quote a carrier rate without buying postage.
+ *
+ * Checkout uses this before authorization so the buyer sees the real carrier
+ * price for the combined parcel. The eventual label is bought separately at
+ * capture; a provider rate is only a quote and may change, so the actual
+ * label cost is reconciled against it rather than silently replacing the
+ * authorized amount.
+ *
+ * Returns null when no provider is active (tests/local mock) so callers use
+ * the deterministic internal table instead of inventing fake carrier prices.
+ */
+const quoteShippingRate = async ({
+  fromAddress,
+  toAddress,
+  weightKg,
+  parcel,
+  carrier,
+  reference,
+} = {}) => {
+  // Unit tests harness and local mock mode must stay deterministic and make no
+  // network calls. Production/sandbox with a key gets a real quote.
+  if (isMockMode() || process.env.NODE_ENV === 'test') return null;
+
+  const from = normalizeAddress(fromAddress, 'seller address');
+  const to = normalizeAddress(toAddress, 'buyer address');
+  const shipmentParcel = parseParcel({ weightKg, parcel });
+  assertSandboxAllowed();
+  if (!apiKey()) {
+    throw new ShippingProviderError(
+      'Shipping rates are not configured; checkout will use the marketplace estimate.',
+      { code: 'EASYPOST_NOT_CONFIGURED', status: 503, retryable: true },
+    );
+  }
+
+  const shipment = await requestJson('/shipments', {
+    body: {
+      shipment: {
+        reference: clean(reference).slice(0, 100) || `td_quote_${Date.now()}`,
+        to_address: to,
+        from_address: from,
+        parcel: shipmentParcel,
+        options: { label_format: 'PDF' },
+      },
+    },
+  });
+  if (!shipment?.id) {
+    throw new ShippingProviderError('EasyPost did not return a shipment quote.', {
+      code: 'SHIPPING_RATE_UNAVAILABLE', status: 502, retryable: true,
+    });
+  }
+  const rate = chooseRate(shipment.rates, carrier);
+  if (!rate || !Number.isFinite(rate.amount) || rate.amount <= 0) {
+    throw new ShippingProviderError('No shipping rates are available for this parcel.', {
+      code: 'SHIPPING_RATE_UNAVAILABLE', status: 422, retryable: false,
+    });
+  }
+
+  return {
+    quoteId: String(shipment.id),
+    rateId: rate.id,
+    amount: rate.amount,
+    currency: 'USD',
+    carrier: rate.carrier,
+    service: rate.service,
+    deliveryDays: rate.deliveryDays,
+    deliveryDate: rate.deliveryDate,
+    quotedAt: new Date().toISOString(),
+  };
+};
+
+/**
  * Fetch the carrier tracker for a purchased label. Returns null in the local
  * mock environment; production always queries EasyPost so a package is never
  * marked delivered from a timer.
@@ -466,6 +537,7 @@ module.exports = {
   ShippingProviderError,
   stripeTestMode,
   createShippingLabel,
+  quoteShippingRate,
   getTracker,
   mapTrackerStatus,
   refundShippingLabel,

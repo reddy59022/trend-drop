@@ -81,6 +81,7 @@ const applyGroupShipping = (group, shippingCost) => {
     target.shippingGroupWeightKg = group.weightKg;
     target.shippingGroupItemSubtotal = group.itemSubtotal;
     target.shippingGroupShippingCost = charge;
+    target.shippingGroupQuote = group.quote ? { ...group.quote, amount: charge } : null;
     target.isShippingGroupLead = index === 0;
     target.shippingCostTotal = index === 0 ? charge : 0;
     target.totalPaidTotal = round2(
@@ -118,20 +119,35 @@ const quoteShippingGroup = (group) => {
   const base = calculateShipping(group.shipFrom, group.toCountry, group.weightKg, subtotal);
   if (base.freeShipping) return 0;
   const groupInsurance = round2(subtotal * 0.02);
-  const lineInsurance = mixedCurrency
-    ? round2(group.insuranceValueUsd * 0.02)
-    : group.lines.reduce((sum, line) => (
-      sum + round2((Number(line.insuranceValue ?? line.unitPrice) || 0) * 0.02)
-    ), 0);
+  const lineInsurance = groupLineInsurance(group);
   const cost = round2(Math.max(0, base.cost - groupInsurance) + lineInsurance);
   if (!mixedCurrency) return cost;
   return convertPrice(cost, group.lines[0]?.currency || 'USD');
+};
+
+/** The group subtotal used for free-shipping thresholds and carrier quotes. */
+const groupQuoteSubtotal = (group) => (
+  group.currencies.size > 1 ? group.itemSubtotalUsd : group.itemSubtotal
+);
+
+/**
+ * Existing insurance rule: 2% of each line's declared/unit value. This stays
+ * per line even when one carrier label covers the whole parcel, so combining
+ * items never doubles the insurance a buyer pays for quantity.
+ */
+const groupLineInsurance = (group) => {
+  if (group.currencies.size > 1) return round2(group.insuranceValueUsd * 0.02);
+  return group.lines.reduce((sum, line) => (
+    sum + round2((Number(line.insuranceValue ?? line.unitPrice) || 0) * 0.02)
+  ), 0);
 };
 
 module.exports = {
   buildShippingGroups,
   applyGroupShipping,
   quoteShippingGroup,
+  groupQuoteSubtotal,
+  groupLineInsurance,
   normalizeOrigin,
   round2,
 };
