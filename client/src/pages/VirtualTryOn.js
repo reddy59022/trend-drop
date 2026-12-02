@@ -19,6 +19,12 @@ const VirtualTryOn = () => {
   
   const [selectedTab, setSelectedTab] = useState('camera'); // camera, upload, history
   const [listing, setListing] = useState(null);
+  // Which listing the page is trying on right now. Leaving a listing try-on
+  // for the general page used to keep the previous listing in state, so a
+  // saved try-on was still attributed to the garment the visitor had already
+  // navigated away from.
+  const listingIdRef = useRef(listingId);
+  listingIdRef.current = listingId;
   const [measurements, setMeasurements] = useState({
     bust: '',
     waist: '',
@@ -61,10 +67,12 @@ const VirtualTryOn = () => {
   const fetchListing = useCallback(async (id) => {
     try {
       const res = await api.get(`/listings/${id}`);
+      if (listingIdRef.current !== id) return;
       // Server wraps in { listing, similar } — ListingDetail uses
       // res.data.listing; this page previously stored the wrapper itself.
       setListing(res.data?.listing || res.data);
     } catch (error) {
+      if (listingIdRef.current !== id) return;
       toast.error('Listing not found');
       navigate('/');
     }
@@ -82,6 +90,8 @@ const VirtualTryOn = () => {
     } catch { /* older Safari */ }
     if (listingId) {
       fetchListing(listingId);
+    } else {
+      setListing(null);
     }
     if (user) {
       fetchTryOnHistory();
@@ -316,7 +326,9 @@ const VirtualTryOn = () => {
     try {
       const photoFile = nativePhoto; // File when photo came from the native device camera
       const res = await api.post('/virtual-try-on/session', {
-        listingId: listingId || (listing && listing._id),
+        // The URL is the only source of truth: falling back to the state copy
+        // attached a previously viewed listing to a general try-on.
+        listingId: listingId || undefined,
         sessionType: capturedImage ? 'camera' : 'ar',
         measurements: Object.values(measurements).some(v => v) ? measurements : undefined,
         hasUserPhoto: Boolean(capturedImage || photoFile),

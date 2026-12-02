@@ -4,6 +4,7 @@ const Promo = require('../models/Promo');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const { auth } = require('../middleware/auth');
+const { formatMoney, sharedCurrency } = require('../utils/money');
 // Middleware modules export named handlers; destructure if a promo route ever
 // needs an admin gate (the bare object is not a middleware function).
 const { adminAuth } = require('../middleware/admin');
@@ -213,6 +214,7 @@ router.post('/validate', auth, async (req, res) => {
     // items belong to the promo's seller, the code does not apply.
     let total = 0;
     let eligibleTotal = 0;
+    const eligibleCurrencies = [];
     if (items && Array.isArray(items)) {
       for (const item of items) {
         // Hostile-input guards: a non-object entry (e.g. `[null]`) would throw
@@ -231,6 +233,7 @@ router.post('/validate', auth, async (req, res) => {
         if (promo.applicableCategories && promo.applicableCategories.length > 0
             && !promo.applicableCategories.includes(listing.category)) continue;
         const quantity = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+        eligibleCurrencies.push(listing.currency);
         const lineTotal = listing.price * quantity;
         total += lineTotal;
         eligibleTotal += lineTotal;
@@ -246,7 +249,7 @@ router.post('/validate', auth, async (req, res) => {
     // Check minimum purchase
     if (total < promo.minPurchaseAmount) {
       return res.status(400).json({
-        message: `Minimum purchase amount of ${promo.minPurchaseAmount} required for this promo code`,
+        message: `Minimum purchase amount of ${formatMoney(promo.minPurchaseAmount, sharedCurrency(eligibleCurrencies))} required for this promo code`,
       });
     }
 

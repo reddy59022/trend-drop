@@ -13,6 +13,7 @@ const Promo = require('../models/Promo');
 const BundleRule = require('../models/BundleRule');
 const Order = require('../models/Order');
 const { toUsdCents } = require('../config/currencies');
+const { formatMoney, sharedCurrency } = require('../utils/money');
 const {
   stripe,
   countryCommissions,
@@ -417,7 +418,9 @@ router.post('/create-intent', auth, async (req, res) => {
           return res.status(400).json({ message: 'This promo code does not apply to the items in your cart' });
         }
         if (sellerSubtotal < (promo.minPurchaseAmount || 0)) {
-          return res.status(400).json({ message: `Minimum purchase amount $${promo.minPurchaseAmount} not met` });
+          return res.status(400).json({
+            message: `Minimum purchase amount ${formatMoney(promo.minPurchaseAmount, sharedCurrency(itemData.filter((d) => String(d.listing.seller) === String(promo.seller)).map((d) => d.listing.currency)))} not met`,
+          });
         }
         if (promo.discountType === 'percentage') {
           promoDiscount = Math.round(sellerSubtotal * (promo.discountValue / 100) * 100) / 100;
