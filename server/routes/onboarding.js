@@ -174,11 +174,15 @@ router.get('/onboarding/progress', auth, async (req, res) => {
       return res.json({ progress: 100 });
     }
 
-    // Progress tracks the five required steps; identity verification is an
-    // optional enterprise step and does not hold onboarding open.
-    const totalSteps = 5;
-    const completedSteps = Object.values(user.onboarding.steps || {}).filter(s => s.completed).length;
-    const progress = Math.min(100, Math.round((completedSteps / totalSteps) * 100));
+    // Progress tracks the five setup steps; identity verification is an
+    // optional enterprise step and does not hold onboarding open. Counting
+    // EVERY completed step let the optional document step stand in for a
+    // missing setup step: a seller with two setup steps and uploaded
+    // documents read "100% complete" while still unable to publish, and this
+    // endpoint disagreed with GET /api/seller/status for the same account.
+    const PROGRESS_STEPS = ['profileSetup', 'firstListing', 'shippingSetup', 'paymentSetup', 'tipsReview'];
+    const completedSteps = PROGRESS_STEPS.filter((name) => user.onboarding.steps?.[name]?.completed).length;
+    const progress = Math.min(100, Math.round((completedSteps / PROGRESS_STEPS.length) * 100));
 
     res.json({ progress });
   } catch (error) {
