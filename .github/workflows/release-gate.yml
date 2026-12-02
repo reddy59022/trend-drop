@@ -1,0 +1,78 @@
+name: Country release gate
+
+# Gate for the Australia and Italy launch markets. Both country journeys run the
+# full seller/buyer/platform path on an in-memory MongoDB (no external service),
+# then the client market page tests prove each market's currency and controls.
+# A red run means at least one launch market is not releasable.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: release-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+  MONGOMS_VERSION: "7.0.14"
+
+jobs:
+  country-release:
+    name: AU + IT release journeys (in-memory DB)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cache server deps
+        uses: actions/cache@v4
+        with:
+          path: server/node_modules
+          key: npm-server-${{ hashFiles('server/package-lock.json') }}
+
+      - name: Install server deps
+        working-directory: server
+        run: npm ci
+
+      - name: Country release journeys (mongodb-memory-server)
+        working-directory: server
+        # test:release:ci uses jest.release.config.js: globalSetup starts the
+        # in-memory MongoDB and both country suites connect to it.
+        run: npm run test:release:ci
+
+  market-pages:
+    name: AU + IT client market pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cache client deps
+        uses: actions/cache@v4
+        with:
+          path: client/node_modules
+          key: npm-client-${{ hashFiles('client/package-lock.json') }}
+
+      - name: Install client deps
+        working-directory: client
+        run: npm ci
+
+      - name: Market page elements (Australia, Italy)
+        working-directory: client
+        env:
+          CI: "true"
+        run: npx react-scripts test --watchAll=false --testPathPattern=marketPages --forceExit

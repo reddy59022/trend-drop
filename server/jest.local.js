@@ -13,7 +13,11 @@
 module.exports = {
   rootDir: __dirname,
   testEnvironment: 'node',
-  testMatch: ['<rootDir>/tests/au/**/*.test.js', '<rootDir>/tests/it/**/*.test.js'],
+  testMatch: [
+    '<rootDir>/tests/au/**/*.test.js',
+    '<rootDir>/tests/it/**/*.test.js',
+    '<rootDir>/tests/countries/**/*.test.js',
+  ],
   setupFilesAfterEnv: ['<rootDir>/tests/local/setup.js'],
   testTimeout: 180000,
   maxWorkers: 1,

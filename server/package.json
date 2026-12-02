@@ -29,7 +29,9 @@
     "test:ci": "NODE_ENV=test node scripts/run-jest-shards.js",
     "test:au": "jest -c jest.local.js --testPathPatterns=tests/au",
     "test:it": "jest -c jest.local.js --testPathPatterns=tests/it",
-    "test:local": "jest -c jest.local.js"
+    "test:local": "jest -c jest.local.js",
+    "test:release:local": "jest -c jest.local.js --testPathPatterns=tests/countries --forceExit",
+    "test:release:ci": "NODE_ENV=test jest -c jest.release.config.js --forceExit --testPathPatterns=it.release && NODE_ENV=test jest -c jest.release.config.js --forceExit --testPathPatterns=au.release"
   },
   "dependencies": {
     "axios": "^1.19.0",

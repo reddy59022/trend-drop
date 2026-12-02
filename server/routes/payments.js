@@ -1401,6 +1401,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
         seller: listing.seller,
         transaction: txn._id,
         listing: listing._id,
+        // Seller payout is denominated in the sale's currency; without this the
+        // row defaulted to USD and every non-USD payout was recorded wrong.
+        currency: txn.currency || 'USD',
         salePrice: discountedSubtotal,
         commissionRate: discountedBreakdown.seller.platformFeePercent / 100,
         commissionAmount: platformFeeTotal,

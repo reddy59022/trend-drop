@@ -937,6 +937,7 @@ router.post('/:transactionId/auto-complete', auth, validateOrderAccess, async (r
           seller: txn.seller,
           transaction: txn._id,
           listing: txn.listing,
+          currency: txn.currency || 'USD',
           salePrice: itemPrice,
           commissionRate,
           commissionAmount,
