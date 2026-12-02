@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
@@ -17,10 +17,23 @@ const Reviews = () => {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ listingId: '', rating: 5, review: '' });
   const [submitting, setSubmitting] = useState(false);
+  // Which seller the page is showing right now. A response for a seller the
+  // user has already navigated away from is dropped: the page used to keep
+  // the previous seller's reviews (and rating summary) on screen under the
+  // new seller's URL until — or unless — the new request answered.
+  const sellerIdRef = useRef(sellerId);
+  sellerIdRef.current = sellerId;
 
-  useEffect(() => { fetchRatings(); }, [sellerId]); // eslint-disable-line
+  useEffect(() => {
+    if (sellerId) {
+      setData({ averageRating: 0, count: 0, ratings: [] });
+      setLoading(true);
+    }
+    fetchRatings();
+  }, [sellerId]); // eslint-disable-line
 
   const fetchRatings = async () => {
+    const requestedSeller = sellerId;
     // No :sellerId route param (bare /reviews) — nothing to load, and calling
     // the API would just fire a guard error into the console.
     if (!sellerId) {
@@ -29,7 +42,8 @@ const Reviews = () => {
       return;
     }
     try {
-      const res = await getRatingsBySeller(sellerId);
+      const res = await getRatingsBySeller(requestedSeller);
+      if (sellerIdRef.current !== requestedSeller) return;
       // Normalize the shape instead of replacing state wholesale: a partial
       // response (missing ratings array / averageRating) would crash the
       // summary and list renders below.
@@ -39,9 +53,12 @@ const Reviews = () => {
         count: Number(body.count) || 0,
         ratings: Array.isArray(body.ratings) ? body.ratings : [],
       });
-    } catch (error) { console.error(error);
-    toast.error('Could not load reviews'); }
-    finally { setLoading(false); }
+    } catch (error) {
+      if (sellerIdRef.current !== requestedSeller) return;
+      console.error(error);
+      toast.error('Could not load reviews');
+    }
+    finally { if (sellerIdRef.current === requestedSeller) setLoading(false); }
   };
 
   const handleSubmit = async (e) => {

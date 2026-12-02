@@ -57,6 +57,14 @@ const EditListing = () => {
       .catch(() => { /* keep enabled by default */ });
   }, []);
 
+  // Which listing the form is editing right now. A response for a listing the
+  // seller has already navigated away from is dropped instead of filling the
+  // current form: the page used to overwrite the new listing's title/price
+  // with the stale one's values, and Save would then PUT those values to the
+  // listing in the URL.
+  const idRef = useRef(id);
+  idRef.current = id;
+
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -82,8 +90,10 @@ const EditListing = () => {
   // `navigate`, so it keeps a stable identity between renders and the effect
   // below fires on the same trigger as before.
   const fetchListing = useCallback(async () => {
+    const requestedId = id;
     try {
-      const res = await api.get(`/listings/${id}`);
+      const res = await api.get(`/listings/${requestedId}`);
+      if (idRef.current !== requestedId) return;
       const listingData = res.data.listing;
       
       // Check if user is the owner
@@ -140,13 +150,16 @@ const EditListing = () => {
         status: listingData.status || 'active',
       });
     } catch (error) {
+      if (idRef.current !== requestedId) return;
       toast.error('Failed to load listing');
       navigate('/');
+    } finally {
+      if (idRef.current === requestedId) setLoading(false);
     }
-    setLoading(false);
   }, [id, user, navigate]);
 
   useEffect(() => {
+    setLoading(true);
     fetchListing();
   }, [id, fetchListing]);
 
