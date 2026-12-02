@@ -112,15 +112,27 @@ const OrderDetail = () => {
     setPrompt({ title, placeholder, onConfirm, confirmLabel });
   };
 
+  // Which order the page shows right now. The order panel carries the money
+  // actions (confirm received, cancel, return) and they act on the order in
+  // state, so a slow response for a previous order must never become the
+  // order on screen — it used to replace the new one and could make an action
+  // target the wrong transaction.
+  const orderIdRef = useRef(id);
+  orderIdRef.current = id;
+
   // ===== Data loading: Enterprise Order preferred, legacy transaction fallback =====
   const fetchOrderData = useCallback(async () => {
+    const requestedId = id;
     try {
-      const res = await api.get(`/orders/${id}`);
+      const res = await api.get(`/orders/${requestedId}`);
+      if (orderIdRef.current !== requestedId) return null;
       return res.data.order || res.data;
     } catch (err) {
+      if (orderIdRef.current !== requestedId) return null;
       if (err.response?.status === 404 || err.response?.status === 403) {
         // Legacy single-transaction order (pre-Enterprise Order data)
-        const res = await api.get(`/transactions/${id}`);
+        const res = await api.get(`/transactions/${requestedId}`);
+        if (orderIdRef.current !== requestedId) return null;
         return res.data;
       }
       throw err;
@@ -128,15 +140,19 @@ const OrderDetail = () => {
   }, [id]);
 
   useEffect(() => {
+    setOrder(null);
+    setLoading(true);
     const load = async () => {
       try {
         const data = await fetchOrderData();
+        if (!data) return; // superseded by a newer order
         setOrder(data);
       } catch (error) {
+        if (orderIdRef.current !== id) return;
         toast.error('Failed to load order details');
         navigate('/transactions');
       } finally {
-        setLoading(false);
+        if (orderIdRef.current === id) setLoading(false);
       }
     };
     load();
@@ -147,7 +163,7 @@ const OrderDetail = () => {
   const refreshOrder = async () => {
     try {
       const data = await fetchOrderData();
-      setOrder(data);
+      if (data) setOrder(data);
       return data;
     } catch (error) {
       toast.error('Failed to refresh order');
