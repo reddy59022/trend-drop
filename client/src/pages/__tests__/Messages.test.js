@@ -46,6 +46,31 @@ describe('Messages page', () => {
     expect(await screen.findByText('No conversations yet')).toBeInTheDocument();
     expect(screen.getByText('Start chatting by messaging a seller on their listing.')).toBeInTheDocument();
   });
+  test('a draft is not carried into another person\'s conversation', async () => {
+    // The composer text lived in page state that no thread change cleared, so a
+    // message written to Alice was still sitting in the box after opening Bob —
+    // one click away from being sent to the wrong person.
+    const conv = (name) => ({
+      _id: `c-${name}`,
+      listing: { _id: 'listing123', title: 'Jacket', images: [] },
+      otherUser: { _id: `u-${name}`, name },
+      lastMessage: { text: `msg ${name}` },
+    });
+    api.getConversations.mockResolvedValue({ data: [conv('Alice'), conv('Bob')] });
+    api.getConversationWithUser.mockResolvedValue({ data: { messages: [], offers: [], listings: [] } });
+    renderPage(<Messages />);
+
+    fireEvent.click(await screen.findByText('msg Alice'));
+    const aliceInput = await screen.findByLabelText(/message alice/i);
+    fireEvent.change(aliceInput, { target: { value: 'strictly for Alice' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /back to conversations/i }));
+    fireEvent.click(await screen.findByText('msg Bob'));
+
+    const bobInput = await screen.findByLabelText(/message bob/i);
+    expect(bobInput.value).toBe('');
+  });
+
   test('search filters the visible conversations', async () => {
     const conv = (name, text, title) => ({ _id: `c-${name}`, listing: { title }, otherUser: { _id: `u-${name}`, name }, lastMessage: { text } });
     api.getConversations.mockResolvedValue({ data: [conv('Alice', 'hello there', 'Jacket'), conv('Bob', 'hey there', 'Shoes'), conv('Cara', 'yo', 'Hat'), conv('Dan', 'sup', 'Coat')] });

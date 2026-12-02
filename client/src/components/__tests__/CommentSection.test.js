@@ -25,6 +25,22 @@ describe('CommentSection', () => {
     expect(screen.getByText('Existing')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('Add a comment...')).toBeInTheDocument();
   });
+  test('does not carry a draft into another listing', () => {
+    // The page swaps listings without remounting this component, so a comment
+    // written for one item stayed in the box and could be posted publicly on
+    // the next item with a single click.
+    const { rerender } = render(
+      <MemoryRouter future={routerFuture}><CommentSection listingId="lid1" comments={seed} onCommentsUpdate={() => {}} /></MemoryRouter>,
+    );
+    fireEvent.change(screen.getByPlaceholderText('Add a comment...'), { target: { value: 'about the first item' } });
+
+    rerender(
+      <MemoryRouter future={routerFuture}><CommentSection listingId="lid2" comments={seed} onCommentsUpdate={() => {}} /></MemoryRouter>,
+    );
+
+    expect(screen.getByPlaceholderText('Add a comment...').value).toBe('');
+  });
+
   test('submitting a comment posts the text and calls onCommentsUpdate', async () => {
     const onCommentsUpdate = jest.fn();
     render(<MemoryRouter future={routerFuture}><CommentSection listingId="lid1" comments={[]} onCommentsUpdate={onCommentsUpdate} /></MemoryRouter>);

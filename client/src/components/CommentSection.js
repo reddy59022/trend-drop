@@ -11,6 +11,15 @@ const CommentSection = ({ listingId, comments, onCommentsUpdate }) => {
   const { user } = useAuth();
   const confirmDialog = useConfirm();
   const [newComment, setNewComment] = useState('');
+
+  // A draft belongs to one listing. The detail page swaps listings without
+  // remounting this component, so the previous item's text stayed in the box
+  // and could be posted publicly on the next item in one click.
+  const [draftListingId, setDraftListingId] = useState(listingId);
+  if (draftListingId !== listingId) {
+    setDraftListingId(listingId);
+    setNewComment('');
+  }
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(null);
 

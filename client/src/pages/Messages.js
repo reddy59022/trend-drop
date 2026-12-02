@@ -89,6 +89,12 @@ const Messages = () => {
 
   const openThread = async (thread) => {
     if (!thread?.otherUser?._id) return;
+    // A draft belongs to the person it was written for. Carrying it into the
+    // next thread left a message for Alice sitting in Bob's composer, one
+    // click away from being sent to the wrong person.
+    if (String(activeThread?.otherUser?._id || '') !== String(thread.otherUser._id)) {
+      setNewMessage('');
+    }
     setActiveThread(thread);
     setConvLoading(true);
     try {
