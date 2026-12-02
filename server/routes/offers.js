@@ -566,7 +566,7 @@ router.get('/listing/:listingId/buyer', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/accept', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -581,14 +581,29 @@ router.patch('/:id/accept', auth, async (req, res) => {
     // GA-3b: no accepting offers on items that can no longer be purchased.
     if (!(await assertListingPurchasable(offer, res))) return;
 
-    // CRITICAL: Set the accepted price explicitly
-    offer.status = 'accepted';
-    offer.acceptedPrice = offer.amount; // The buyer's original offer amount
-    offer.acceptedAt = new Date();
-    offer.acceptedBy = 'seller';
-    // 24-hour window for accepted offers to purchase
-    offer.acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    await offer.save();
+    // Claim the transition atomically. Two overlapping accepts both passed the
+    // status check above and saved, notifying the buyer twice; the loser's
+    // stale document could also overwrite a concurrent buyer counter or
+    // decline. The status predicate makes exactly one request the winner.
+    const acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const claimedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, seller: req.user._id, status: 'pending' },
+      {
+        $set: {
+          status: 'accepted',
+          acceptedPrice: offer.amount, // The buyer's original offer amount
+          acceptedAt: new Date(),
+          acceptedBy: 'seller',
+          // 24-hour window for accepted offers to purchase
+          acceptedUntil,
+        },
+      },
+      { new: true },
+    );
+    if (!claimedOffer) {
+      return res.status(400).json({ message: 'Only pending offers can be accepted' });
+    }
+    offer = claimedOffer;
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -918,7 +933,7 @@ router.patch('/:id/seller-accept-buyer-counter', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/seller-accept', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -933,16 +948,29 @@ router.patch('/:id/seller-accept', auth, async (req, res) => {
     // GA-3b: no accepting offers on items that can no longer be purchased.
     if (!(await assertListingPurchasable(offer, res))) return;
 
-    // CRITICAL: Set the accepted price explicitly
-    offer.status = 'accepted';
-    offer.acceptedPrice = offer.amount; // The buyer's original offer amount
-    offer.acceptedAt = new Date();
-    offer.acceptedBy = 'seller';
-    // 24-hour window for accepted offers to purchase (parity with /accept).
-    // Without this the offer NEVER expires: cron expireOffers() and the
-    // purchase gates key off acceptedUntil (B4 invariant).
-    offer.acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    await offer.save();
+    // Atomic claim (same invariant as /accept): exactly one overlapping accept
+    // may win, so the buyer is notified once and a stale save cannot clobber a
+    // concurrent counter or decline.
+    // Without acceptedUntil the offer NEVER expires: cron expireOffers() and
+    // the purchase gates key off it (B4 invariant).
+    const acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const claimedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, seller: req.user._id, status: 'pending' },
+      {
+        $set: {
+          status: 'accepted',
+          acceptedPrice: offer.amount, // The buyer's original offer amount
+          acceptedAt: new Date(),
+          acceptedBy: 'seller',
+          acceptedUntil,
+        },
+      },
+      { new: true },
+    );
+    if (!claimedOffer) {
+      return res.status(400).json({ message: 'Only pending offers can be accepted' });
+    }
+    offer = claimedOffer;
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
