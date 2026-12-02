@@ -144,13 +144,16 @@ router.get('/:id', async (req, res) => {
     // Must match the public closet exactly (active, in stock, unsold).
     // Counting every unsold listing inflated the public profile with the
     // seller's drafts, paused and soft-deleted items.
-    const listingsCount = await Listing.countDocuments({
+    // Same market as the closet below it: in a domestic-only market a foreign
+    // seller's closet is empty, so the profile must not count items the
+    // shopper cannot open (the header said "12 items" above an empty closet).
+    const listingsCount = await Listing.countDocuments(withCountryVisibility({
       seller: user._id,
       sold: false,
       status: 'active',
       available: true,
       quantity: { $gt: 0 },
-    });
+    }, await visibilityCountry(req)));
 
     const profile = user.toObject();
     profile.stats = publicStats(profile.stats);

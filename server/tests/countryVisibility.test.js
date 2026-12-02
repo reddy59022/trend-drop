@@ -291,6 +291,15 @@ describe('CV · domestic-only catalog (flag off)', () => {
     );
     expect(closet.status).toBe(200);
     expect(closet.body.total).toBe(0);
+
+    // The profile header count must answer for the same market: a seller whose
+    // closet is empty for this shopper cannot advertise "12 items" above it.
+    const foreignProfile = await asCountry(request(app).get(`/api/users/${sellerGB._id}`), 'US');
+    expect(foreignProfile.status).toBe(200);
+    expect(foreignProfile.body.listingsCount).toBe(0);
+
+    const domesticProfile = await asCountry(request(app).get(`/api/users/${sellerUS._id}`), 'US');
+    expect(domesticProfile.body.listingsCount).toBe(usListings.length);
   });
 
   test('CV.9 the following feed is scoped to the viewer market', async () => {
