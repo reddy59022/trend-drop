@@ -21,6 +21,7 @@ const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = re
 const { reconcileSettlements } = require('../utils/settlementAudit');
 const { disconnectUser } = require('../websocket');
 const { CONTACT_EMAIL } = require('../config/contact');
+const { toUsdAmount } = require('../config/currencies');
 const { getStateKey, getOrphanAlertState } = require('../utils/orphanNotificationAlerts');
 
 // All admin routes require auth + adminAuth
@@ -92,18 +93,39 @@ router.put('/seller-badges/:userId/verification', async (req, res) => {
 // GET /api/admin/dashboard - Platform overview metrics
 router.get('/dashboard', async (req, res) => {
   try {
-    const [totalUsers, totalListings, totalTransactions, totalReports, totalRevenue] = await Promise.all([
+    const [totalUsers, totalListings, totalTransactions, totalReports, commissionRows] = await Promise.all([
       // Anonymized accounts stay in the collection so order history resolves;
       // they are not active users and must not inflate the dashboard.
       User.countDocuments({ deletedAt: null }),
       Listing.countDocuments(),
       Transaction.countDocuments(),
       Report.countDocuments({ status: 'pending' }),
+      // Commission is booked in the sale's own currency. Summing the raw
+      // numbers treated €9.20 as $9.20 and ¥1,495 as $1,495, so the platform
+      // revenue tile was wrong in every non-USD market. Group first, then fold
+      // each currency's total into USD (the dashboard's reporting currency).
       Payout.aggregate([
         { $match: { status: 'completed' } },
-        { $group: { _id: null, total: { $sum: '$commissionAmount' } } },
+        {
+          $group: {
+            _id: { $ifNull: ['$currency', 'USD'] },
+            commission: { $sum: '$commissionAmount' },
+            payouts: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
       ]),
     ]);
+
+    const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    const commissionByCurrency = commissionRows.map((row) => {
+      const currency = String(row._id || 'USD').toUpperCase();
+      return { currency, commission: round2(row.commission), payouts: row.payouts || 0 };
+    });
+    const totalCommission = round2(commissionByCurrency.reduce(
+      (usd, row) => usd + toUsdAmount(row.commission, row.currency),
+      0,
+    ));
 
     const recentTransactions = await Transaction.find()
       .sort({ createdAt: -1 })
@@ -124,7 +146,9 @@ router.get('/dashboard', async (req, res) => {
         totalListings,
         totalTransactions,
         pendingReports,
-        totalCommission: totalRevenue.length > 0 ? totalRevenue[0].total : 0,
+        totalCommission,
+        totalCommissionCurrency: 'USD',
+        commissionByCurrency,
       },
       recentTransactions,
       pendingReports,
