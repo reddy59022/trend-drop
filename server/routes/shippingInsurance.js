@@ -5,6 +5,7 @@ const ShippingInsurance = require('../models/ShippingInsurance');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const { isValidObjectId } = require('../utils/validators');
+const { toUsdAmount, currencies } = require('../config/currencies');
 const { adminAuth } = require('../middleware/admin');
 
 // ===================== SELLER SHIPPING INSURANCE =====================
@@ -27,7 +28,11 @@ router.get('/settings', (req, res) => {
 // POST /api/shipping-insurance/calculate - Calculate premium
 router.post('/calculate', async (req, res) => {
   try {
-    const { itemValue, coverageType = 'standard' } = req.body;
+    const { itemValue, coverageType = 'standard', currency } = req.body;
+    const requestedCurrency = String(currency || 'USD').toUpperCase();
+    if (!currencies[requestedCurrency]) {
+      return res.status(400).json({ message: 'Unsupported currency code' });
+    }
     const validCoverageTypes = ['basic', 'standard', 'premium'];
     const numericItemValue = typeof itemValue === 'number' ? itemValue : NaN;
 
@@ -38,14 +43,20 @@ router.post('/calculate', async (req, res) => {
       return res.status(400).json({ message: 'Unsupported coverage type' });
     }
 
-    const premium = ShippingInsurance.calculatePremium(numericItemValue, coverageType);
+    // Premium and coverage limits are USD charges; the item value arrives in
+    // the seller's listing currency, so the premium is computed on its USD
+    // value (2% of ¥60000 was ¥1200 "dollars" before this).
+    const itemValueUsd = toUsdAmount(numericItemValue, requestedCurrency);
+    const premium = ShippingInsurance.calculatePremium(itemValueUsd, coverageType);
     const limit = ShippingInsurance.getCoverageLimit(coverageType);
 
     res.json({
       itemValue: numericItemValue,
+      itemValueCurrency: requestedCurrency,
       coverageType,
       premium,
       limit,
+      // Premium and limit are always charged in the platform's USD wallet.
       currency: 'USD',
     });
   } catch (error) {
@@ -93,7 +104,10 @@ router.post('/purchase', auth, async (req, res) => {
     }
 
     const itemValue = transaction.paymentBreakdown?.subtotal || transaction.itemPrice || 0;
-    const premium = ShippingInsurance.calculatePremium(itemValue, coverageType);
+    const policyCurrency = transaction.currency || 'USD';
+    // The stored item value stays in the sale's currency; the premium and the
+    // coverage limit are USD amounts, so they are derived from its USD value.
+    const premium = ShippingInsurance.calculatePremium(toUsdAmount(itemValue, policyCurrency), coverageType);
     const limit = ShippingInsurance.getCoverageLimit(coverageType);
 
     let insurance;
@@ -103,9 +117,11 @@ router.post('/purchase', auth, async (req, res) => {
         seller: req.user._id,
         itemValue,
         premium,
-        currency: transaction.currency || 'USD',
+        currency: policyCurrency,
         coverageType,
         coverageLimit: limit,
+        // Premium/limit are USD: record the value they were computed from.
+        itemValueUsd: toUsdAmount(itemValue, policyCurrency),
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
       });
     } catch (createError) {

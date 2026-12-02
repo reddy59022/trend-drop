@@ -3,7 +3,15 @@ const router = express.Router();
 const { isValidObjectId, asNumber, escapeRegex } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
 const { priceRangeClauses } = require('../utils/priceFilter');
-const { currencies, countryCurrencyMap } = require('../config/currencies');
+const { currencies, countryCurrencyMap, toUsdAmount } = require('../config/currencies');
+
+// Platform catalog floor, denominated in USD (the platform's settlement
+// currency). A listing priced in another currency must clear the USD value of
+// this amount, never the raw figure.
+const MIN_LISTING_PRICE_USD = 5;
+const minPriceMessage = `Minimum listing price is USD ${MIN_LISTING_PRICE_USD.toFixed(2)}`;
+const belowMinPrice = (amount, currency) =>
+  toUsdAmount(amount, currency || 'USD') < MIN_LISTING_PRICE_USD;
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const Auction = require('../models/Auction');
@@ -35,6 +43,77 @@ const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards
 // can render the boost badge (works for individual + shop-boosted items).
+// USD value of a listing price, as an aggregation expression. Rates are units
+// per USD, so a listing priced in EUR is worth price / 0.92 dollars. Used to
+// order the catalog by real price instead of by raw numbers in mixed
+// currencies (€100 sorted below $105 although it costs more).
+const usdPriceExpression = () => ({
+  $divide: [
+    { $ifNull: ['$price', 0] },
+    {
+      $switch: {
+        branches: Object.keys(currencies).map((code) => ({
+          case: { $eq: ['$currency', code] },
+          then: currencies[code].rate || 1,
+        })),
+        default: 1,
+      },
+    },
+  ],
+});
+
+// Aggregation-backed pagination for the price sorts. Mirrors utils/pagination
+// (same clamping and metadata) and keeps the list response shape: an explicit
+// projection so seller-only settings on the listing never leak.
+const LISTING_AGG_PROJECT = {
+  ...Object.fromEntries(LISTING_LIST_FIELDS.split(' ').map((field) => [field, 1])),
+  seller: 1,
+};
+
+const paginateByUsdPrice = async ({ filter, page, limit, direction }) => {
+  const total = await Listing.countDocuments(filter);
+  const totalPages = Math.ceil(total / limit);
+  const effectivePage = Math.min(page, Math.max(1, totalPages));
+  const skip = (effectivePage - 1) * limit;
+
+  const docs = await Listing.aggregate([
+    { $match: filter },
+    { $addFields: { _priceUsd: usdPriceExpression() } },
+    { $sort: { _priceUsd: direction, _id: 1 } },
+    { $skip: skip },
+    { $limit: limit },
+    {
+      $lookup: {
+        from: 'users',
+        localField: 'seller',
+        foreignField: '_id',
+        as: '_seller',
+        pipeline: [{ $project: { name: 1, avatar: 1 } }],
+      },
+    },
+    { $unwind: { path: '$_seller', preserveNullAndEmptyArrays: true } },
+    { $addFields: { seller: '$_seller' } },
+    // Inclusion-only projection: it already drops _seller/_priceUsd, and mixing
+    // inclusions with exclusions is refused by MongoDB.
+    { $project: LISTING_AGG_PROJECT },
+  ]);
+
+  return {
+    docs,
+    pagination: {
+      total,
+      totalPages,
+      currentPage: effectivePage,
+      limit,
+      hasMore: skip + docs.length < total,
+      hasNextPage: effectivePage < totalPages,
+      hasPrevPage: effectivePage > 1,
+      nextPage: effectivePage < totalPages ? effectivePage + 1 : null,
+      prevPage: effectivePage > 1 ? effectivePage - 1 : null,
+    },
+  };
+};
+
 const markBoosted = (doc) => {
   if (doc && typeof doc === 'object') {
     doc.boosted = doc.boost && doc.boost.active === true;
@@ -138,16 +217,24 @@ router.get('/', optionalAuth, async (req, res) => {
     else if (sort === 'popular') sortOption = { likesCount: -1 };
     else if (sort === 'newest') sortOption = { createdAt: -1 };
 
-    const result = await paginate(Listing, {
-      page: pageNum,
-      limit: limitNum,
-      maxLimit: 50,
-      sort: sortOption,
-      filter: withCountryVisibility(query, country),
-      select: LISTING_LIST_FIELDS,
-      populate: { path: 'seller', select: USER_PUBLIC_FIELDS },
-      lean: true,
-    });
+    const listFilter = withCountryVisibility(query, country);
+    const result = (sort === 'price_low' || sort === 'price_high')
+      ? await paginateByUsdPrice({
+        filter: listFilter,
+        page: pageNum,
+        limit: limitNum,
+        direction: sort === 'price_low' ? 1 : -1,
+      })
+      : await paginate(Listing, {
+        page: pageNum,
+        limit: limitNum,
+        maxLimit: 50,
+        sort: sortOption,
+        filter: listFilter,
+        select: LISTING_LIST_FIELDS,
+        populate: { path: 'seller', select: USER_PUBLIC_FIELDS },
+        lean: true,
+      });
 
     if (Array.isArray(result.docs)) result.docs.forEach(markBoosted);
 
@@ -521,8 +608,10 @@ router.post('/', auth, requireSellerReady, upload.array('images', 10), validateU
     if (!Number.isFinite(numericPrice)) {
       return res.status(400).json({ message: 'Price must be a valid number' });
     }
-    if (numericPrice < 5) {
-      return res.status(400).json({ message: 'Minimum listing price is $5.00' });
+    // The floor is USD 5: a €4 or ¥600 item is below it even though the raw
+    // number is not.
+    if (belowMinPrice(numericPrice, currency ? String(currency).toUpperCase() : 'USD')) {
+      return res.status(400).json({ message: minPriceMessage });
     }
 
     if (quantity !== undefined && quantity !== '') {
@@ -738,8 +827,8 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       if (!Number.isFinite(numericPrice)) {
         return res.status(400).json({ message: 'Price must be a valid number' });
       }
-      if (numericPrice < 5) {
-        return res.status(400).json({ message: 'Minimum listing price is $5.00' });
+      if (belowMinPrice(numericPrice, currency ? String(currency).toUpperCase() : (listing?.currency || 'USD'))) {
+        return res.status(400).json({ message: minPriceMessage });
       }
       updateData.price = numericPrice;
     }
@@ -1336,8 +1425,8 @@ router.post('/:id/relist', auth, requireSellerReady, async (req, res) => {
       if (!Number.isFinite(numericPrice)) {
         return res.status(400).json({ message: 'Price must be a valid number' });
       }
-      if (numericPrice < 5) {
-        return res.status(400).json({ message: 'Minimum listing price is $5.00' });
+      if (belowMinPrice(numericPrice, currency ? String(currency).toUpperCase() : (source?.currency || 'USD'))) {
+        return res.status(400).json({ message: minPriceMessage });
       }
     }
     if (originalPrice !== undefined && originalPrice !== null && originalPrice !== '') {

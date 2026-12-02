@@ -23,10 +23,16 @@ const insuranceSchema = new mongoose.Schema({
     type: Number,
     required: true,
   },
-  // Currency
+  // Currency of `itemValue`
   currency: {
     type: String,
     default: 'USD',
+  },
+  // USD value of `itemValue` at purchase. `premium` and `coverageLimit` are USD
+  // charges, so the value they were computed from is kept for audit/replay.
+  itemValueUsd: {
+    type: Number,
+    default: null,
   },
   // Coverage type: basic (up to $100), standard (up to $500), premium (up to $2000)
   coverageType: {

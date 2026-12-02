@@ -6,6 +6,8 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Payout = require('../models/Payout');
 const { isValidObjectId } = require('../utils/validators');
+const { toUsdAmount } = require('../config/currencies');
+const { formatMoney } = require('../utils/money');
 const { findPaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
 const { releaseSellerEarnings, settlementAlreadyApplied, reverseEscrowHold, sellerSaleTotal } = require('../utils/balances');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
@@ -52,9 +54,13 @@ router.post('/initiate', auth, async (req, res) => {
     }
     
     // Check transaction value threshold (evaluated on the verified amount so
-    // a mismatched amount is reported as a mismatch first, below).
-    if (amount <= 500) {
-      return res.status(400).json({ message: 'Escrow only available for items over $500' });
+    // a mismatched amount is reported as a mismatch first, below). The floor is
+    // USD 500, so the amount is converted from the sale's own currency: a ¥60000
+    // sale (~$401) is not high-value, and a €500 one (~$543) is.
+    if (toUsdAmount(amount, transaction.currency || 'USD') <= 500) {
+      return res.status(400).json({
+        message: `Escrow only available for items over ${formatMoney(500, 'USD')}`,
+      });
     }
 
     // The escrowed amount must match what the buyer actually paid — otherwise

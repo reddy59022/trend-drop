@@ -133,7 +133,7 @@ describe('Escrow Service', () => {
         .send({ transactionId, amount: 400 });
 
       expect(res.statusCode).toBe(400);
-      expect(res.body.message).toContain('over $500');
+      expect(res.body.message).toContain('over USD 500');
     });
 
     it('ESCROW.5 should initiate escrow for high-value transaction', async () => {
