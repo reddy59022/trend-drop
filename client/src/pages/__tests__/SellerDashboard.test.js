@@ -114,6 +114,18 @@ describe('SellerDashboard page', () => {
     fireEvent.click(await screen.findByRole('button', { name: /New Promo/i }));
     expect(await screen.findByPlaceholderText('Code (e.g., SAVE10)')).toBeInTheDocument();
   });
+  test('the promo form names the currency the fixed discount is authored in', async () => {
+    // Promo values are USD platform policy amounts; a bare "$ Off" label does
+    // not say which unit the number is in for a seller pricing in another one.
+    renderPage(<SellerDashboard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Promo Codes' }));
+    fireEvent.click(await screen.findByRole('button', { name: /New Promo/i }));
+
+    expect(await screen.findByRole('option', { name: /amount off \(usd\)/i })).toBeInTheDocument();
+    expect(screen.getByText(/min purchase \(usd\)/i)).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /^\$ off$/i })).not.toBeInTheDocument();
+  });
+
   test('auto respond tab lists per-listing toggles', async () => {
     renderPage(<SellerDashboard />);
     fireEvent.click(await screen.findByRole('button', { name: /Auto Respond/i }));

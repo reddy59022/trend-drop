@@ -231,19 +231,47 @@ router.get('/analytics/top-listings', auth, async (req, res) => {
     const days = period === '7d' ? 7 : period === '90d' ? 90 : period === '1y' ? 365 : 30;
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-    const top = await Transaction.aggregate([
+    // Seller earnings are stored in each sale's own currency, so grouping by
+    // the raw number ranked €92 (=$100) below $95 and reported a total in no
+    // currency at all. Group per currency first, then fold into USD — the same
+    // reporting currency the dashboard and revenue series use.
+    const grouped = await Transaction.aggregate([
       { $match: { seller: req.user._id, status: { $nin: NON_REVENUE_STATUSES }, createdAt: { $gte: since } } },
-      { $group: { _id: '$listing', revenue: { $sum: '$paymentBreakdown.sellerEarnings' }, sales: { $sum: 1 } } },
-      { $sort: { revenue: -1 } },
-      { $limit: 10 },
+      {
+        $group: {
+          _id: { listing: '$listing', currency: { $ifNull: ['$currency', 'USD'] } },
+          revenue: { $sum: '$paymentBreakdown.sellerEarnings' },
+          sales: { $sum: 1 },
+        },
+      },
     ]);
+
+    const byListing = new Map();
+    for (const row of grouped) {
+      const key = String(row._id.listing);
+      const revenueUsd = fromUsdCents(toUsdCents(row.revenue, row._id.currency));
+      const existing = byListing.get(key);
+      if (existing) {
+        existing.revenue = fromUsdCents(
+          toUsdCents(existing.revenue, 'USD') + toUsdCents(revenueUsd, 'USD'),
+        );
+        existing.sales += row.sales;
+      } else {
+        byListing.set(key, { listingId: row._id.listing, revenue: revenueUsd, sales: row.sales });
+      }
+    }
+
+    const ranked = [...byListing.values()]
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 10);
+
     const result = [];
-    for (const t of top) {
-      const listing = await Listing.findById(t._id).select('title images price currency').lean();
+    for (const t of ranked) {
+      const listing = await Listing.findById(t.listingId).select('title images price currency').lean();
       result.push({ listing, revenue: t.revenue, sales: t.sales });
     }
 
-    res.json({ topListings: result });
+    res.json({ reportingCurrency: 'USD', topListings: result });
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch top listings' });
   }

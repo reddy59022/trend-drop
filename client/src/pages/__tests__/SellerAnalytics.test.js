@@ -21,10 +21,14 @@ jest.mock('browser-image-compression', () => ({ __esModule: true, default: jest.
 
 import api from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing  } from '../../test-utils';
+import { setPreferredCurrency } from '../../utils/helpers';
 
 import SellerAnalytics from '../SellerAnalytics';
 
 beforeEach(() => { resetTestState(); resetApiMock(api); setAuth(authUser()); setThemeStore(); setCartStore(); setConfirm(); });
+// The preferred currency is module state shared by the whole worker: leaving a
+// test on EUR changes how every later money assertion renders.
+afterEach(() => { setPreferredCurrency('USD'); });
 
 describe('SellerAnalytics page', () => {
 
@@ -42,6 +46,29 @@ describe('SellerAnalytics page', () => {
     stubAll();
     renderPage(<SellerAnalytics />);
     await waitFor(() => expect(document.querySelector('h1') || screen.queryByText(/loading/i) || screen.queryByText(/error/i) || document.body).toBeTruthy());
+  });
+
+  test('revenue is shown in the shopper currency instead of a hardcoded dollar label', async () => {
+    // Analytics values are genuinely USD (the API reports USD), but the page
+    // formatted them with a fixed `currency: 'USD'` Intl call, so a shopper
+    // reading the app in euros still saw dollars.
+    setPreferredCurrency('EUR');
+    api.get.mockImplementation((url) => {
+      if (url.includes('/overview')) {
+        return Promise.resolve({ data: { overview: {
+          totalRevenue: 100, totalSales: 1, avgOrderValue: 100,
+          totalViews: 3, conversionRate: 33.3, avgRating: 5, totalRatings: 1,
+          activeListings: 1, soldListings: 1, recentActivity: [],
+        } } });
+      }
+      return Promise.resolve({ data: { reportingCurrency: 'USD', revenue: [], topListings: [] } });
+    });
+
+    renderPage(<SellerAnalytics />);
+
+    // Total revenue and average order value both show this amount.
+    await waitFor(() => expect(screen.getAllByText('€92.00').length).toBeGreaterThan(0));
+    expect(screen.queryByText('$100.00')).not.toBeInTheDocument();
   });
 
   test('renders the server-provided average order value', async () => {

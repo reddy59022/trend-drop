@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../services/api';
 import { toast } from 'react-toastify';
 import { FaDollarSign, FaEye, FaTag, FaStar, FaPercentage, FaShoppingBag } from 'react-icons/fa';
-import { displayDate } from '../utils/helpers';
+import { displayDate, formatPrice } from '../utils/helpers';
 
 const SellerAnalytics = () => {
   const [loading, setLoading] = useState(true);
@@ -64,13 +64,10 @@ const SellerAnalytics = () => {
     fetchTopListings();
   }, [period, fetchOverview, fetchRevenue, fetchTopListings]);
 
-  const formatCurrency = (amount) => {
-    const n = Number(amount);
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-    }).format(Number.isFinite(n) ? n : 0);
-  };
+  // Analytics are reported in USD (the API says so), but the number beside a
+  // seller's revenue must still be labelled in the currency they read the app
+  // in — the shared formatter converts from USD like every other money value.
+  const formatCurrency = (amount) => formatPrice(amount, 'USD');
 
   const formatNumber = (num) => {
     const n = Number(num);

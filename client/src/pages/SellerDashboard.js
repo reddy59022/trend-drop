@@ -11,6 +11,11 @@ import { useTheme } from '../context/ThemeContext';
 import { FaStore, FaDollarSign, FaChartLine, FaHistory, FaRocket, FaQuestionCircle, FaTags, FaBoxes, FaBullhorn, FaTrash, FaPlus, FaEdit, FaCheckCircle, FaSpinner, FaExchangeAlt, FaToggleOn, FaToggleOff } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 
+// Platform policy amounts (promo values, minimums, payouts) are authored in the
+// settlement currency. Naming it once keeps every label honest: the number is
+// displayed in the seller's currency, the label says which unit it was set in.
+const SETTLEMENT_CURRENCY = 'USD';
+
 const SellerDashboard = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -243,9 +248,9 @@ const SellerDashboard = () => {
   // Money accuracy: Total Sales is gross, Your Earnings is realized (completed),
   // Pending Payout is owed-but-not-yet-released.
   const stats = [
-    { label: 'Total Sales', value: formatPrice(dashboard.totalSales || 0, 'USD'), color: 'var(--td-primary)', icon: <FaDollarSign />, caption: 'Gross sales volume, before commission' },
-    { label: 'Your Earnings', value: formatPrice(dashboard.totalEarnings || 0, 'USD'), color: 'var(--td-success)', icon: <FaChartLine />, caption: 'Already released to your balance' },
-    { label: 'Pending Payout', value: formatPrice(dashboard.pendingBalance ?? dashboard.pendingAmount ?? 0, 'USD'), color: 'var(--td-warning)', icon: <FaHistory />, caption: 'Owed to you, released after delivery' },
+    { label: 'Total Sales', value: formatPrice(dashboard.totalSales || 0, SETTLEMENT_CURRENCY), color: 'var(--td-primary)', icon: <FaDollarSign />, caption: 'Gross sales volume, before commission' },
+    { label: 'Your Earnings', value: formatPrice(dashboard.totalEarnings || 0, SETTLEMENT_CURRENCY), color: 'var(--td-success)', icon: <FaChartLine />, caption: 'Already released to your balance' },
+    { label: 'Pending Payout', value: formatPrice(dashboard.pendingBalance ?? dashboard.pendingAmount ?? 0, SETTLEMENT_CURRENCY), color: 'var(--td-warning)', icon: <FaHistory />, caption: 'Owed to you, released after delivery' },
   ];
 
   const tabs = [
@@ -469,14 +474,14 @@ const SellerDashboard = () => {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <select className="form-input" aria-label="Promo discount type" style={{ width: 'auto' }} value={promoForm.discountType} onChange={e => setPromoForm({...promoForm, discountType: e.target.value})}>
                     <option value="percentage">% Off</option>
-                    <option value="fixed">$ Off</option>
+                    <option value="fixed">{`Amount off (${SETTLEMENT_CURRENCY})`}</option>
                   </select>
                   <input className="form-input" type="number" min={0.01} step={promoForm.discountType === 'percentage' ? 1 : 0.01} aria-label="Promo discount value" style={{ width: 80 }} value={promoForm.discountValue} onChange={e => setPromoForm({...promoForm, discountValue: Number(e.target.value)})} />
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ fontSize: 13 }}>Min purchase:</span>
+                  <span style={{ fontSize: 13 }}>{`Min purchase (${SETTLEMENT_CURRENCY}):`}</span>
                   <input className="form-input" type="number" min={0} aria-label="Promo minimum purchase amount" style={{ width: 80 }} value={promoForm.minPurchaseAmount} onChange={e => setPromoForm({...promoForm, minPurchaseAmount: Number(e.target.value)})} />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -510,9 +515,9 @@ const SellerDashboard = () => {
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>
-                    {promo.discountType === 'percentage' ? `${promo.discountValue}% off` : `${formatPrice(promo.discountValue, 'USD')} off`}
+                    {promo.discountType === 'percentage' ? `${promo.discountValue}% off` : `${formatPrice(promo.discountValue, SETTLEMENT_CURRENCY)} off`}
                     {promo.usageLimit > 0 && ` • Used ${promo.usageCount}/${promo.usageLimit}`}
-                    {promo.minPurchaseAmount > 0 && ` • Min ${formatPrice(promo.minPurchaseAmount, 'USD')}`}
+                    {promo.minPurchaseAmount > 0 && ` • Min ${formatPrice(promo.minPurchaseAmount, SETTLEMENT_CURRENCY)}`}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
