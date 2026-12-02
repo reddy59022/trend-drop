@@ -609,3 +609,40 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Tab rails on phones (Settings, Orders, Offers, Auctions).
+   Seven tabs cannot share a 390px row: Safari shrank the buttons under their
+   own labels and the labels overlapped. Each tab now takes an equal share of a
+   row and the rail wraps onto as many rows as the labels need, so every tab is
+   readable and still a 44px tap target on an iPhone 13 Pro and up.
+   --------------------------------------------------------------------------- */
+@media (max-width: 640px) {
+  .tabs {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 18px;
+    overflow: visible;
+  }
+
+  .tabs .tab,
+  .tabs .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: center;
+    padding: 9px 12px;
+    font-size: 13px;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+}
+
+/* A seven-tab rail on a 390px phone reads best as an even two-column board:
+   equal cells, equal gaps, no tab wider than its neighbours. */
+@media (max-width: 480px) {
+  .tabs .tab,
+  .tabs .btn {
+    flex: 1 1 calc(50% - 6px);
+  }
+}
