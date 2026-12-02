@@ -53,6 +53,7 @@ const emptyForm = {
 const SellerVerification = () => {
   const confirmDialog = useConfirm();
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
@@ -62,10 +63,15 @@ const SellerVerification = () => {
   const [appealMessage, setAppealMessage] = useState('');
 
   const load = async () => {
+    setLoading(true);
+    setFailed(false);
     try {
       const res = await api.get('/verification/me');
       setState(res.data);
     } catch (error) {
+      // A failed read must not fall through to the "not submitted" form: the
+      // seller may already be pending or approved, and the upload would 409.
+      setFailed(true);
       toast.error(error.response?.data?.message || 'Could not load verification status');
     } finally {
       setLoading(false);
@@ -159,10 +165,22 @@ const SellerVerification = () => {
     }
   };
 
-  if (loading) {
+  if (loading && !state) {
     return (
       <div className="page-container" style={{ display: 'flex', justifyContent: 'center', padding: 60 }}>
         <div className="spinner" />
+      </div>
+    );
+  }
+
+  if (failed && !state) {
+    return (
+      <div className="page-container" style={{ maxWidth: 860, margin: '0 auto' }}>
+        <h1 className="page-title">Seller identity verification</h1>
+        <div className="glass-card" role="alert" style={{ padding: 'var(--td-space-lg)' }}>
+          <p>We could not load your verification status. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={load}>Try again</button>
+        </div>
       </div>
     );
   }

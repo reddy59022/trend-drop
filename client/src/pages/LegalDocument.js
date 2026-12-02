@@ -1,20 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import api from '../services/api';
+import { getLegalDocument } from '../services/api';
+import { useTheme } from '../context/ThemeContext';
 import { CONTACT_EMAIL, contactMailto } from '../utils/contact';
 
 const LegalDocument = () => {
   const { type } = useParams();
+  const { country } = useTheme();
   const [document, setDocument] = useState(null);
+  const [policy, setPolicy] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
-    api.get(`/legal/documents/${type}`)
-      .then((res) => { if (active) setDocument(res.data.document); })
+    setDocument(null);
+    setPolicy(null);
+    setError('');
+    // The server owns the published country packs: `country` selects the pack
+    // and its language. Without it every reader gets the global baseline.
+    Promise.resolve(getLegalDocument(type, country || undefined))
+      .then((res) => {
+        if (!active) return;
+        setDocument(res.data.document);
+        setPolicy(res.data.countryPolicy || null);
+      })
       .catch(() => { if (active) setError('This legal document is unavailable.'); });
     return () => { active = false; };
-  }, [type]);
+  }, [type, country]);
 
   if (error) return <div className="page-container"><h1>Legal information</h1><p>{error}</p></div>;
   if (!document) return <div className="page-container"><div className="spinner" /></div>;
@@ -27,6 +39,17 @@ const LegalDocument = () => {
       <h1 className="page-title">{document.title || document.type}</h1>
       <p style={{ color: 'var(--td-text-secondary)' }}>{content.summary || 'Localized jurisdiction policy text.'}</p>
       <p style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>Version {document.version}. Language: {document.language || 'en'}. {document.localized === false ? 'No localized translation is available; baseline text is shown.' : ''}</p>
+      {policy && policy.status !== 'approved' && (
+        <p className="legal-policy-note" style={{ fontSize: 13, color: 'var(--td-warning, #f59e0b)' }}>
+          Local legal review for {country || 'your country'} is still pending, so the platform baseline below applies.
+        </p>
+      )}
+      {policy?.governingLaw && (
+        <p style={{ fontSize: 13 }}><strong>Governing law:</strong> {policy.governingLaw}</p>
+      )}
+      {policy?.mandatoryRightsSummary && (
+        <p className="legal-mandatory-rights" style={{ fontSize: 13 }}>{policy.mandatoryRightsSummary}</p>
+      )}
       {sections.map((section, index) => {
         const heading = Array.isArray(section) ? section[0] : section.heading;
         const body = Array.isArray(section) ? section[1] : section.body;
