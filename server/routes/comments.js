@@ -187,21 +187,32 @@ router.post('/:listingId', auth, async (req, res) => {
 router.put('/:id/like', auth, async (req, res) => {
   try {
     const { id } = req.params;
-    
-    const comment = await Comment.findById(id);
-    if (!comment) {
+    if (!isValidObjectId(id)) {
       return res.status(404).json({ message: 'Comment not found' });
     }
-    
-    const likeIndex = comment.likes.indexOf(req.user._id);
-    if (likeIndex > -1) {
-      comment.likes.splice(likeIndex, 1);
-    } else {
-      comment.likes.push(req.user._id);
+
+    // Atomic toggle. The previous read-modify-save let two taps (or two tabs)
+    // append the SAME user twice, so a comment reported one person as two
+    // likes; a stale save could also drop a like made in between.
+    const liked = await Comment.findOneAndUpdate(
+      { _id: id, likes: { $ne: req.user._id } },
+      { $addToSet: { likes: req.user._id } },
+      { new: true },
+    );
+    if (liked) {
+      return res.json({ likes: liked.likes.length, liked: true });
     }
-    await comment.save();
-    
-    res.json({ likes: comment.likes.length, liked: likeIndex === -1 });
+
+    const unliked = await Comment.findOneAndUpdate(
+      { _id: id, likes: req.user._id },
+      { $pull: { likes: req.user._id } },
+      { new: true },
+    );
+    if (!unliked) {
+      return res.status(404).json({ message: 'Comment not found' });
+    }
+
+    res.json({ likes: unliked.likes.length, liked: false });
   } catch (error) {
     res.status(500).json({ message: 'Failed to update like status' });
   }
