@@ -87,13 +87,21 @@ router.get('/sales', auth, async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(30);
     
-    const salesData = transactions.map(t => ({
-      date: t.createdAt,
+    const salesData = transactions.map(t => {
       // Legacy transactions may not have `amount`; use the authoritative
       // item subtotal before falling back to the legacy field.
-      amount: t.paymentBreakdown?.subtotal ?? t.itemPrice ?? t.amount ?? 0,
-      status: t.status,
-    }));
+      const currency = String(t.currency || 'USD').toUpperCase();
+      const amount = t.paymentBreakdown?.subtotal ?? t.itemPrice ?? t.amount ?? 0;
+      return {
+        date: t.createdAt,
+        // The sale's own amount and unit, plus the USD reporting value so a
+        // chart can total the series without adding yen to euros.
+        amount,
+        currency,
+        amountUsd: fromUsdCents(toUsdCents(amount, currency)),
+        status: t.status,
+      };
+    });
     
     res.json(salesData);
   } catch (error) {
@@ -182,11 +190,21 @@ router.get('/analytics/overview', auth, async (req, res) => {
         totalRatings,
         activeListings: listings.filter(l => l.status === 'active').length,
         soldListings: listings.filter(l => l.status === 'sold').length,
-        recentActivity: transactions.slice(0, 5).map(t => ({
-          buyer: t.buyer,
-          sellerEarnings: t.paymentBreakdown?.sellerEarnings || 0,
-          createdAt: t.createdAt,
-        })),
+        // Reporting is USD, so each row is folded here — the UI shows these
+        // beside a USD label and must never receive a raw foreign amount. The
+        // original amount and currency travel along for auditability.
+        recentActivity: transactions.slice(0, 5).map((t) => {
+          const originalCurrency = String(t.currency || 'USD').toUpperCase();
+          const originalSellerEarnings = t.paymentBreakdown?.sellerEarnings || t.amount || 0;
+          return {
+            buyer: t.buyer,
+            sellerEarnings: fromUsdCents(toUsdCents(originalSellerEarnings, originalCurrency)),
+            currency: 'USD',
+            originalCurrency,
+            originalSellerEarnings,
+            createdAt: t.createdAt,
+          };
+        }),
       },
     });
   } catch (error) {

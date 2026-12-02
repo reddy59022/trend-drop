@@ -71,6 +71,36 @@ describe('SellerAnalytics page', () => {
     expect(screen.queryByText('$100.00')).not.toBeInTheDocument();
   });
 
+  test('recent sale rows convert the USD reporting value into the shopper currency', async () => {
+    // The API folds each sale to USD and ships the original amount beside it;
+    // the row must render the USD value converted, never the raw yen amount.
+    setPreferredCurrency('EUR');
+    api.get.mockImplementation((url) => {
+      if (url.includes('/overview')) {
+        return Promise.resolve({ data: { overview: {
+          totalRevenue: 100, totalSales: 1, avgOrderValue: 100,
+          totalViews: 1, conversionRate: 100, avgRating: 5, totalRatings: 1,
+          activeListings: 0, soldListings: 1,
+          recentActivity: [{
+            buyer: { name: 'Aiko' },
+            sellerEarnings: 100,
+            currency: 'USD',
+            originalCurrency: 'JPY',
+            originalSellerEarnings: 14950,
+            createdAt: '2026-01-02T10:00:00.000Z',
+          }],
+        } } });
+      }
+      return Promise.resolve({ data: { reportingCurrency: 'USD', revenue: [], topListings: [] } });
+    });
+
+    renderPage(<SellerAnalytics />);
+
+    await waitFor(() => expect(document.body.textContent).toContain('€92.00'));
+    expect(document.body.textContent).not.toContain('14,950');
+    expect(document.body.textContent).not.toContain('$100.00');
+  });
+
   test('renders the server-provided average order value', async () => {
     api.get.mockImplementation((url) => {
       if (url.includes('/overview')) {
