@@ -1143,6 +1143,7 @@ router.post('/confirm-received', auth, async (req, res) => {
           seller: transaction.seller,
           transaction: transaction._id,
           listing: transaction.listing,
+          currency: transaction.currency || 'USD',
           salePrice,
           commissionRate,
           commissionAmount,

@@ -1607,7 +1607,10 @@ router.post('/confirm-batch', auth, async (req, res) => {
       createdOrder = await Order.create({
         buyer: req.user._id,
         sellers: validSellers,
-        currency: 'USD',
+        // Order amounts (subtotal, shipping, protection, total) are the
+        // buyer's market money; only the Stripe charge below is USD. A
+        // hard-coded USD here relabelled every EUR/AUD/GBP order as dollars.
+        currency: orderItems[0]?.currency || 'USD',
         items: orderItems,
         shipments,
         totals: {
@@ -2175,6 +2178,7 @@ router.post('/confirm', auth, async (req, res) => {
           seller: listing.seller,
           transaction: createdTransaction._id,
           listing: listingId,
+          currency: createdTransaction.currency || 'USD',
           salePrice: breakdown.buyer.itemPrice,
           commissionRate: breakdown.seller.platformFeePercent / 100,
           commissionAmount: breakdown.seller.platformFee,

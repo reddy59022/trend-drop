@@ -963,6 +963,7 @@ router.post('/checkout', auth, async (req, res) => {
         seller: listing.seller,
         transaction: transaction._id,
         listing: listing._id,
+        currency: transaction.currency || 'USD',
         salePrice: itemSubtotal,
         commissionRate: breakdown.seller.platformFeePercent / 100,
         commissionAmount: platformTotal,

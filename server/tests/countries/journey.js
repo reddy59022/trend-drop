@@ -236,6 +236,13 @@ const runMarketJourney = (market) => {
       expect(b.totalPaid).toBe(round2(b.subtotal + b.shippingCost + b.buyerProtectionFee));
       state.order = { ...bought, items: [{ listingId: String(state.listings[0]), quantity: 1 }] };
 
+      // The consolidated order is presented to the buyer and seller in the
+      // market's money; only the platform charge (Stripe) is USD.
+      const orderDoc = await Order.findById(bought.orderId).lean();
+      expect(orderDoc.currency).toBe(market.currency);
+      expect(orderDoc.items[0].currency).toBe(market.currency);
+      expect(orderDoc.payment.currency).toBe('USD');
+
       // Capture equals the receipt converted to USD settlement money.
       const captured = global.__mockPaymentIntents[bought.intentId].amount_captured / 100;
       expect(Math.abs(captured - b.totalPaid / market.rate)).toBeLessThanOrEqual(0.02);
