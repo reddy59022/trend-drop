@@ -78,7 +78,16 @@ const AuctionDetail = () => {
     }
   }, [isViewingStream, auction?.streamInfo?.isLive]);
 
+  // Which auction the page shows right now. A response for an auction the
+  // visitor has already navigated away from is dropped and the panel resets
+  // first, so the previous lot's bid, reserve and countdown can never appear
+  // as if they belonged to the auction in the URL.
+  const auctionIdRef = useRef(id);
+  auctionIdRef.current = id;
+
   useEffect(() => {
+    setAuction(null);
+    setLoading(true);
     fetchAuction();
     // eslint-disable-next-line
   }, [id]);
@@ -96,16 +105,20 @@ const AuctionDetail = () => {
   }, []);
 
   const fetchAuction = async () => {
+    const requestedId = id;
     try {
-      const res = await api.get(`/auctions/${id}`);
+      const res = await api.get(`/auctions/${requestedId}`);
+      if (auctionIdRef.current !== requestedId) return;
       setAuction(res.data.auction);
       setViewerCount(res.data.auction.streamInfo?.viewerCount || 0);
     } catch (error) {
+      if (auctionIdRef.current !== requestedId) return;
       console.error('Fetch auction error:', error);
       toast.error('Auction not found');
       navigate('/auctions');
+    } finally {
+      if (auctionIdRef.current === requestedId) setLoading(false);
     }
-    setLoading(false);
   };
 
   // ============ SOCKET CONNECTION ============

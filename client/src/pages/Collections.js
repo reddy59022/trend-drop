@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate, useParams } from 'react-router-dom';
@@ -29,23 +29,43 @@ const Collections = () => {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ name: '', description: '' });
 
+  // Which seller / collection the page is showing right now. Responses for a
+  // seller or collection the visitor has already navigated away from are
+  // dropped: the page used to keep the previous seller's selected collection
+  // (and its items) under the new seller's URL, indefinitely if that seller's
+  // collections came back empty.
+  const sellerIdRef = useRef(sellerId);
+  sellerIdRef.current = sellerId;
+  const activeCollectionRef = useRef(activeCollection?._id || null);
+  activeCollectionRef.current = activeCollection?._id || null;
+
   useEffect(() => {
     if (!sellerId) { navigate('/'); return; }
+    setCollections([]);
+    setActiveCollection(null);
+    setCollectionListings([]);
+    setLoading(true);
     fetchCollections();
   }, [sellerId]); // eslint-disable-line
 
   const fetchCollections = async () => {
+    const requestedSeller = sellerId;
     try {
-      const res = await getSellerCollections(sellerId);
+      const res = await getSellerCollections(requestedSeller);
+      if (sellerIdRef.current !== requestedSeller) return;
       setCollections(res.data || []);
-      if (res.data?.length > 0 && !activeCollection) {
+      // Use the ref, not the closure value: on a seller change this fetch still
+      // sees the previous seller's active collection and would skip selecting
+      // the new seller's first one, leaving nothing highlighted or loaded.
+      if (res.data?.length > 0 && !activeCollectionRef.current) {
         setActiveCollection(res.data[0]);
       }
     } catch (error) {
+      if (sellerIdRef.current !== requestedSeller) return;
       console.error('Error fetching collections:', error);
       toast.error('Could not load collections');
     } finally {
-      setLoading(false);
+      if (sellerIdRef.current === requestedSeller) setLoading(false);
     }
   };
 
@@ -58,8 +78,10 @@ const Collections = () => {
   const fetchCollectionListings = async (id) => {
     try {
       const res = await getCollection(id);
+      if (activeCollectionRef.current !== id) return;
       setCollectionListings(res.data.listings || []);
     } catch (error) {
+      if (activeCollectionRef.current !== id) return;
       console.error('Error fetching collection listings:', error);
       toast.error('Could not load the items in this collection');
       setCollectionListings([]);
