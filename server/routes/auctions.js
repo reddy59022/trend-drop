@@ -13,6 +13,12 @@ const { finalizeAuction } = require('../services/auctionSettlement');
 const { collectAuctionPayment } = require('../services/auctionPayment');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+const AuctionAccessRequest = require('../models/AuctionAccessRequest');
+const {
+  getSellerAuctionMetrics,
+  getSellerAuctionAccess,
+  requireAuctionAccess,
+} = require('../utils/auctionAccess');
 
 // Auction documents embed every bid. A bid now carries the card hold that made
 // it binding (payment intent) and the delivery address used to authorize it,
@@ -78,8 +84,77 @@ router.get('/settings', optionalAuth, async (req, res) => {
   }
 });
 
+// GET /api/auctions/access - Seller's auction eligibility and application state
+router.get('/access', auth, async (req, res) => {
+  try {
+    const access = await getSellerAuctionAccess(req.user._id);
+    res.json({ access });
+  } catch (error) {
+    console.error('Get auction access error:', error);
+    res.status(500).json({ message: 'Could not load auction access' });
+  }
+});
+
+// POST /api/auctions/access/apply - Apply once the seller's track record qualifies
+router.post('/access/apply', auth, async (req, res) => {
+  try {
+    const metrics = await getSellerAuctionMetrics(req.user._id);
+    const access = await getSellerAuctionAccess(req.user._id, metrics);
+
+    if (access.status === 'approved' || access.status === 'pending') {
+      return res.status(409).json({
+        code: 'AUCTION_ACCESS_ALREADY_REQUESTED',
+        message: access.status === 'approved'
+          ? 'Auction access is already enabled for your account.'
+          : 'Your auction access application is already under review.',
+        access,
+      });
+    }
+    if (access.status === 'revoked') {
+      return res.status(403).json({
+        code: 'AUCTION_ACCESS_REVOKED',
+        message: 'Auction access was revoked. Contact support if you believe this was a mistake.',
+        access,
+      });
+    }
+    if (!access.eligible) {
+      return res.status(403).json({
+        code: 'AUCTION_ACCESS_NOT_ELIGIBLE',
+        message: `Auction access requires ${metrics.requiredCompletedOrders} completed orders and fewer than ${metrics.maxIssueOrders} issue orders.`,
+        metrics,
+        access,
+      });
+    }
+
+    await AuctionAccessRequest.create({
+      seller: req.user._id,
+      status: 'pending',
+      active: true,
+      completedOrders: metrics.completedOrders,
+      issueOrders: metrics.issueOrders,
+      requiredCompletedOrders: metrics.requiredCompletedOrders,
+      maxIssueOrders: metrics.maxIssueOrders,
+      appliedAt: new Date(),
+    });
+
+    const nextAccess = await getSellerAuctionAccess(req.user._id, metrics);
+    res.status(201).json({ access: nextAccess });
+  } catch (error) {
+    if (error?.code === 11000) {
+      const access = await getSellerAuctionAccess(req.user._id).catch(() => null);
+      return res.status(409).json({
+        code: 'AUCTION_ACCESS_ALREADY_REQUESTED',
+        message: 'Your auction access application is already under review.',
+        access,
+      });
+    }
+    console.error('Apply for auction access error:', error);
+    res.status(500).json({ message: 'Could not submit auction access application' });
+  }
+});
+
 // POST /api/auctions - Create auction for a listing
-router.post('/', auth, async (req, res) => {
+router.post('/', auth, requireAuctionAccess, async (req, res) => {
   try {
     const { listingId, startTime, endTime, reservePrice, currency } = req.body;
     

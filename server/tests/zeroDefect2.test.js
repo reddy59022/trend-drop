@@ -7,6 +7,7 @@ const Auction = require('../models/Auction');
 const Message = require('../models/Message');
 const jwt = require('jsonwebtoken');
 const { getJwtSecret } = require('../config/security');
+const { grantAuctionAccess } = require('./support/auctionAccess');
 
 const JWT_SECRET = getJwtSecret();
 const US = { fullName: 'T', street1: '1 St', city: 'NYC', state: 'NY', postalCode: '10001', country: 'US' };
@@ -174,6 +175,7 @@ describe('ZD9 — loyalty earn is closed and redeem cannot mint value', () => {
 describe('ZD10 — auction creation is validated', () => {
   test('endTime before startTime is rejected', async () => {
     const seller = await makeUser('ZDAucC1', `zdaucc1_${Date.now()}@test.com`);
+    await grantAuctionAccess(seller.user._id);
     const listing = await makeListing(seller.user, 80);
     const now = Date.now();
     const r = await request(app).post('/api/auctions')
@@ -190,6 +192,7 @@ describe('ZD10 — auction creation is validated', () => {
   test('non-seller cannot auction someone elses listing', async () => {
     const seller = await makeUser('ZDAucC2', `zdaucc2_${Date.now()}@test.com`);
     const stranger = await makeUser('ZDAucC3', `zdaucc3_${Date.now()}@test.com`);
+    await grantAuctionAccess(seller.user._id);
     const listing = await makeListing(seller.user, 80);
     const now = Date.now();
     const r = await request(app).post('/api/auctions')

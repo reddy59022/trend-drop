@@ -26,6 +26,7 @@ const LoyaltyProgram = require('../../models/LoyaltyProgram');
 const Auction = require('../../models/Auction');
 const { sellerReadyFields } = require('../support/sellerReady');
 const { bidWithAuthorization } = require('../support/auctionAuth');
+const { grantAuctionAccess } = require('../support/auctionAccess');
 const { CURRENT_VERSIONS } = require('../../config/legal');
 const { calculateTax } = require('../../config/tax');
 const { toUsdAmount } = require('../../config/currencies');
@@ -144,6 +145,7 @@ const runMarketJourney = (market) => {
       state.seller = await registerAndLogin(
         market.seller.name, `seller_${RUN}@example.com`, SELLER_ADDRESS,
       );
+      await grantAuctionAccess(state.seller.user._id);
       state.buyer = await registerAndLogin(
         market.buyer.name, `buyer_${RUN}@example.com`, BUYER_ADDRESS,
       );

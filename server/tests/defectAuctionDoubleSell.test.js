@@ -27,6 +27,7 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
 const Transaction = require('../models/Transaction');
+const { grantAuctionAccess } = require('./support/auctionAccess');
 
 const secret = process.env.JWT_SECRET || 'fallback_secret_change_me';
 
@@ -77,6 +78,7 @@ beforeAll(async () => {
     country: 'US',
     currency: 'USD',
   });
+  await grantAuctionAccess(seller._id);
   sellerToken = jwt.sign({ id: seller._id }, secret, { expiresIn: '1h' });
 });
 

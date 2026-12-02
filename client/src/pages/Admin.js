@@ -29,13 +29,16 @@ import {
   reviewAdminReinstatement,
   auditSettlements,
   reconcileSettlements,
+  getAdminAuctionAccess,
+  reviewAdminAuctionAccess,
 } from '../services/api';
-import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt } from 'react-icons/fa';
+import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt, FaGavel } from 'react-icons/fa';
 import { displayDate, formatPrice } from '../utils/helpers';
 import { promptText } from '../services/native';
+import useDialogA11y from '../hooks/useDialogA11y';
 
-const ADMIN_TABS = ['dashboard', 'users', 'risk', 'identity', 'listings', 'reports', 'transactions', 'verifications', 'insurance', 'settlements'];
-const ADMIN_ONLY_TABS = ['risk', 'identity', 'verifications', 'insurance'];
+const ADMIN_TABS = ['dashboard', 'users', 'risk', 'identity', 'auction-access', 'listings', 'reports', 'transactions', 'verifications', 'insurance', 'settlements'];
+const ADMIN_ONLY_TABS = ['risk', 'identity', 'auction-access', 'verifications', 'insurance'];
 
 const Admin = () => {
   const { user } = useAuth();
@@ -61,6 +64,9 @@ const Admin = () => {
   const [insuranceClaims, setInsuranceClaims] = useState([]);
   const [sellerRisk, setSellerRisk] = useState([]);
   const [riskOrderLimit, setRiskOrderLimit] = useState(5);
+  const [auctionAccessRequests, setAuctionAccessRequests] = useState([]);
+  const [auctionAccessFilter, setAuctionAccessFilter] = useState('pending');
+  const [auctionAccessDecision, setAuctionAccessDecision] = useState(null);
   const [identityVerifications, setIdentityVerifications] = useState([]);
   const [reinstatements, setReinstatements] = useState([]);
   const [reinstatementFilter, setReinstatementFilter] = useState('pending');
@@ -77,7 +83,7 @@ const Admin = () => {
       return;
     }
     fetchData();
-  }, [user, navigate, activeTab, page, reinstatementFilter]); // eslint-disable-line
+  }, [user, navigate, activeTab, page, reinstatementFilter, auctionAccessFilter]); // eslint-disable-line
 
   const fetchData = async () => {
     setLoading(true);
@@ -110,6 +116,9 @@ const Admin = () => {
         const res = await getSellerRiskQueue({ page, limit: 20 });
         setSellerRisk(res.data.sellers || []);
         setRiskOrderLimit(res.data.probationOrderLimit || 5);
+      } else if (activeTab === 'auction-access') {
+        const res = await getAdminAuctionAccess({ status: auctionAccessFilter });
+        setAuctionAccessRequests(res.data.requests || []);
       } else if (activeTab === 'identity') {
         const [verificationRes, reinstatementRes] = await Promise.all([
           getAdminIdentityVerifications({ status: 'pending', limit: 50 }),
@@ -268,6 +277,48 @@ const Admin = () => {
     }
   };
 
+  const openAuctionAccessReview = async (request, decision) => {
+    const approving = decision === 'approve';
+    const revoking = decision === 'revoke';
+    const ok = await confirmDialog({
+      title: approving ? 'Enable auction access?' : revoking ? 'Revoke auction access?' : 'Decline this application?',
+      message: approving
+        ? `This enables auction creation for ${request.seller?.name || 'this seller'}. Their current record is checked again before access is granted.`
+        : revoking
+          ? `This disables new auctions for ${request.seller?.name || 'this seller'}. Existing auctions are not deleted.`
+          : `${request.seller?.name || 'This seller'} will stay unable to create auctions and can apply again later.`,
+      confirmLabel: 'Continue',
+      danger: !approving,
+    });
+    if (!ok) return;
+    setAuctionAccessDecision({ request, decision, note: '', saving: false, error: '' });
+  };
+
+  const submitAuctionAccessReview = async () => {
+    if (!auctionAccessDecision) return;
+    const { request, decision, note } = auctionAccessDecision;
+    const approving = decision === 'approve';
+    const revoking = decision === 'revoke';
+    if (!approving && !note.trim()) {
+      setAuctionAccessDecision((current) => ({ ...current, error: 'A reason is required' }));
+      return;
+    }
+
+    setAuctionAccessDecision((current) => ({ ...current, saving: true, error: '' }));
+    try {
+      await reviewAdminAuctionAccess(request._id, { decision, note: note.trim() });
+      toast.success(approving ? 'Auction access approved' : revoking ? 'Auction access revoked' : 'Application declined');
+      setAuctionAccessDecision(null);
+      fetchData();
+    } catch (error) {
+      setAuctionAccessDecision((current) => ({
+        ...current,
+        saving: false,
+        error: error.response?.data?.message || 'Could not save the auction access decision',
+      }));
+    }
+  };
+
   const handleSellerRiskReview = async (seller, decision) => {
     const reinstating = decision === 'reinstate';
     const ok = await confirmDialog({
@@ -390,11 +441,18 @@ const Admin = () => {
     }
   };
 
+  const auctionAccessDialog = useDialogA11y({
+    isOpen: Boolean(auctionAccessDecision),
+    onClose: () => { if (!auctionAccessDecision?.saving) setAuctionAccessDecision(null); },
+    titleId: 'auction-access-decision-title',
+  });
+
   const tabs = [
     { id: 'dashboard', label: 'Dashboard', icon: <FaShieldAlt /> },
     { id: 'users', label: 'Users', icon: <FaUsers /> },
     { id: 'risk', label: 'Seller risk', icon: <FaUserShield /> },
     { id: 'identity', label: 'Identity KYC', icon: <FaIdCard /> },
+    { id: 'auction-access', label: 'Auction access', icon: <FaGavel /> },
     { id: 'listings', label: 'Listings', icon: <FaList /> },
     { id: 'reports', label: 'Reports', icon: <FaFlag /> },
     { id: 'transactions', label: 'Transactions', icon: <FaExchangeAlt /> },
@@ -468,6 +526,54 @@ const Admin = () => {
           </button>
         )}
       </div>
+
+      {auctionAccessDecision && (
+        <div className="modal-overlay" onClick={() => { if (!auctionAccessDecision.saving) setAuctionAccessDecision(null); }}>
+          <div
+            {...auctionAccessDialog.dialogProps}
+            className="modal-content glass-card"
+            onClick={(event) => event.stopPropagation()}
+            style={{ maxWidth: 480, padding: 'var(--td-space-xl)', outline: 'none' }}
+          >
+            <h2 id="auction-access-decision-title" style={{ marginTop: 0, fontSize: 20 }}>
+              {auctionAccessDecision.decision === 'approve' ? 'Enable auction access' : auctionAccessDecision.decision === 'revoke' ? 'Revoke auction access' : 'Decline application'}
+            </h2>
+            <p style={{ color: 'var(--td-text-secondary)', fontSize: 14 }}>
+              {auctionAccessDecision.request.seller?.name || 'This seller'} · {auctionAccessDecision.request.seller?.email}
+            </p>
+            <label htmlFor="auction-access-decision-note" className="form-label">
+              {auctionAccessDecision.decision === 'approve' ? 'Note (optional)' : 'Reason (shown to the seller)'}
+            </label>
+            <textarea
+              id="auction-access-decision-note"
+              className="form-input"
+              rows={4}
+              maxLength={1000}
+              value={auctionAccessDecision.note}
+              onChange={(event) => setAuctionAccessDecision((current) => ({ ...current, note: event.target.value, error: '' }))}
+              disabled={auctionAccessDecision.saving}
+              placeholder={auctionAccessDecision.decision === 'approve' ? 'Optional review note' : 'Explain the decision'}
+              style={{ width: '100%', resize: 'vertical' }}
+            />
+            {auctionAccessDecision.error && (
+              <p role="alert" style={{ color: 'var(--td-error)', fontSize: 13, marginBottom: 0 }}>{auctionAccessDecision.error}</p>
+            )}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 'var(--td-space-md)' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setAuctionAccessDecision(null)}
+                disabled={auctionAccessDecision.saving}
+              >
+                Cancel
+              </button>
+              <button type="button" className="btn btn-primary" onClick={submitAuctionAccessReview} disabled={auctionAccessDecision.saving}>
+                {auctionAccessDecision.saving ? 'Saving…' : auctionAccessDecision.decision === 'approve' ? 'Enable access' : auctionAccessDecision.decision === 'revoke' ? 'Revoke access' : 'Decline application'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div role="tabpanel" id="admin-panel" aria-labelledby={`admin-tab-${activeTab}`}>
       {/* Dashboard Tab */}
@@ -909,6 +1015,114 @@ const Admin = () => {
                       </tr>
                     ))
                   )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Auction access Tab */}
+      {activeTab === 'auction-access' && (
+        <div>
+          <div className="glass-card" style={{ padding: 'var(--td-space-md) var(--td-space-lg)', marginBottom: 'var(--td-space-md)' }}>
+            <strong>Auction access review</strong>
+            <p style={{ margin: '6px 0 0', color: 'var(--td-text-tertiary)', fontSize: 14 }}>
+              Auction creation is disabled until you approve an application. Sellers qualify with at least 25 completed orders and fewer than 5 issue orders. Approval rechecks the live record, so a seller who no longer qualifies cannot be enabled from a stale application.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 'var(--td-space-md)' }}>
+            <label htmlFor="auction-access-filter" style={{ fontSize: 14, fontWeight: 600 }}>Status</label>
+            <select
+              id="auction-access-filter"
+              className="input"
+              value={auctionAccessFilter}
+              onChange={(e) => setAuctionAccessFilter(e.target.value)}
+              style={{ width: 150, fontSize: 14, padding: '7px 9px' }}
+            >
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="rejected">Declined</option>
+              <option value="revoked">Revoked</option>
+            </select>
+          </div>
+
+          {loading ? (
+            <div className="skeleton" style={{ height: 200, borderRadius: 'var(--td-radius-lg)' }} />
+          ) : (
+            <div className="glass-card" style={{ overflowX: 'auto' }}>
+              <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <caption className="sr-only">Seller auction access applications</caption>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Seller</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Completed</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Issues</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Applied / decided</th>
+                    <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {auctionAccessRequests.length === 0 ? (
+                    <tr><td colSpan={5} style={{ padding: 32, textAlign: 'center', color: 'var(--td-text-tertiary)' }}>No {auctionAccessFilter} auction access requests</td></tr>
+                  ) : auctionAccessRequests.map((request, i) => {
+                    const current = request.currentMetrics || {};
+                    return (
+                      <tr key={request._id} style={{ borderBottom: '1px solid var(--td-border-light)', background: i % 2 ? 'rgba(255,255,255,0.02)' : 'transparent' }}>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ fontWeight: 600 }}>{request.seller?.name || 'Unknown seller'}</div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{request.seller?.email}</div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{request.seller?.country || '—'}</div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div>{current.completedOrders ?? request.completedOrders ?? 0} live</div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{request.completedOrders ?? 0} at application</div>
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div style={{ color: (current.issueOrders ?? request.issueOrders ?? 0) < 5 ? 'var(--td-success)' : 'var(--td-error)', fontWeight: 600 }}>
+                            {current.issueOrders ?? request.issueOrders ?? 0} live
+                          </div>
+                          <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{request.issueOrders ?? 0} at application</div>
+                          {request.currentMetrics && !request.currentlyEligible && (
+                            <div style={{ color: 'var(--td-error)', fontSize: 12, marginTop: 4 }}>No longer meets requirements</div>
+                          )}
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          <div>Applied {displayDate(request.appliedAt || request.createdAt)}</div>
+                          {request.reviewedAt && <div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>Decided {displayDate(request.reviewedAt)}</div>}
+                          {request.decisionNote && <div style={{ fontSize: 12, marginTop: 4 }}>{request.decisionNote}</div>}
+                        </td>
+                        <td style={{ padding: '12px 16px' }}>
+                          {request.status === 'pending' && (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => openAuctionAccessReview(request, 'approve')}
+                                className="btn btn-sm"
+                                disabled={request.currentlyEligible === false}
+                                title={request.currentlyEligible === false ? 'The seller no longer meets the requirements' : 'Enable auction creation'}
+                                style={{ background: 'rgba(0,200,83,0.1)', color: 'var(--td-success)', border: 'none' }}
+                              >
+                                <FaCheck size={12} /> Approve
+                              </button>
+                              <button type="button" onClick={() => openAuctionAccessReview(request, 'reject')} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
+                                <FaTimes size={12} /> Decline
+                              </button>
+                            </div>
+                          )}
+                          {request.status === 'approved' && (
+                            <button type="button" onClick={() => openAuctionAccessReview(request, 'revoke')} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
+                              <FaBan size={12} /> Revoke
+                            </button>
+                          )}
+                          {request.status !== 'pending' && request.status !== 'approved' && (
+                            <span className={`badge badge-${request.status === 'rejected' ? 'warning' : 'error'}`}>{request.status}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

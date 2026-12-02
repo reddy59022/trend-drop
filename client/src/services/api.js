@@ -261,6 +261,8 @@ export const getAdminTransactions = (params) => api.get('/admin/transactions', {
 export const adminRefundTransaction = (id) => withValidResourceId(id, 'transaction', () => api.post(`/admin/transactions/${id}/refund`));
 export const autoSuspendUsers = () => api.post('/admin/auto-suspend');
 export const getSellerRiskQueue = (params) => api.get('/admin/sellers/risk', { params });
+export const getAdminAuctionAccess = (params) => api.get('/admin/auction-access', { params });
+export const reviewAdminAuctionAccess = (id, data) => withValidResourceId(id, 'auction access request', () => api.post(`/admin/auction-access/${id}/review`, data));
 export const reviewSellerRisk = (id, data) => withValidResourceId(id, 'seller', () => api.post(`/admin/sellers/${id}/review`, data));
 export const getPendingSellerVerifications = () => api.get('/admin/seller-badges/pending');
 // Identity verification (KYC) and reinstatement appeals

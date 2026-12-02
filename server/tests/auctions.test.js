@@ -7,6 +7,7 @@ const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
 const jwt = require('jsonwebtoken');
 const { authorizeAuctionBid, bidWithAuthorization } = require('./support/auctionAuth');
+const { grantAuctionAccess } = require('./support/auctionAccess');
 
 let sellerToken;
 let buyerToken;
@@ -35,6 +36,7 @@ describe('Auction/Bidding System', () => {
   beforeEach(async () => {
     const seller = await createUser(`seller_auction_${Date.now()}@example.com`);
     sellerId = seller._id;
+    await grantAuctionAccess(sellerId);
     const buyer = await createUser(`buyer_auction_${Date.now()}@example.com`);
     buyerId = buyer._id;
     

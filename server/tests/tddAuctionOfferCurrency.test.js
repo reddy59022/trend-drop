@@ -24,6 +24,7 @@ const Auction = require('../models/Auction');
 const Offer = require('../models/Offer');
 const { sellerReadyFields } = require('./support/sellerReady');
 const { bidWithAuthorization } = require('./support/auctionAuth');
+const { grantAuctionAccess } = require('./support/auctionAccess');
 
 const SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 const RUN = `auc_offer_cur_${Date.now()}`;
@@ -83,6 +84,7 @@ beforeAll(async () => {
   }
   seller = await makeUser('Seller', 'DE', 'EUR');
   buyer = await makeUser('Buyer', 'DE', 'EUR');
+  await grantAuctionAccess(seller._id);
   sellerToken = jwt.sign({ id: seller._id }, SECRET, { expiresIn: '1d' });
   buyerToken = jwt.sign({ id: buyer._id }, SECRET, { expiresIn: '1d' });
 });

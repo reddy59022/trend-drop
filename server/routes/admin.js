@@ -13,6 +13,8 @@ const Payout = require('../models/Payout');
 const Report = require('../models/Report');
 const Offer = require('../models/Offer');
 const SellerBadge = require('../models/SellerBadge');
+const AuctionAccessRequest = require('../models/AuctionAccessRequest');
+const { getSellerAuctionMetrics, metricsAreEligible } = require('../utils/auctionAccess');
 const { clawbackSellerEarnings, sellerSaleTotal } = require('../utils/balances');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { claimTransaction } = require('../utils/claims');
@@ -83,6 +85,138 @@ router.put('/seller-badges/:userId/verification', async (req, res) => {
   } catch (error) {
     console.error('Admin seller verification review error:', error);
     res.status(500).json({ message: 'Failed to review seller verification' });
+  }
+});
+
+// ============================================================
+// AUCTION ACCESS
+// ============================================================
+
+// GET /api/admin/auction-access?status=pending - Review seller applications
+router.get('/auction-access', async (req, res) => {
+  try {
+    const allowed = ['pending', 'approved', 'rejected', 'revoked'];
+    const status = String(req.query.status || 'pending');
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ message: 'status must be pending, approved, rejected or revoked' });
+    }
+
+    const requests = await AuctionAccessRequest.find({ status })
+      .sort({ createdAt: 1 })
+      .limit(100)
+      .populate('seller', 'name email country role createdAt')
+      .lean();
+
+    // Show the live track record beside the application snapshot: an approval
+    // must not rely on numbers that were true when the seller applied.
+    const enriched = await Promise.all(requests.map(async (request) => {
+      if (!request.seller?._id) return { ...request, currentMetrics: null };
+      const currentMetrics = await getSellerAuctionMetrics(request.seller._id);
+      return {
+        ...request,
+        currentMetrics,
+        currentlyEligible: metricsAreEligible(currentMetrics),
+      };
+    }));
+
+    res.json({ requests: enriched });
+  } catch (error) {
+    console.error('Admin auction access list error:', error);
+    res.status(500).json({ message: 'Failed to load auction access requests' });
+  }
+});
+
+// POST /api/admin/auction-access/:id/review - Approve, reject or revoke access
+router.post('/auction-access/:id/review', async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid auction access request id' });
+    }
+
+    const decision = String(req.body?.decision || '');
+    if (!['approve', 'reject', 'revoke'].includes(decision)) {
+      return res.status(400).json({ message: 'decision must be approve, reject or revoke' });
+    }
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if ((decision === 'reject' || decision === 'revoke') && !note) {
+      return res.status(400).json({ message: `A ${decision === 'reject' ? 'rejection' : 'revocation'} reason is required` });
+    }
+    if (note.length > 1000) {
+      return res.status(400).json({ message: 'Note must be 1000 characters or fewer' });
+    }
+
+    const request = await AuctionAccessRequest.findById(req.params.id);
+    if (!request) {
+      return res.status(404).json({ message: 'Auction access request not found' });
+    }
+
+    let status;
+    let active;
+    if (decision === 'approve') {
+      if (request.status !== 'pending') {
+        return res.status(409).json({ message: 'Only a pending application can be approved' });
+      }
+      const metrics = await getSellerAuctionMetrics(request.seller);
+      if (!metricsAreEligible(metrics)) {
+        return res.status(409).json({
+          code: 'AUCTION_ACCESS_NOT_ELIGIBLE',
+          message: 'The seller no longer meets the auction access requirements.',
+          metrics,
+        });
+      }
+      status = 'approved';
+      active = true;
+    } else if (decision === 'reject') {
+      if (request.status !== 'pending') {
+        return res.status(409).json({ message: 'Only a pending application can be rejected' });
+      }
+      status = 'rejected';
+      active = false;
+    } else {
+      if (request.status !== 'approved') {
+        return res.status(409).json({ message: 'Only an approved seller can have auction access revoked' });
+      }
+      status = 'revoked';
+      active = false;
+    }
+
+    // Claim the transition atomically. Two admins reviewing the same request
+    // must not let a late "reject" overwrite another admin's approval (or the
+    // reverse); the status filter makes the second decision a 409.
+    const updated = await AuctionAccessRequest.findOneAndUpdate(
+      { _id: request._id, status: request.status },
+      {
+        $set: {
+          status,
+          active,
+          reviewedAt: new Date(),
+          reviewedBy: req.user._id,
+          decisionNote: note,
+        },
+      },
+      { new: true },
+    );
+    if (!updated) {
+      return res.status(409).json({ message: 'This auction access request was already decided' });
+    }
+
+    const notification = decision === 'approve'
+      ? 'Your auction access was approved. You can now create auction listings.'
+      : decision === 'reject'
+        ? `Your auction access application was declined.${note ? ` Reason: ${note}` : ''}`
+        : `Your auction access was revoked.${note ? ` Reason: ${note}` : ''}`;
+    await User.updateOne(
+      { _id: updated.seller },
+      { $push: { notifications: { $each: [{ type: 'system', message: notification }], $position: 0 } } },
+    );
+
+    res.json({ message: `Auction access ${updated.status}`, request: updated });
+  } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({ message: 'Another auction access request is already active for this seller' });
+    }
+    console.error('Admin auction access review error:', error);
+    res.status(500).json({ message: 'Failed to review auction access request' });
   }
 });
 

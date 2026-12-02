@@ -112,7 +112,7 @@ const assertObjectId = (req, res, next) => {
     [/^\/offer-sharing\/(?:to-likers)\/([^/]+)/, 'listingId'],
     [/^\/offer-sharing\/share\/([^/]+)/, 'offerId'],
     [/^\/promos\/(?!validate(?:\/|$))([^/]+)/, 'id'],
-    [/^\/auctions\/([^/]+)/, 'id'],
+    [/^\/auctions\/(?!access(?:\/|$))([^/]+)/, 'id'],
     [/^\/transactions\/offer\/([^/]+)/, 'offerId'],
     [/^\/transactions\/(?!batch(?:\/|$)|guest(?:\/|$)|offer(?:\/|$))([^/]+)/, 'transactionId'],
     [/^\/shop-boost\/status\/([^/]+)/, 'sellerId'],

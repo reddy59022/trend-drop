@@ -8,6 +8,7 @@ const app = require('../server');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
+const { grantAuctionAccess } = require('./support/auctionAccess');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 const tokenFor = (user) => jwt.sign({ id: user._id }, JWT_SECRET, { expiresIn: '30d' });
@@ -25,6 +26,7 @@ const makeUser = async (label) => {
     shippingAddress: { fullName: label, street1: '1 Main St', city: 'City', state: 'CA', postalCode: '90210', country: 'US' },
   });
   created.users.push(user._id);
+  await grantAuctionAccess(user._id);
   return user;
 };
 

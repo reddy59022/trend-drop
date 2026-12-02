@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FaGavel, FaClock, FaDollarSign, FaVideo, FaArrowLeft, FaInfoCircle, FaBroadcastTower, FaPlayCircle, FaStopCircle, FaEye, FaExclamationTriangle, FaImage } from 'react-icons/fa';
+import { FaGavel, FaClock, FaDollarSign, FaVideo, FaArrowLeft, FaInfoCircle, FaBroadcastTower, FaPlayCircle, FaStopCircle, FaEye, FaExclamationTriangle, FaImage, FaShieldAlt, FaCheckCircle, FaHourglassHalf } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { currencies } from '../utils/helpers';
@@ -28,6 +28,9 @@ const CreateAuction = () => {
   const [loading, setLoading] = useState(false);
   const [userListings, setUserListings] = useState([]);
   const [showPreview, setShowPreview] = useState(false);
+  const [auctionAccess, setAuctionAccess] = useState(null);
+  const [accessLoading, setAccessLoading] = useState(true);
+  const [applying, setApplying] = useState(false);
 
   // Live video streaming state
   const [isStreaming, setIsStreaming] = useState(false);
@@ -126,6 +129,37 @@ const CreateAuction = () => {
       toast.error(errorMessage);
     }
   }, [startStatsMonitoring]);
+
+  // Auction creation is disabled until an admin approves the seller's access.
+  useEffect(() => {
+    const fetchAccess = async () => {
+      try {
+        const response = await api.get('/auctions/access');
+        setAuctionAccess(response.data.access || null);
+      } catch (error) {
+        console.error('Error fetching auction access:', error);
+        toast.error('Could not load your auction access status');
+      } finally {
+        setAccessLoading(false);
+      }
+    };
+
+    if (user) fetchAccess();
+  }, [user]);
+
+  const handleApplyForAccess = async () => {
+    setApplying(true);
+    try {
+      const response = await api.post('/auctions/access/apply');
+      setAuctionAccess(response.data.access || null);
+      toast.success('Auction access application submitted for admin review');
+    } catch (error) {
+      if (error.response?.data?.access) setAuctionAccess(error.response.data.access);
+      toast.error(error.response?.data?.message || 'Could not submit your auction access application');
+    } finally {
+      setApplying(false);
+    }
+  };
 
   // Fetch user's unsold listings on mount
   useEffect(() => {
@@ -294,6 +328,98 @@ const CreateAuction = () => {
   }, []);
 
   if (!user) return null;
+
+  if (accessLoading) {
+    return (
+      <div className="page-container" style={{ maxWidth: 900, margin: '0 auto' }}>
+        <div className="skeleton" style={{ height: 260, borderRadius: 'var(--td-radius-lg)' }} />
+      </div>
+    );
+  }
+
+  if (!auctionAccess?.canCreateAuction) {
+    const access = auctionAccess || {};
+    const metrics = access.metrics || {};
+    const completed = Number(metrics.completedOrders) || 0;
+    const issues = Number(metrics.issueOrders) || 0;
+    const required = Number(metrics.requiredCompletedOrders) || 25;
+    const maxIssues = Number(metrics.maxIssueOrders) || 5;
+    const statusCopy = {
+      not_eligible: `Complete ${required} finished orders with fewer than ${maxIssues} issue orders to apply.`,
+      eligible: 'You meet the requirements. Apply for admin review to enable auction creation.',
+      pending: 'Your application is waiting for an admin. Auction creation stays disabled until it is approved.',
+      approved: 'Your auction access is approved, but this page could not confirm it. Refresh and try again.',
+      rejected: access.canApply
+        ? 'Your previous application was declined. You can apply again with your current record.'
+        : 'Your previous application was declined, and your current record does not meet the requirements.',
+      revoked: 'Auction access was revoked. Contact support if you believe this was a mistake.',
+    };
+
+    return (
+      <div className="page-container" style={{ maxWidth: 760, margin: '0 auto' }}>
+        <button className="btn btn-outline" onClick={() => navigate('/auctions')} style={{ padding: '8px 16px', marginBottom: 'var(--td-space-lg)' }}>
+          <FaArrowLeft /> Back to Auctions
+        </button>
+
+        <div className="glass-card" style={{ padding: 'var(--td-space-xl)' }}>
+          <h1 className="page-title" style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 12 }}>
+            <FaShieldAlt style={{ color: 'var(--td-primary)' }} /> Auction access
+          </h1>
+          <p style={{ color: 'var(--td-text-secondary)', lineHeight: 1.6 }}>
+            Auctions are limited to sellers with a proven record. Auction creation is disabled by default and turns on only after an admin approves your application.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, margin: 'var(--td-space-lg) 0' }}>
+            <div className="glass-card" style={{ padding: 'var(--td-space-md)' }}>
+              <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', textTransform: 'uppercase', letterSpacing: 0.5 }}>Finished orders</div>
+              <div style={{ fontSize: 28, fontWeight: 800 }}>{completed} / {required}</div>
+              <div style={{ height: 6, background: 'var(--td-bg-tertiary)', borderRadius: 999, overflow: 'hidden', marginTop: 8 }}>
+                <div style={{ width: `${Math.min(100, (completed / required) * 100)}%`, height: '100%', background: completed >= required ? 'var(--td-success)' : 'var(--td-primary)' }} />
+              </div>
+            </div>
+            <div className="glass-card" style={{ padding: 'var(--td-space-md)' }}>
+              <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', textTransform: 'uppercase', letterSpacing: 0.5 }}>Issue orders</div>
+              <div style={{ fontSize: 28, fontWeight: 800, color: issues < maxIssues ? 'var(--td-success)' : 'var(--td-error)' }}>{issues} / {maxIssues}</div>
+              <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 8 }}>Must stay below {maxIssues}</div>
+            </div>
+          </div>
+
+          <div
+            role="status"
+            style={{
+              padding: 'var(--td-space-md)',
+              borderRadius: 'var(--td-radius-md)',
+              background: access.status === 'approved' ? 'rgba(0,200,83,0.1)' : 'var(--td-bg-tertiary)',
+              border: '1px solid var(--td-border)',
+              marginBottom: 'var(--td-space-lg)',
+            }}
+          >
+            <strong style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {access.status === 'approved' ? <FaCheckCircle style={{ color: 'var(--td-success)' }} /> : access.status === 'pending' ? <FaHourglassHalf /> : <FaShieldAlt />}
+              {access.status === 'approved' ? 'Approved' : access.status === 'pending' ? 'Application under review' : access.status === 'rejected' ? 'Application declined' : access.status === 'revoked' ? 'Access revoked' : access.status === 'eligible' ? 'Eligible to apply' : 'Not eligible yet'}
+            </strong>
+            <p style={{ margin: '8px 0 0', color: 'var(--td-text-secondary)', fontSize: 14 }}>
+              {statusCopy[access.status] || 'Auction creation is disabled until an admin approves your access.'}
+            </p>
+            {access.application?.decisionNote && (access.status === 'rejected' || access.status === 'revoked') && (
+              <p style={{ margin: '8px 0 0', fontSize: 13 }}><strong>Admin note:</strong> {access.application.decisionNote}</p>
+            )}
+          </div>
+
+          {access.canApply && (
+            <button type="button" className="btn btn-primary" onClick={handleApplyForAccess} disabled={applying}>
+              {applying ? 'Submitting…' : 'Apply for auction access'}
+            </button>
+          )}
+          {access.status === 'pending' && (
+            <p style={{ margin: 0, color: 'var(--td-text-tertiary)', fontSize: 14 }}>
+              You will be notified after an admin reviews your application.
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="page-container" style={{ maxWidth: 900, margin: '0 auto' }}>

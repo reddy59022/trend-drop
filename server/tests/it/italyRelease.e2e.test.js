@@ -29,6 +29,7 @@ const LoyaltyProgram = require('../../models/LoyaltyProgram');
 const Auction = require('../../models/Auction');
 const { sellerReadyFields } = require('../support/sellerReady');
 const { bidWithAuthorization } = require('../support/auctionAuth');
+const { grantAuctionAccess } = require('../support/auctionAccess');
 const { CURRENT_VERSIONS } = require('../../config/legal');
 const { calculateTax } = require('../../config/tax');
 const { toUsdAmount } = require('../../config/currencies');
@@ -150,6 +151,7 @@ beforeAll(async () => {
   await mongoose.connection.dropDatabase();
 
   state.seller = await registerAndLogin('Giulia Venditrice', `giulia_${RUN}@example.com`, MILAN);
+  await grantAuctionAccess(state.seller.user._id);
   state.sellerToken = state.seller.token;
   state.buyer = await registerAndLogin('Marco Compratore', `marco_${RUN}@example.com`, ROME);
   state.buyerToken = state.buyer.token;
