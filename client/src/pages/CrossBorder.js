@@ -11,8 +11,8 @@ const CrossBorder = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState({
-    country: 'US',
-    currency: 'USD',
+    country: user?.country || 'US',
+    currency: user?.currency || 'USD',
     taxId: '',
     shippingPartners: [],
   });

@@ -325,7 +325,9 @@ router.post('/seller-estimate', auth, async (req, res) => {
       return res.status(422).json({ message: 'Listing price cannot be estimated' });
     }
 
-    const sellerCountry = String(listing.shipsFrom || 'US').toUpperCase();
+    // Fall back to the seller's own country, not the US: an Italian seller's
+    // earnings preview used the US commission schedule and US shipping zone.
+    const sellerCountry = String(listing.shipsFrom || req.user.country || 'US').toUpperCase();
     const unitWeight = Math.max(0.01, Number(listing.weight) || 0.5);
     const combinedWeight = Math.round(unitWeight * quantity * 1000) / 1000;
     const itemSubtotal = round2(unitPrice * quantity);

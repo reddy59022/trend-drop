@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { toast } from 'react-toastify';
 import { countries, formatPrice } from '../utils/helpers';
+import { countryRequiresState, countryUsesPostalCode } from '../utils/address';
 import api from '../services/api';
 import { FaUser, FaTruck, FaGlobe, FaCreditCard, FaShieldAlt, FaSave, FaSignOutAlt, FaTrash, FaCamera, FaInstagram, FaTiktok, FaPinterest, FaYoutube, FaTwitter, FaFacebook, FaStore } from 'react-icons/fa';
 
@@ -224,11 +225,11 @@ function Settings() {
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-city">City</label>
             <input id="set-shippingAddress-city" name="shippingAddress.city" value={formData.shippingAddress.city} onChange={handleChange} className="form-input" placeholder="City" required aria-required="true" /></div>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-state">State</label>
-            <input id="set-shippingAddress-state" name="shippingAddress.state" value={formData.shippingAddress.state} onChange={handleChange} className="form-input" placeholder="State/Province" required={['US', 'CA'].includes(formData.shippingAddress.country)} aria-required={['US', 'CA'].includes(formData.shippingAddress.country)} /></div>
+            <input id="set-shippingAddress-state" name="shippingAddress.state" value={formData.shippingAddress.state} onChange={handleChange} className="form-input" placeholder="State/Province" required={countryRequiresState(formData.shippingAddress.country)} aria-required={countryRequiresState(formData.shippingAddress.country)} /></div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-postalCode">ZIP Code</label>
-            <input id="set-shippingAddress-postalCode" name="shippingAddress.postalCode" value={formData.shippingAddress.postalCode} onChange={handleChange} className="form-input" placeholder="ZIP" required aria-required="true" /></div>
+              <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-postalCode">ZIP / Postal code</label>
+            <input id="set-shippingAddress-postalCode" name="shippingAddress.postalCode" value={formData.shippingAddress.postalCode} onChange={handleChange} className="form-input" placeholder={countryUsesPostalCode(formData.shippingAddress.country) ? 'ZIP / Postal code' : 'Not used in this country'} required={countryUsesPostalCode(formData.shippingAddress.country)} aria-required={countryUsesPostalCode(formData.shippingAddress.country)} /></div>
               <div className="form-group"><label className="form-label" htmlFor="set-shippingAddress-country">Country</label>
             <select id="set-shippingAddress-country" name="shippingAddress.country" value={formData.shippingAddress.country} onChange={handleChange} className="form-input">{countries.map(c => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}</select></div>
             </div>

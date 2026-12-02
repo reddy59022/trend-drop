@@ -11,6 +11,8 @@
  * an unpurchasable label after the buyer has already authorized.
  */
 
+const { countryUsesPostalCode } = require('../config/countries');
+
 const US_STATES = new Set([
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL',
   'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD', 'MA', 'MI', 'MN', 'MS', 'MO', 'MT',
@@ -103,7 +105,12 @@ const validateShipFrom = (raw, options = {}) => {
     if (address.state.length > 40) {
       fail('state', 'State/Province must be at most 40 characters.');
     }
-    if (!/^[A-Z0-9][A-Z0-9 -]{2,11}$/.test(address.postalCode)) {
+    // Only countries whose postal service uses postal codes require one.
+    // Empty is correct in Hong Kong, the UAE, Qatar and the rest of the
+    // no-postal-code list; a provided code is still sanity-checked there.
+    if (!address.postalCode && countryUsesPostalCode(address.country)) {
+      fail('postalCode', 'Enter a valid postal code.');
+    } else if (address.postalCode && !/^[A-Z0-9][A-Z0-9 -]{2,11}$/.test(address.postalCode)) {
       fail('postalCode', 'Enter a valid postal code.');
     }
   }

@@ -7,7 +7,8 @@ import api from '../services/api';
 import { toast } from 'react-toastify';
 import { FaCamera, FaTimes, FaImage, FaSpinner, FaInfoCircle, FaExclamationTriangle, FaTruck, FaDollarSign, FaCheckCircle, FaPlay, FaYoutube, FaInstagram, FaLink, FaRocket, FaStar, FaCrown } from 'react-icons/fa';
 import { parseVideoUrl, getVideoPlatformLabel, getVideoPlatformColor } from '../utils/videoEmbed';
-import { countries, formatPrice } from '../utils/helpers';
+import { countries, formatPrice, convertAmount } from '../utils/helpers';
+import { countryRequiresState, countryUsesPostalCode } from '../utils/address';
 import { useTheme } from '../context/ThemeContext';
 import { getFeatureFlags } from '../services/features';
 import FormErrorSummary from '../components/FormErrorSummary';
@@ -123,13 +124,21 @@ const Sell = () => {
     .filter((field) => errors[field.id])
     .map((field) => ({ id: field.id, message: errors[field.id] }));
   
-  // Country-specific default shipping fees (in USD)
+  // Country-specific default shipping fees, in the market's own money.
+  // Countries not listed (Hungary, Norway, …) used to fall back to the US 3.99
+  // number as if it were forint or kroner; convert the US default instead.
   const defaultShippingFees = {
     US: 3.99, CA: 9.99, GB: 9.99, DE: 9.99, FR: 9.99, AU: 18.99,
     JP: 18.99, IN: 18.99, BR: 18.99, AE: 18.99, SG: 18.99,
     MX: 18.99, TR: 18.99, KR: 18.99, IT: 9.99, ES: 9.99,
     NL: 9.99, SE: 9.99, PL: 9.99, ZA: 18.99, CN: 18.99,
     NZ: 18.99, CH: 9.99,
+  };
+  const defaultShippingFee = (countryCode) => {
+    const local = defaultShippingFees[countryCode];
+    if (local !== undefined) return String(local);
+    const converted = convertAmount(3.99, 'USD', user?.currency || 'USD');
+    return String(Math.round(converted * 100) / 100);
   };
 
   // Feature 4 — auto-respond / enterprise auto-offer (least price in listing currency).
@@ -160,7 +169,7 @@ const Sell = () => {
     color: '', weight: '0.5', weightUnit: 'kg',
     shipsFrom: user?.country || 'US',
     domesticShipping: true, internationalShipping: false, freeShipping: false,
-    shippingCost: String(defaultShippingFees[user?.country || 'US'] || '3.99'),
+    shippingCost: defaultShippingFee(user?.country || 'US'),
     quantity: '1',
   });
 
@@ -299,7 +308,13 @@ const Sell = () => {
   // the form is replaced by the exact next step instead of letting the seller
   // fill everything in only to be refused at Publish.
   const shipFrom = user?.shippingAddress || {};
-  const shipFromMissing = ['fullName', 'street1', 'city', 'state', 'postalCode']
+  const shipFromCountry = shipFrom.country || user?.country || 'US';
+  const shipFromFields = [
+    'fullName', 'street1', 'city',
+    ...(countryRequiresState(shipFromCountry) ? ['state'] : []),
+    ...(countryUsesPostalCode(shipFromCountry) ? ['postalCode'] : []),
+  ];
+  const shipFromMissing = shipFromFields
     .filter((key) => !String(shipFrom[key] || '').trim());
   const requiredSetupSteps = ['profileSetup', 'shippingSetup', 'paymentSetup', 'tipsReview'];
   const onboardingMissing = requiredSetupSteps.filter((step) => !user?.onboarding?.steps?.[step]?.completed);

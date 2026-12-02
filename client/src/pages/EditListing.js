@@ -5,7 +5,7 @@ import api from '../services/api';
 import { toast } from 'react-toastify';
 import { FaCamera, FaTimes, FaImage, FaSpinner, FaCheckCircle, FaArrowLeft, FaPlay, FaRocket } from 'react-icons/fa';
 import imageCompression from 'browser-image-compression';
-import { countries, formatPrice } from '../utils/helpers';
+import { countries, formatPrice, convertAmount } from '../utils/helpers';
 import { useTheme } from '../context/ThemeContext';
 import { parseVideoUrl, getVideoPlatformLabel, getVideoPlatformColor } from '../utils/videoEmbed';
 import { getFeatureFlags } from '../services/features';
@@ -141,11 +141,12 @@ const EditListing = () => {
         color: listingData.color || '',
         weight: listingData.weight || '0.5',
         weightUnit: listingData.weightUnit || 'kg',
-        shipsFrom: listingData.shipsFrom || 'US',
+        shipsFrom: listingData.shipsFrom || user?.country || 'US',
         domesticShipping: listingData.shipping?.domestic ?? true,
         internationalShipping: listingData.shipping?.international ?? false,
         freeShipping: listingData.shipping?.freeShipping ?? false,
-        shippingCost: listingData.shipping?.shippingCost || '3.99',
+        shippingCost: listingData.shipping?.shippingCost
+          || String(convertAmount(3.99, 'USD', listingData.currency || user?.currency || 'USD')),
         quantity: listingData.quantity || '1',
         status: listingData.status || 'active',
       });

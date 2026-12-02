@@ -7,7 +7,8 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { toast } from 'react-toastify';
 import api, { validatePromo, applyBundleDiscount, createGuestIntent, createGuestOrder } from '../services/api';
-import { formatPrice, convertAmount, listingImage } from '../utils/helpers';
+import { formatPrice, convertAmount, listingImage, countries } from '../utils/helpers';
+import { countryRequiresState, countryUsesPostalCode } from '../utils/address';
 import { calculateBuyerLine } from '../services/revenueRules';
 import StripeCheckoutForm from '../components/StripeCheckoutForm';
 import FormErrorSummary from '../components/FormErrorSummary';
@@ -90,6 +91,12 @@ const Cart = () => {
   const validateShipping = () => {
     const next = {};
     SHIPPING_FIELDS.forEach(({ name, message }) => {
+      // A state/province is only required where the country defines them, and
+      // a postal code only where the postal service uses them (Hong Kong, the
+      // UAE and Qatar do not). Requiring both everywhere blocked checkout
+      // outside the US.
+      if (name === 'state' && !countryRequiresState(shippingInfo.country)) return;
+      if (name === 'postalCode' && !countryUsesPostalCode(shippingInfo.country)) return;
       if (!String(shippingInfo[name] || '').trim()) next[shippingFieldId(name)] = message;
     });
     setShippingErrors(next);
@@ -1002,30 +1009,20 @@ const Cart = () => {
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <div style={{ flex: 1 }}>
-                      <input id="ship-state" name="state" type="text" className="form-input" placeholder="State *" aria-label="State or region" autoComplete="address-level1" value={shippingInfo.state}
-                        onChange={updateShipping('state')} {...shippingAria('state')} required />
+                      <input id="ship-state" name="state" type="text" className="form-input" placeholder={countryRequiresState(shippingInfo.country) ? 'State *' : 'State/Region (optional)'} aria-label="State or region" autoComplete="address-level1" value={shippingInfo.state}
+                        onChange={updateShipping('state')} {...shippingAria('state')} required={countryRequiresState(shippingInfo.country)} aria-required={countryRequiresState(shippingInfo.country)} />
                       {shippingErrors['ship-state'] && <p id="ship-state-error" className="form-error">{shippingErrors['ship-state']}</p>}
                     </div>
                     <div style={{ flex: 1 }}>
-                      <input id="ship-postalCode" name="postalCode" type="text" className="form-input" placeholder="ZIP Code *" aria-label="ZIP or postal code" autoComplete="postal-code" value={shippingInfo.postalCode}
-                        onChange={updateShipping('postalCode')} {...shippingAria('postalCode')} required />
+                      <input id="ship-postalCode" name="postalCode" type="text" className="form-input" placeholder={countryUsesPostalCode(shippingInfo.country) ? 'ZIP / Postal code *' : 'Postal code (optional)'} aria-label="ZIP or postal code" autoComplete="postal-code" value={shippingInfo.postalCode}
+                        onChange={updateShipping('postalCode')} {...shippingAria('postalCode')} required={countryUsesPostalCode(shippingInfo.country)} aria-required={countryUsesPostalCode(shippingInfo.country)} />
                       {shippingErrors['ship-postalCode'] && <p id="ship-postalCode-error" className="form-error">{shippingErrors['ship-postalCode']}</p>}
                     </div>
                   </div>
                   <div>
                   <select id="ship-country" name="country" className="form-input" aria-label="Country" autoComplete="country" value={shippingInfo.country}
                     onChange={updateShipping('country')} {...shippingAria('country')} required>
-                    <option value="US">United States</option>
-                    <option value="CA">Canada</option>
-                    <option value="GB">United Kingdom</option>
-                    <option value="DE">Germany</option>
-                    <option value="FR">France</option>
-                    <option value="AU">Australia</option>
-                    <option value="JP">Japan</option>
-                    <option value="IN">India</option>
-                    <option value="AE">UAE</option>
-                    <option value="SG">Singapore</option>
-                    <option value="BR">Brazil</option>
+                    {countries.map((c) => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
                   </select>
                     {shippingErrors['ship-country'] && <p id="ship-country-error" className="form-error">{shippingErrors['ship-country']}</p>}
                   </div>

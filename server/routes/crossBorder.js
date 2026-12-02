@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const CrossBorder = require('../models/CrossBorder');
+const { countries } = require('../config/countries');
 
 // GET /api/cross-border - Get user's cross-border settings
 router.get('/', auth, async (req, res) => {
@@ -86,16 +87,14 @@ router.put('/', auth, async (req, res) => {
 });
 
 // GET /api/cross-border/countries - Get supported countries
+//
+// This is the destination picker for cross-border selling. It used to list six
+// hard-coded markets including a non-country "EU" entry, so Italian, Spanish,
+// Dutch and most other sellers could not choose their own country. Every
+// configured country is returned in its own currency.
 router.get('/countries', async (req, res) => {
   try {
-    res.json([
-      { code: 'US', name: 'United States', currency: 'USD' },
-      { code: 'CA', name: 'Canada', currency: 'CAD' },
-      { code: 'GB', name: 'United Kingdom', currency: 'GBP' },
-      { code: 'EU', name: 'Europe', currency: 'EUR' },
-      { code: 'AU', name: 'Australia', currency: 'AUD' },
-      { code: 'JP', name: 'Japan', currency: 'JPY' },
-    ]);
+    res.json(countries.map((c) => ({ code: c.code, name: c.name, currency: c.currency })));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch countries' });
   }

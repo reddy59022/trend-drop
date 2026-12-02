@@ -7,6 +7,7 @@
  * so the caller can release or refund the buyer's payment.
  */
 const { createShippingLabel, refundShippingLabel } = require('./easypostService');
+const { countryUsesPostalCode } = require('../config/countries');
 const { refundLabelOrQueue } = require('./labelRefunds');
 
 const normalizeBuyerAddress = (address, fallbackName) => ({
@@ -34,7 +35,7 @@ const sellerParcelAddress = (seller, fallbackCountry) => {
   if (!street1) missing.push('street');
   if (!city) missing.push('city');
   if (['US', 'CA'].includes(country) && !stored.state) missing.push('state');
-  if (!postalCode) missing.push('postal code');
+  if (countryUsesPostalCode(country) && !postalCode) missing.push('postal code');
 
   if (missing.length > 0) {
     const error = new Error(

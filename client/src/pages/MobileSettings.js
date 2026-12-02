@@ -5,7 +5,7 @@ import { toast } from 'react-toastify';
 import api from '../services/api';
 import { isNative } from '../services/native';
 import { useTheme } from '../context/ThemeContext';
-import { formatPrice } from '../utils/helpers';
+import { formatPrice, countries } from '../utils/helpers';
 import { FaBell, FaMapMarkerAlt, FaCamera, FaBarcode, FaFingerprint, FaMobileAlt, FaSave } from 'react-icons/fa';
 
 const DEFAULT_PREFERENCES = {
@@ -221,12 +221,7 @@ function MobileSettings() {
                 onChange={handleChange}
                 className="form-input"
               >
-                <option value="US">United States (Domestic)</option>
-                <option value="CA">Canada</option>
-                <option value="GB">United Kingdom</option>
-                <option value="DE">Germany</option>
-                <option value="FR">France</option>
-                <option value="AU">Australia</option>
+                {countries.map((c) => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
               </select>
             </label>
             <label className="flex-between" style={{ cursor: 'pointer' }}>

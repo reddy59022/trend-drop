@@ -121,4 +121,25 @@ const getCountry = (code) => countries.find(c => c.code === code);
 // Get all country codes
 const getAllCountryCodes = () => countries.map(c => c.code);
 
-module.exports = { countries, validatePhone, getCountry, getAllCountryCodes };
+// Countries whose postal service does not use postal codes. Requiring one
+// there blocked sellers and buyers from completing an address (Hong Kong, the
+// UAE, Qatar and most of the Caribbean and West Africa). US and Canadian rules
+// stay strict, and every other country still requires a postal code.
+const NO_POSTAL_CODE_COUNTRIES = new Set([
+  'AE', 'AG', 'AI', 'AO', 'AW', 'BF', 'BI', 'BJ', 'BS', 'BW', 'BZ', 'CF', 'CG',
+  'CK', 'CM', 'CW', 'DJ', 'DM', 'ER', 'FJ', 'GA', 'GD', 'GH', 'GM', 'GN', 'GQ',
+  'GU', 'GY', 'HK', 'JM', 'KI', 'KM', 'KN', 'KY', 'LC', 'ML', 'MO', 'MR', 'MW',
+  'NC', 'NR', 'NU', 'PF', 'QA', 'RW', 'SB', 'SC', 'SL', 'SO', 'SR', 'SS', 'ST',
+  'SY', 'TD', 'TG', 'TL', 'TO', 'TT', 'TV', 'UG', 'VC', 'VU', 'WS', 'YE', 'ZW',
+]);
+
+const countryUsesPostalCode = (code) => !NO_POSTAL_CODE_COUNTRIES.has(String(code || '').toUpperCase());
+
+module.exports = {
+  countries,
+  validatePhone,
+  getCountry,
+  getAllCountryCodes,
+  NO_POSTAL_CODE_COUNTRIES,
+  countryUsesPostalCode,
+};

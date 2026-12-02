@@ -1,4 +1,4 @@
-import { defaultAvatar, formatPrice, formatPriceRaw, getConditionTone, normalizeComment, displayDate } from "../utils/helpers";
+import { defaultAvatar, formatPrice, formatPriceRaw, getConditionTone, normalizeComment, displayDate, countries } from "../utils/helpers";
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { FaHeart, FaShareAlt, FaArrowLeft, FaShieldAlt, FaCheckCircle, FaChartLine, FaShippingFast, FaStore, FaRulerCombined, FaPalette, FaTag, FaEdit, FaComment, FaBolt, FaExchangeAlt, FaClock, FaFlag } from 'react-icons/fa';
@@ -33,7 +33,7 @@ const ListingDetail = () => {
   const [buyerOffer, setBuyerOffer] = useState(null);
   const [priceHistory, setPriceHistory] = useState([]);
   const [activePriceIndex, setActivePriceIndex] = useState(-1);
-  const [selectedCountry, setSelectedCountry] = useState('US');
+  const [selectedCountry, setSelectedCountry] = useState(user?.country || 'US');
   const [shippingEstimate, setShippingEstimate] = useState(null);
   const [summaryShipping, setSummaryShipping] = useState(null);
   const [sellerEstimate, setSellerEstimate] = useState(null);
@@ -571,17 +571,7 @@ const ListingDetail = () => {
                   value={selectedCountry}
                   onChange={(e) => { setSelectedCountry(e.target.value); setShippingEstimate(null); }}
                 >
-                  <option value="US">United States</option>
-                  <option value="CA">Canada</option>
-                  <option value="GB">United Kingdom</option>
-                  <option value="DE">Germany</option>
-                  <option value="FR">France</option>
-                  <option value="AU">Australia</option>
-                  <option value="JP">Japan</option>
-                  <option value="IN">India</option>
-                  <option value="BR">Brazil</option>
-                  <option value="AE">UAE</option>
-                  <option value="SG">Singapore</option>
+                  {countries.map((c) => <option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}
                 </select>
               </div>
             </div>
