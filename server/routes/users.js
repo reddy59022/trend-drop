@@ -180,39 +180,61 @@ router.post('/:id/follow', auth, async (req, res) => {
     const targetId = targetUser._id;
     // ObjectId arrays do not match a string with Array#includes, so the old
     // read-then-toggle path treated every follow as new and pushed duplicate
-    // followers on each click. Claim the relationship atomically too, so two
-    // concurrent requests cannot both add it.
-    const followed = await User.findOneAndUpdate(
-      { _id: req.user._id, following: { $ne: targetId } },
-      { $addToSet: { following: targetId } },
+    // followers on each click.
+    const current = await User.findById(req.user._id).select('following');
+    const wasFollowing = (current?.following || []).some((id) => String(id) === String(targetId));
+    // Claim THIS transition, not "whatever transition is still possible". A
+    // duplicate request (double click, retry, second tab) previously lost the
+    // follow claim, fell into the unfollow branch and immediately undid the
+    // follow it had just created while the seller kept the notification.
+    const claim = await User.findOneAndUpdate(
+      wasFollowing
+        ? { _id: req.user._id, following: targetId }
+        : { _id: req.user._id, following: { $ne: targetId } },
+      wasFollowing
+        ? { $pull: { following: targetId } }
+        : { $addToSet: { following: targetId } },
       { new: true },
     ).select('_id');
 
-    if (followed) {
-      await User.updateOne({ _id: targetId }, { $addToSet: { followers: req.user._id } });
-      await User.updateOne(
-        { _id: targetId },
-        {
-          $push: {
-            notifications: {
-              $each: [{
-                type: 'follow',
-                from: req.user._id,
-                message: `${req.user.name} started following you`,
-              }],
-              $position: 0,
+    if (claim) {
+      if (wasFollowing) {
+        await User.updateOne({ _id: targetId }, { $pull: { followers: req.user._id } });
+        // An unfollow must also retract the "started following you" notice:
+        // a burst of two taps (follow, then unfollow) otherwise left the
+        // seller told about a follower who is not on their follower list.
+        await User.updateOne(
+          { _id: targetId },
+          { $pull: { notifications: { type: 'follow', from: req.user._id } } },
+        );
+      } else {
+        await User.updateOne({ _id: targetId }, { $addToSet: { followers: req.user._id } });
+        await User.updateOne(
+          { _id: targetId },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'follow',
+                  from: req.user._id,
+                  message: `${req.user.name} started following you`,
+                }],
+                $position: 0,
+              },
             },
           },
-        },
-      );
-    } else {
-      await User.updateOne({ _id: req.user._id }, { $pull: { following: targetId } });
-      await User.updateOne({ _id: targetId }, { $pull: { followers: req.user._id } });
+        );
+      }
     }
 
-    const freshTarget = await User.findById(targetId).select('followers');
+    // A request that lost the claim performed no transition; it reports the
+    // state the winner established.
+    const [freshSelf, freshTarget] = await Promise.all([
+      User.findById(req.user._id).select('following'),
+      User.findById(targetId).select('followers'),
+    ]);
     res.json({
-      following: Boolean(followed),
+      following: (freshSelf?.following || []).some((id) => String(id) === String(targetId)),
       followersCount: freshTarget?.followers?.length || 0,
     });
   } catch (error) {
