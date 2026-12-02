@@ -123,6 +123,34 @@ describe('Auction/Bidding System', () => {
       expect(res.body.message).toContain('end time must be after start time');
     });
 
+    it('AUCTION.3b rejects auctions longer than a card authorization can live', async () => {
+      const listing = await Listing.create({
+        title: 'Long Auction Item',
+        description: 'Item for auction',
+        price: 100,
+        category: 'Men',
+        condition: 'Good',
+        seller: sellerId,
+        available: true,
+        sold: false,
+        status: 'active',
+      });
+      listingId = listing._id;
+
+      const res = await request(app)
+        .post('/api/auctions')
+        .set('Authorization', `Bearer ${sellerToken}`)
+        .send({
+          listingId,
+          startTime: new Date(),
+          endTime: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000),
+          reservePrice: 100,
+        });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.message).toContain('at most 7 days');
+    });
+
     it('AUCTION.4 should only allow seller to create auction for their listing', async () => {
       const listing = await Listing.create({
         title: 'Auction Item',

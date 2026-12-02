@@ -231,6 +231,8 @@ const CreateAuction = () => {
       newErrors.endTime = 'End time is required';
     } else if (new Date(formData.endTime) <= new Date(formData.startTime)) {
       newErrors.endTime = 'End time must be after start time';
+    } else if (new Date(formData.endTime) - new Date(formData.startTime) > 7 * 24 * 60 * 60 * 1000) {
+      newErrors.endTime = 'Auctions can run for at most 7 days because bidders authorize a card when they bid';
     }
     
     if (!formData.reservePrice || parseFloat(formData.reservePrice) <= 0) {
@@ -416,7 +418,7 @@ const CreateAuction = () => {
           </div>
           
           <p className="form-hint" style={{ marginTop: 'var(--td-space-sm)' }}>
-            Auction must run for at least 1 hour and maximum 30 days.
+                            Auction must run for at least 1 hour and maximum 7 days. Bidders authorize their card when they bid, and the card hold must still be valid when the auction ends.
           </p>
         </div>
 

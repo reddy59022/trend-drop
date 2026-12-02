@@ -95,6 +95,12 @@ router.post('/', auth, async (req, res) => {
     if (parsedEnd <= parsedStart) {
       return res.status(400).json({ message: 'end time must be after start time' });
     }
+    // A bid authorization is a card hold, and card holds expire after about
+    // seven days. Longer auctions could end after the winner's hold is gone,
+    // so the automatic charge at close would be impossible.
+    if (parsedEnd - parsedStart > 7 * 24 * 60 * 60 * 1000) {
+      return res.status(400).json({ message: 'Auctions can run for at most 7 days so every winning bid can be charged automatically' });
+    }
 
     // A malformed reserve used to reach Mongoose, turning a client error into
     // a 500; a negative reserve would seed a negative currentBid.
