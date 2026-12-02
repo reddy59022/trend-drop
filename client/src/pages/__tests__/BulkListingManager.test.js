@@ -99,8 +99,9 @@ describe('BulkListingManager page', () => {
       reader.onerror = reject;
       reader.readAsText(captured);
     });
-    expect(text.split('\n')[0]).toBe('title,description,price,currency,category,condition,size,weight,images');
-    expect(text).toMatch(/,45,USD,/);
+    expect(text.split('\n')[0]).toBe('title,description,price,currency,quantity,shipsFrom,status,category,condition,size,weight,images');
+    // The example row also shows stock, origin and visibility, not just price.
+    expect(text).toMatch(/,45,USD,2,US,active,/);
   });
 
   test('boosts the selected listings through the bulk endpoint', async () => {

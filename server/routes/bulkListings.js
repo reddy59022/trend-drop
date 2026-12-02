@@ -1,5 +1,6 @@
 const express = require('express');
 const { toUsdAmount, currencies } = require('../config/currencies');
+const { getAllCountryCodes } = require('../config/countries');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
@@ -204,6 +205,36 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
             return;
           }
           
+          // Stock, origin and visibility are part of a listing in every
+          // market. A file that names them gets exactly those values; a legacy
+          // file falls back to one unit, active, and the seller's own country
+          // (never a hardcoded US origin).
+          const quantityRaw = String(row.quantity ?? '').trim();
+          const quantity = quantityRaw === '' ? 1 : Number(quantityRaw);
+
+          const status = String(row.status || '').trim().toLowerCase() || 'active';
+          if (!['active', 'draft', 'sold'].includes(status)) {
+            errors.push(`Invalid status "${row.status}" in row: ${row.title}`);
+            return;
+          }
+
+          // Zero stock is only meaningful for an already-sold listing (the
+          // export of one); anything a seller can buy or publish needs at
+          // least one unit, exactly like the single-listing API.
+          if (!Number.isInteger(quantity) || quantity < 0 || (quantity === 0 && status !== 'sold')) {
+            errors.push(`Invalid quantity "${row.quantity}" in row: ${row.title}`);
+            return;
+          }
+
+          const countryCodes = getAllCountryCodes();
+          const sellerCountry = String(req.user.country || '').trim().toUpperCase();
+          const shipsFrom = String(row.shipsFrom || '').trim().toUpperCase()
+            || (countryCodes.includes(sellerCountry) ? sellerCountry : 'US');
+          if (!countryCodes.includes(shipsFrom)) {
+            errors.push(`Unsupported shipsFrom "${row.shipsFrom}" in row: ${row.title}`);
+            return;
+          }
+
           listings.push({
             title: row.title,
             description: row.description,
@@ -213,9 +244,11 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
             size: row.size || '',
             weight: parseFloat(row.weight) || 0.5,
             images: row.images ? row.images.split(';').map(img => img.trim()).filter(img => img) : [],
-            status: 'active',
-            available: true,
-            sold: false,
+            quantity,
+            shipsFrom,
+            status,
+            available: status === 'active',
+            sold: status === 'sold',
             seller: req.user._id,
             currency: rowCurrency,
           });
@@ -257,21 +290,26 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
 router.get('/bulk-export', auth, async (req, res) => {
   try {
     const listings = await Listing.find({ seller: req.user._id })
-      .select('title description price currency category condition size weight images createdAt')
+      .select('title description price currency quantity shipsFrom status category condition size weight images createdAt')
       .lean();
     
     // The price column is meaningless without its unit: a seller listing in
     // several currencies needs the currency on every row, and the file can be
-    // re-imported without repricing anything.
-    const headers = ['title', 'description', 'price', 'currency', 'category', 'condition', 'size', 'weight', 'images'];
+    // re-imported without repricing anything. The same file must also carry the
+    // stock, origin and visibility that make the listing behave the same in
+    // every market, or a round trip silently resets them.
+    const headers = ['title', 'description', 'price', 'currency', 'quantity', 'shipsFrom', 'status', 'category', 'condition', 'size', 'weight', 'images'];
     let csv = headers.join(',') + '\n';
     
     listings.forEach(listing => {
       const row = headers.map(h => {
-        let val = listing[h] || '';
+        // `??` keeps a real 0 (a sold-out quantity) instead of blanking it.
+        let val = listing[h] ?? '';
         if (h === 'currency' && !val) {
           val = 'USD'; // legacy documents without a currency are USD-priced
         }
+        if (h === 'status' && !val) val = 'active';
+        if (h === 'shipsFrom' && !val) val = 'US';
         if (h === 'images' && Array.isArray(val)) {
           val = val.join(';');
         }

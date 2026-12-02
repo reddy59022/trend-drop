@@ -136,9 +136,10 @@ const BulkListingManager = () => {
   };
 
   const downloadTemplate = () => {
-    // The price column needs its unit: a template without a currency teaches
-    // every seller that prices are whatever their account happens to use.
-    const csvContent = 'title,description,price,currency,category,condition,size,weight,images\n"Vintage Denim Jacket","Authentic 90s Levi\'s jacket",45,USD,"Men","Good","M","1.2","https://example.com/image1.jpg;https://example.com/image2.jpg"\n';
+    // The price needs its unit and the listing needs its stock, origin and
+    // visibility: a template without them teaches sellers that quantity,
+    // shipping country and status are platform defaults rather than theirs.
+    const csvContent = 'title,description,price,currency,quantity,shipsFrom,status,category,condition,size,weight,images\n"Vintage Denim Jacket","Authentic 90s Levi\'s jacket",45,USD,2,US,active,"Men","Good","M","1.2","https://example.com/image1.jpg;https://example.com/image2.jpg"\n';
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -235,6 +236,8 @@ const BulkListingManager = () => {
           Required columns: title, description, price, category, condition
           <br />
           Optional: currency (ISO code such as EUR or JPY — defaults to your account currency),
+          quantity (whole number, defaults to 1), shipsFrom (country code such as DE or JP —
+          defaults to your country), status (active or draft, defaults to active),
           size, weight, images (semicolon-separated URLs)
         </div>
       </div>

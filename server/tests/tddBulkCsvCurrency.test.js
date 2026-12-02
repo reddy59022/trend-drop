@@ -97,7 +97,7 @@ describe('bulk CSV export names the currency', () => {
     expect(res.status).toBe(200);
 
     const lines = bodyText(res).trim().split('\n');
-    expect(lines[0]).toBe('title,description,price,currency,category,condition,size,weight,images');
+    expect(lines[0]).toBe('title,description,price,currency,quantity,shipsFrom,status,category,condition,size,weight,images');
 
     const rows = rowsByTitle(bodyText(res));
     const currencyOf = (prefix) => rows.find((r) => r.title.startsWith(prefix))?.currency;
