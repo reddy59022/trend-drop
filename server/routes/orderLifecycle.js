@@ -9,7 +9,7 @@ const Payout = require('../models/Payout');
 const Order = require('../models/Order');
 const Return = require('../models/Return');
 const { carriers, normalizeCarrier } = require('../config/shipping');
-const { orderStates, allowedTransitions, timeWindows, cancellationRules, refundRules, returnEligibility, evidenceRequirements, disputeProcess, isValidTransition, getAllowedActions } = require('../config/orderLifecycle');
+const { orderStates, allowedTransitions, timeWindows, cancellationRules, refundRules, returnEligibility, evidenceRequirements, disputeProcess, isValidTransition, getAllowedActions, returnWindowFor, payoutHoldFor } = require('../config/orderLifecycle');
 const { calculatePaymentBreakdown, capturePaymentIntent, retrievePaymentIntent, issueRefund } = require('../config/payments');
 const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings, chargeSellerPostage, sellerSaleTotal } = require('../utils/balances');
 const { claimTransaction } = require('../utils/claims');
@@ -424,7 +424,9 @@ router.get('/:transactionId/status', auth, validateOrderAccess, async (req, res)
     const deliveredAt = txn.shipping?.actualDelivery || (txn.status === 'delivered' ? txn.updatedAt : null);
     // Viewer-aware money view (buyers never see the seller's boost fee).
     const txnView = sanitizeTransactionForViewer(txn, req.user._id);
-    const returnWindowEnd = deliveredAt ? new Date(deliveredAt).getTime() + timeWindows.RETURN_WINDOW : null;
+    const returnWindowEnd = deliveredAt
+      ? new Date(deliveredAt).getTime() + returnWindowFor(txn.shippingAddress?.country)
+      : null;
     const canReturn = returnWindowEnd && now <= returnWindowEnd;
     const isAutoCompletable = txn.status === orderStates.BUYER_CONFIRMED &&
       (now - new Date(txn.updatedAt).getTime()) >= timeWindows.AUTO_COMPLETE;
@@ -780,6 +782,9 @@ router.post('/:transactionId/auto-complete', auth, validateOrderAccess, async (r
     // 2. 5 days have passed since delivery (return window protection)
     const confirmedAt = txn.buyerConfirmed?.confirmedAt || txn.updatedAt;
     const deliveredAt = txn.shipping?.actualDelivery || txn.shipping?.labelCreatedDate || txn.createdAt;
+    // EU/EEA and UK buyers have 14 days to withdraw; funds must stay held for
+    // that whole window, not the shorter platform default.
+    const payoutHold = payoutHoldFor(txn.shippingAddress?.country);
     
     const timeSinceConfirm = Date.now() - new Date(confirmedAt).getTime();
     const timeSinceDelivery = Date.now() - new Date(deliveredAt).getTime();
@@ -794,11 +799,11 @@ router.post('/:transactionId/auto-complete', auth, validateOrderAccess, async (r
     }
     
     // CRITICAL: Check 5-day return window from delivery has expired
-    if (timeSinceDelivery < timeWindows.PAYOUT_HOLD_FROM_DELIVERY) {
-      const remaining = Math.ceil((timeWindows.PAYOUT_HOLD_FROM_DELIVERY - timeSinceDelivery) / (1000 * 60 * 60));
+    if (timeSinceDelivery < payoutHold) {
+      const remaining = Math.ceil((payoutHold - timeSinceDelivery) / (1000 * 60 * 60));
       return res.status(400).json({
         message: `Cannot complete yet. Return window still active. ${remaining} hours remaining from delivery.`,
-        releaseDate: new Date(new Date(deliveredAt).getTime() + timeWindows.PAYOUT_HOLD_FROM_DELIVERY).toISOString(),
+        releaseDate: new Date(new Date(deliveredAt).getTime() + payoutHold).toISOString(),
         reason: 'return_window_protection',
       });
     }
@@ -999,10 +1004,13 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
 
     // Check return window
     const deliveredAt = txn.shipping?.actualDelivery || txn.updatedAt;
-    const returnDeadline = new Date(deliveredAt).getTime() + timeWindows.RETURN_WINDOW;
+    // EU/EEA and UK buyers keep a 14-day statutory withdrawal window.
+    const returnWindow = returnWindowFor(txn.shippingAddress?.country);
+    const returnWindowDays = Math.round(returnWindow / (24 * 60 * 60 * 1000));
+    const returnDeadline = new Date(deliveredAt).getTime() + returnWindow;
     if (Date.now() > returnDeadline) {
       return res.status(400).json({
-        message: 'Return window has expired (5 days from delivery).',
+        message: `Return window has expired (${returnWindowDays} days from delivery).`,
         returnDeadline: new Date(returnDeadline).toISOString(),
       });
     }
@@ -2081,12 +2089,16 @@ router.get('/:transactionId/lifecycle', auth, validateOrderAccess, async (req, r
         confirmed: txn.buyerConfirmed?.confirmedAt,
         completed: txn.status === 'completed' ? txn.updatedAt : null,
       },
-      windows: {
-        returnDeadline: deliveredAt ? new Date(deliveredAt + timeWindows.RETURN_WINDOW) : null,
-        disputeDeadline: deliveredAt ? new Date(deliveredAt + timeWindows.DISPUTE_WINDOW) : null,
-        canReturn: deliveredAt && now <= deliveredAt + timeWindows.RETURN_WINDOW,
-        canDispute: deliveredAt && now <= deliveredAt + timeWindows.DISPUTE_WINDOW,
-      },
+      windows: (() => {
+        const returnWindow = returnWindowFor(txn.shippingAddress?.country);
+        return {
+          returnDeadline: deliveredAt ? new Date(deliveredAt + returnWindow) : null,
+          disputeDeadline: deliveredAt ? new Date(deliveredAt + timeWindows.DISPUTE_WINDOW) : null,
+          returnWindowDays: Math.round(returnWindow / (24 * 60 * 60 * 1000)),
+          canReturn: deliveredAt && now <= deliveredAt + returnWindow,
+          canDispute: deliveredAt && now <= deliveredAt + timeWindows.DISPUTE_WINDOW,
+        };
+      })(),
       payment: txnView.paymentBreakdown,
       ...(txnView.sellerBreakdown ? { sellerBreakdown: txnView.sellerBreakdown } : {}),
     });

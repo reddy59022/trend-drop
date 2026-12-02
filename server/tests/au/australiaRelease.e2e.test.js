@@ -1,8 +1,7 @@
 /**
  * AUSTRALIA RELEASE JOURNEY — full user actions end to end on local MongoDB.
  *
- * Runs against the developer's real local MongoDB (see tests/au/setup.js and
- * jest.au.config.js) with Australian sellers and buyers: Melbourne seller,
+ * Runs against the local MongoDB via tests/local/setup.js and jest.local.js with Australian sellers and buyers: Melbourne seller,
  * Sydney buyer, AUD listings and AUD money, plus the platform surfaces that
  * make a market releasable (marketplace status, auction settings, analytics,
  * admin console). Every assertion is about what an Australian user actually
@@ -21,7 +20,7 @@ const request = require('supertest');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
-const { LOCAL_URI } = require('./setup');
+const { LOCAL_URI } = require('../local/setup');
 const app = require('../../server');
 
 const User = require('../../models/User');

@@ -22,7 +22,19 @@ const { applyProviderRefundResult, recordProviderSettlement } = require('../util
 // One source of truth for return eligibility. /eligible and POST / used to
 // disagree: an order was offered as returnable but the POST rejected it, and
 // legacy orders without a delivery timestamp bypassed the window entirely.
-const RETURN_WINDOW_DAYS = 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_RETURN_WINDOW_DAYS = 3;
+const { EU_EEA_WITHDRAWAL_COUNTRIES } = require('../config/orderLifecycle');
+
+// EU/EEA and UK buyers have a 14-day statutory right of withdrawal from
+// delivery (Directive 2011/83/EU); every other market keeps the platform's
+// 3-day return policy. The old single constant applied the 3-day rule to an
+// Italian or German buyer, which is not a lawful contract term there.
+const returnWindowDaysFor = (transaction) => (
+  EU_EEA_WITHDRAWAL_COUNTRIES.includes(
+    String(transaction?.shippingAddress?.country || '').toUpperCase(),
+  ) ? 14 : DEFAULT_RETURN_WINDOW_DAYS
+);
 const RETURN_ELIGIBLE_STATUSES = ['delivered', 'completed', 'buyer_confirmed'];
 const returnDeliveryAt = (transaction) => (
   transaction?.shipping?.actualDelivery
@@ -30,10 +42,12 @@ const returnDeliveryAt = (transaction) => (
   || transaction?.createdAt
   || null
 );
-const isReturnWindowClosed = (deliveredAt) => Boolean(
-  deliveredAt
-  && new Date(new Date(deliveredAt).getTime() + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000) < new Date()
-);
+const isReturnWindowClosed = (transaction) => {
+  const deliveredAt = returnDeliveryAt(transaction);
+  if (!deliveredAt) return false;
+  return new Date(new Date(deliveredAt).getTime()
+    + returnWindowDaysFor(transaction) * DAY_MS) < new Date();
+};
 
 // Reuse the listing image pipeline (Cloudinary in prod, deterministic mock in test).
 const { uploadListingImages } = (() => {
@@ -88,10 +102,9 @@ router.post('/', auth, (req, res, next) => {
     // this — the single-item POST must too, or buyers can return items
     // delivered long after the window closed.
     // ============================================================
-    const deliveredAt = returnDeliveryAt(transaction);
-    if (isReturnWindowClosed(deliveredAt)) {
+    if (isReturnWindowClosed(transaction)) {
       return res.status(400).json({
-        message: `Return window closed (${RETURN_WINDOW_DAYS} days after delivery)`,
+        message: `Return window closed (${returnWindowDaysFor(transaction)} days after delivery)`,
       });
     }
 
@@ -165,7 +178,6 @@ router.post('/', auth, (req, res, next) => {
 //   4. No return request already exists for the transaction
 router.get('/eligible', auth, async (req, res) => {
   try {
-    const cutoff = new Date(Date.now() - RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
     const txns = await Transaction.find({
       buyer: req.user._id,
       status: { $in: RETURN_ELIGIBLE_STATUSES },
@@ -189,8 +201,9 @@ router.get('/eligible', auth, async (req, res) => {
         continue;
       }
       const deliveredAt = returnDeliveryAt(t);
-      if (deliveredAt && new Date(deliveredAt) < cutoff) {
-        ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: `Return window closed (${RETURN_WINDOW_DAYS} days after delivery)` });
+      const windowDays = returnWindowDaysFor(t);
+      if (isReturnWindowClosed(t)) {
+        ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: `Return window closed (${windowDays} days after delivery)` });
         continue;
       }
       eligible.push({
@@ -202,11 +215,12 @@ router.get('/eligible', auth, async (req, res) => {
         seller: t.seller?.name || '',
         status: t.status,
         deliveredAt,
-        returnWindowEnds: deliveredAt ? new Date(new Date(deliveredAt).getTime() + RETURN_WINDOW_DAYS * 24 * 60 * 60 * 1000) : null,
-        daysRemaining: deliveredAt ? Math.max(0, RETURN_WINDOW_DAYS - Math.floor((Date.now() - new Date(deliveredAt).getTime()) / (24 * 60 * 60 * 1000))) : RETURN_WINDOW_DAYS,
+        returnWindowEnds: deliveredAt ? new Date(new Date(deliveredAt).getTime() + windowDays * DAY_MS) : null,
+        returnWindowDays: windowDays,
+        daysRemaining: deliveredAt ? Math.max(0, windowDays - Math.floor((Date.now() - new Date(deliveredAt).getTime()) / DAY_MS)) : windowDays,
       });
     }
-    res.json({ eligible, ineligible, returnWindowDays: RETURN_WINDOW_DAYS });
+    res.json({ eligible, ineligible, returnWindowDays: DEFAULT_RETURN_WINDOW_DAYS });
   } catch (error) {
     console.error('Get eligible returns error:', error);
     res.status(500).json({ message: 'Failed to fetch eligible returns' });

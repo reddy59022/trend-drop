@@ -70,6 +70,33 @@ const timeWindows = {
   RETURN_DELIVERY_WINDOW: 7 * 24 * 60 * 60 * 1000,     // 7 days for seller to confirm return received
 };
 
+// EU/EEA consumer law: a 14-day right of withdrawal runs from delivery
+// (Directive 2011/83/EU), and the UK's Consumer Contracts Regulations give the
+// same window. A member in Italy, Germany or the UK cannot be held to the
+// platform's shorter 5-day policy: the return window, the payout hold that
+// protects it, and every surface that advertises a return deadline must use the
+// destination market's window. Other markets keep the platform policy.
+const EU_EEA_WITHDRAWAL_COUNTRIES = [
+  'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR',
+  'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK',
+  'SI', 'ES', 'SE', 'IS', 'LI', 'NO', 'GB',
+];
+const EU_RETURN_WINDOW = 14 * 24 * 60 * 60 * 1000;
+
+// Return window for the buyer's market, in milliseconds.
+const returnWindowFor = (country) => (
+  EU_EEA_WITHDRAWAL_COUNTRIES.includes(String(country || '').toUpperCase())
+    ? EU_RETURN_WINDOW
+    : timeWindows.RETURN_WINDOW
+);
+
+// Seller funds may never be released before the buyer's return window closes,
+// so the payout hold is at least the return window for that destination.
+const payoutHoldFor = (country) => Math.max(
+  timeWindows.PAYOUT_HOLD_FROM_DELIVERY,
+  returnWindowFor(country),
+);
+
 // Cancellation rules
 const cancellationRules = {
   buyer: {
@@ -177,6 +204,9 @@ module.exports = {
   orderStates,
   allowedTransitions,
   timeWindows,
+  EU_EEA_WITHDRAWAL_COUNTRIES,
+  returnWindowFor,
+  payoutHoldFor,
   cancellationRules,
   refundRules,
   returnEligibility,

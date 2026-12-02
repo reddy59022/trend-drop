@@ -19,7 +19,7 @@ const Auction = require('../models/Auction');
 const Return = require('../models/Return');
 const Offer = require('../models/Offer');
 
-const { orderStates, timeWindows } = require('./orderLifecycle');
+const { orderStates, timeWindows, payoutHoldFor } = require('./orderLifecycle');
 const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings, chargeSellerPostage, sellerSaleTotal } = require('../utils/balances');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { claimTransaction } = require('../utils/claims');
@@ -223,7 +223,9 @@ async function autoProcessOrders() {
         // The cron path must enforce the same delivery-based return hold as
         // the manual endpoint. Checking only buyer confirmation can release
         // seller funds before the buyer's return window has expired.
-        if (deliveredTime && now - deliveredTime < timeWindows.PAYOUT_HOLD_FROM_DELIVERY) {
+        // The hold must cover the destination market's return window: 14 days
+        // for EU/EEA and UK buyers, not the 5-day platform default.
+        if (deliveredTime && now - deliveredTime < payoutHoldFor(txn.shippingAddress?.country)) {
           continue;
         }
 
