@@ -72,7 +72,9 @@ router.patch('/bulk-price', auth, blockFlaggedSeller, async (req, res) => {
     
     const priceNum = parseFloat(price);
     if (isNaN(priceNum) || priceNum < 5) {
-      return res.status(400).json({ message: 'Price must be at least $5.00' });
+      // The number is stored in each listing's own currency, so the message
+      // must not claim dollars for a EUR/GBP shop.
+      return res.status(400).json({ message: 'Price must be at least 5.00' });
     }
     
     const result = await Listing.updateMany(

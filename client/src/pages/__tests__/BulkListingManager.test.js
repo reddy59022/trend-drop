@@ -65,6 +65,22 @@ describe('BulkListingManager page', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/listings/bulk-export', { responseType: 'blob' }));
   });
 
+  test('names the currency the bulk price is applied in instead of assuming dollars', async () => {
+    // The endpoint writes the number straight into each listing's own currency,
+    // so a label like "New price ($)" makes a EUR seller re-price the shop in
+    // the wrong currency — the number 50 becomes €50, not $50.
+    api.get.mockResolvedValue({
+      data: { listings: [sampleListing({ title: 'Euro Coat', currency: 'EUR', price: 50 })] },
+    });
+    renderPage(<BulkListingManager />);
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: /select euro coat/i }));
+
+    const input = screen.getByLabelText('New price for selected listings');
+    expect(input.getAttribute('placeholder')).not.toMatch(/\$/);
+    expect(screen.getByText(/applied in EUR/i)).toBeInTheDocument();
+  });
+
   test('boosts the selected listings through the bulk endpoint', async () => {
     api.get.mockResolvedValue({ data: { listings: [sampleListing()] } });
     api.post.mockResolvedValue({ data: { boosted: 1 } });

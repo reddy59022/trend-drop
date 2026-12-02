@@ -218,8 +218,14 @@ const SellerDashboard = () => {
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to bulk-update auto-respond.');
     }
-    setSavingBulkPercent(false);
+        setSavingBulkPercent(false);
   };
+
+  // The offer-to-likers discount applies to the selected listing in its own
+  // currency; the form labels the amount with that currency instead of "$".
+  const selectedOfferListing = listings.find(l => String(l._id) === String(selectedListing));
+
+
 
   if (loading) return (
     <div className="page-container">
@@ -542,11 +548,17 @@ const SellerDashboard = () => {
               <label htmlFor="seller-dashboard-discount-type" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Type</label>
               <select id="seller-dashboard-discount-type" className="form-input" value={offerToLikersForm.discountType} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountType: e.target.value})}>
                 <option value="percentage">Percentage (%)</option>
-                <option value="fixed">Fixed Amount ($)</option>
+                {/* A fixed discount is taken off the listing in its own
+                    currency, so the option must not claim dollars. */}
+                <option value="fixed">Fixed Amount</option>
               </select>
             </div>
             <div>
-              <label htmlFor="seller-dashboard-discount-value" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Discount Value</label>
+              <label htmlFor="seller-dashboard-discount-value" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>
+                Discount Value{offerToLikersForm.discountType === 'fixed' && selectedOfferListing
+                  ? ` (${(selectedOfferListing.currency || 'USD').toUpperCase()})`
+                  : ''}
+              </label>
               <input id="seller-dashboard-discount-value" className="form-input" type="number" min={1} value={offerToLikersForm.discountValue} onChange={e => setOfferToLikersForm({...offerToLikersForm, discountValue: e.target.value})} />
             </div>
           </div>

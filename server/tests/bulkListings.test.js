@@ -203,7 +203,10 @@ describe('Bulk Listing Management', () => {
         .send({ listingIds: [listing1._id], price: 3 });
 
       expect(res.statusCode).toBe(400);
-      expect(res.body.message).toContain('at least $5');
+      // The number lands in each listing's own currency, so the rejection must
+      // stay currency-neutral (a "$5.00" floor is wrong for a EUR/GBP shop).
+      expect(res.body.message).toContain('at least 5');
+      expect(res.body.message).not.toContain('$');
     });
   });
 

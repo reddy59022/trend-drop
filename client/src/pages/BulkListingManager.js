@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { FaUpload, FaDownload, FaEdit, FaTrash, FaRocket, FaSpinner, FaFileCsv, FaDollarSign, FaBox } from 'react-icons/fa';
+import { FaUpload, FaDownload, FaEdit, FaTrash, FaRocket, FaSpinner, FaFileCsv, FaBox } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import api from '../services/api';
 import { useConfirm } from '../context/ConfirmContext';
@@ -45,6 +45,19 @@ const BulkListingManager = () => {
       prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
     );
   };
+
+  // Bulk price is written into each listing's OWN currency (the endpoint does
+  // not convert), so the field must name the currency instead of claiming $.
+  const selectedCurrencies = Array.from(new Set(
+    listings
+      .filter(l => selectedListings.includes(l._id))
+      .map(l => (l.currency || 'USD').toUpperCase())
+  ));
+  const priceCurrencyHint = selectedCurrencies.length === 0
+    ? null
+    : selectedCurrencies.length === 1
+      ? `Applied in ${selectedCurrencies[0]}`
+      : "Applied in each listing's own currency";
 
   const handleBulkAction = async (action) => {
     if (selectedListings.length === 0) {
@@ -279,7 +292,7 @@ const BulkListingManager = () => {
           <input
             type="number"
             aria-label="New price for selected listings"
-            placeholder="New price ($)"
+            placeholder="New price"
             value={bulkPrice}
             onChange={e => setBulkPrice(e.target.value)}
             className="form-input"
@@ -292,12 +305,13 @@ const BulkListingManager = () => {
             onClick={() => handleBulkAction('price')}
             disabled={selectedListings.length === 0 || !bulkPrice || operationLoading}
           >
-            <FaDollarSign size={14} /> Update Price
+            <FaEdit size={14} /> Update Price
           </button>
         </div>
         
         <div style={{ marginTop: 12, fontSize: 14, color: 'var(--td-text-secondary)' }}>
           {selectedListings.length} listings selected
+          {priceCurrencyHint && <span> · {priceCurrencyHint}</span>}
         </div>
       </div>
 

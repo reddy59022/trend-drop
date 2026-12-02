@@ -75,6 +75,25 @@ describe('SellerDashboard page', () => {
     renderPage(<SellerDashboard />);
     expect(await screen.findByText('No payouts yet')).toBeInTheDocument();
   });
+  test('fixed-amount offers are labelled in the listing currency, not dollars', async () => {
+    // A fixed discount is taken off the selected listing in ITS currency, so
+    // "Fixed Amount ($)" makes a EUR seller send the wrong discount.
+    const eur = sampleListing({ currency: 'EUR', price: 50, seller: { _id: 'user123' } });
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('/listings/user/')) return Promise.resolve({ data: { listings: [eur] } });
+      return Promise.resolve({ data: [] });
+    });
+    renderPage(<SellerDashboard />);
+
+    fireEvent.click(await screen.findByText('Offers to Likers'));
+    const select = await screen.findByLabelText(/select listing/i);
+    fireEvent.change(select, { target: { value: 'listing123' } });
+    fireEvent.change(screen.getByLabelText(/discount type/i), { target: { value: 'fixed' } });
+
+    expect(screen.getByRole('option', { name: /fixed amount/i }).textContent).not.toMatch(/\$/);
+    expect(screen.getByText(/discount value \(EUR\)/i)).toBeInTheDocument();
+  });
+
   test('the overview links to bundle and promo management', async () => {
     renderPage(<SellerDashboard />);
     fireEvent.click(await screen.findByRole('button', { name: /Manage Bundle Rules/i }));
