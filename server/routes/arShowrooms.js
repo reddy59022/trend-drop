@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { auth } = require('../middleware/auth');
+const { auth, optionalAuth } = require('../middleware/auth');
 const { asNumber } = require('../utils/validators');
 const ARShowroom = require('../models/ARShowroom');
 const Listing = require('../models/Listing');
@@ -38,9 +38,15 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/ar-showrooms/seller/:sellerId - Get showrooms by seller
-router.get('/seller/:sellerId', async (req, res) => {
+// Private showrooms belong only to their owner; the public seller page must not
+// expose a room the seller chose to hide.
+router.get('/seller/:sellerId', optionalAuth, async (req, res) => {
   try {
-    const showrooms = await ARShowroom.find({ seller: req.params.sellerId })
+    const isOwner = req.user && String(req.user._id) === String(req.params.sellerId);
+    const showrooms = await ARShowroom.find({
+      seller: req.params.sellerId,
+      ...(isOwner ? {} : { isPublic: true }),
+    })
       .populate('items.listing', 'title images price')
       .sort({ createdAt: -1 });
     
@@ -51,13 +57,17 @@ router.get('/seller/:sellerId', async (req, res) => {
 });
 
 // GET /api/ar-showrooms/:id - Get single showroom details
-router.get('/:id', async (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const showroom = await ARShowroom.findById(req.params.id)
       .populate('seller', 'name avatar')
       .populate('items.listing', 'title images price category');
     
     if (!showroom) {
+      return res.status(404).json({ message: 'Showroom not found' });
+    }
+    const isOwner = req.user && String(showroom.seller?._id || showroom.seller) === String(req.user._id);
+    if (showroom.isPublic === false && !isOwner) {
       return res.status(404).json({ message: 'Showroom not found' });
     }
     

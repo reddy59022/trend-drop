@@ -13,6 +13,24 @@ const { finalizeAuction } = require('../services/auctionSettlement');
 const { collectAuctionPayment } = require('../services/auctionPayment');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
+
+// Auction documents embed every bid. A bid now carries the card hold that made
+// it binding (payment intent) and the delivery address used to authorize it,
+// so an auction object must never be serialized raw: the public detail and list
+// are readable without signing in. Bidders keep only the public bid record.
+const sanitizeAuction = (auction) => {
+  const obj = auction?.toObject ? auction.toObject() : { ...(auction || {}) };
+  if (Array.isArray(obj.bids)) {
+    obj.bids = obj.bids.map((bid) => ({
+      _id: bid._id,
+      bidder: bid.bidder,
+      amount: bid.amount,
+      currency: bid.currency,
+      timestamp: bid.timestamp,
+    }));
+  }
+  return obj;
+};
 const Order = require('../models/Order');
 const {
   authorizePaymentIntent,
@@ -312,7 +330,7 @@ router.get('/', optionalAuth, async (req, res) => {
       .map((row) => {
         const doc = byId.get(String(row._id));
         if (!doc) return null;
-        return { ...doc.toObject(), priceUsd: row.priceUsd };
+        return { ...sanitizeAuction(doc), priceUsd: row.priceUsd };
       })
       .filter(Boolean);
 
@@ -360,7 +378,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
       }
     }
     
-    res.json({ auction, pendingPayment });
+    res.json({ auction: sanitizeAuction(auction), pendingPayment });
   } catch (error) {
     console.error('Get auction error:', error);
     res.status(500).json({ message: 'Failed to fetch auction' });
@@ -638,7 +656,6 @@ router.post('/:id/bids', auth, async (req, res) => {
       authorizationTotal: authorization.totalAmount,
       shippingCost: authorization.shippingCost,
       buyerProtectionFee: authorization.buyerProtectionFee,
-      shippingAddress: authorization.shippingAddress,
       timestamp: new Date(),
     };
     const updatedAuction = await Auction.findOneAndUpdate(
@@ -702,7 +719,7 @@ router.post('/:id/bids', auth, async (req, res) => {
     const populatedAuction = await Auction.findById(updatedAuction._id).populate('bids.bidder', 'name');
 
     res.json({
-      auction: populatedAuction,
+      auction: sanitizeAuction(populatedAuction),
       authorization: {
         paymentIntentId: authorization.paymentIntentId,
         totalAmount: authorization.totalAmount,
@@ -886,12 +903,12 @@ router.post('/:id/close', auth, async (req, res) => {
     const result = await finalizeAuction(req.params.id);
     if (!result.transaction) {
       return res.json({
-        auction: result.auction,
+        auction: sanitizeAuction(result.auction),
         message: `Auction closed without a winner (${result.noWinnerReason})`,
       });
     }
     return res.json({
-      auction: result.auction,
+      auction: sanitizeAuction(result.auction),
       transaction: {
         _id: result.transaction._id,
         amount: result.transaction.itemPrice,

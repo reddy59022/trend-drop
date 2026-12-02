@@ -134,6 +134,35 @@ describe('v48.0 AR Showrooms', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
+  test('v48.7b - Private showrooms are visible only to their owner', async () => {
+    const privateRoom = await ARShowroom.create({
+      seller: user._id,
+      name: 'Private Room',
+      description: 'Not for the public storefront',
+      roomType: 'bedroom',
+      isPublic: false,
+    });
+
+    const anonDetail = await request(app).get(`/api/ar-showrooms/${privateRoom._id}`);
+    expect(anonDetail.status).toBe(404);
+
+    const anonSellerList = await request(app).get(`/api/ar-showrooms/seller/${user._id}`);
+    expect(anonSellerList.status).toBe(200);
+    expect(anonSellerList.body.some((room) => room._id === String(privateRoom._id))).toBe(false);
+
+    const ownerDetail = await request(app)
+      .get(`/api/ar-showrooms/${privateRoom._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(ownerDetail.status).toBe(200);
+
+    const ownerList = await request(app)
+      .get(`/api/ar-showrooms/seller/${user._id}`)
+      .set('Authorization', `Bearer ${userToken}`);
+    expect(ownerList.body.some((room) => room._id === String(privateRoom._id))).toBe(true);
+
+    await ARShowroom.findByIdAndDelete(privateRoom._id);
+  });
+
   test('v48.8 - Should update showroom', async () => {
     const res = await request(app)
       .put(`/api/ar-showrooms/${testShowroom._id}`)

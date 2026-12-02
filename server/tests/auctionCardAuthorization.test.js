@@ -226,6 +226,25 @@ describe('auction card authorization and automatic settlement', () => {
     expect(global.__mockPaymentIntents[winnerAuth.body.paymentIntentId].status).toBe('canceled');
   });
 
+  test('public auction responses never expose a bidder card hold or delivery address', async () => {
+    const auth = await authorizeBid(buyerToken, auction._id, 100);
+    const bid = await request(app)
+      .post(`/api/auctions/${auction._id}/bids`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ amount: 100, paymentIntentId: auth.body.paymentIntentId, consent: true, shippingAddress: ADDRESS });
+    expect(bid.statusCode).toBe(200);
+
+    const publicView = await request(app).get(`/api/auctions/${auction._id}`);
+    expect(publicView.statusCode).toBe(200);
+    const publicBid = publicView.body.auction.bids[0];
+    expect(publicBid.amount).toBe(100);
+    expect(publicBid.paymentIntentId).toBeUndefined();
+    expect(publicBid.shippingAddress).toBeUndefined();
+    expect(publicBid.authorizationTotal).toBeUndefined();
+    expect(JSON.stringify(publicView.body)).not.toContain('1 Market Street');
+    expect(JSON.stringify(publicView.body)).not.toContain(auth.body.paymentIntentId);
+  });
+
   test('the settlement cron charges and orders an auction that nobody closed manually', async () => {
     const auth = await authorizeBid(buyerToken, auction._id, 100);
     const bid = await request(app)
