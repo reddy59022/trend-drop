@@ -643,7 +643,7 @@ router.patch('/:id/accept', auth, async (req, res) => {
 router.patch('/:id/counter', auth, async (req, res) => {
   try {
     const { counterAmount, message } = req.body;
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -698,26 +698,39 @@ router.patch('/:id/counter', auth, async (req, res) => {
       }
     }
 
-    // Ensure counterHistory is initialized (for existing offers or bulk offers)
-    if (!offer.counterHistory) {
-      offer.counterHistory = [];
+    // Atomic transition. Saving the whole document let a stale counter
+    // overwrite an accept (or decline) that another request had already
+    // committed: the buyer was told the offer was accepted, then found it
+    // countered and unusable. Only one transition may win.
+    const counteredOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, seller: req.user._id, status: { $in: ['pending', 'buyer_countered'] } },
+      {
+        $set: {
+          status: 'countered',
+          counterAmount: numericCounter,
+          lastCounterBy: 'seller',
+          // Reset 24h expiration window on counter
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+        // CRITICAL: full counter-offer history chain
+        $push: {
+          counterHistory: {
+            amount: numericCounter,
+            counteredBy: 'seller',
+            message: message || '',
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!counteredOffer) {
+      const fresh = await Offer.findById(offer._id).select('status');
+      return res.status(400).json({
+        message: 'Cannot counter in current state: ' + (fresh ? fresh.status : 'unknown')
+          + '. Seller can counter from pending or buyer_countered states.',
+      });
     }
-    
-    // Update offer
-    offer.status = 'countered';
-    offer.counterAmount = numericCounter;
-    offer.lastCounterBy = 'seller';
-    // Reset 24h expiration window on counter
-    offer.expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    
-    // CRITICAL: Push to counter history
-    offer.counterHistory.push({
-      amount: numericCounter,
-      counteredBy: 'seller',
-      message: message || '',
-    });
-    
-    await offer.save();
+    offer = counteredOffer;
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -998,7 +1011,7 @@ router.patch('/:id/seller-accept', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/decline', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -1011,8 +1024,22 @@ router.patch('/:id/decline', auth, async (req, res) => {
       return res.status(400).json({ message: 'Cannot decline offer in current state: ' + offer.status });
     }
 
-    offer.status = 'declined';
-    await offer.save();
+    // Atomic transition: saving the whole document let a stale decline
+    // overwrite an accept (or a counter) that another request had already
+    // committed, leaving the buyer told "accepted" but holding a declined
+    // offer. Only one transition may win, and only the winner notifies.
+    const declinedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, seller: req.user._id, status: { $in: ['pending', 'buyer_countered'] } },
+      { $set: { status: 'declined' } },
+      { new: true },
+    );
+    if (!declinedOffer) {
+      const fresh = await Offer.findById(offer._id).select('status');
+      return res.status(400).json({
+        message: 'Cannot decline offer in current state: ' + (fresh ? fresh.status : 'unknown'),
+      });
+    }
+    offer = declinedOffer;
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
