@@ -10,7 +10,7 @@ const Listing = require('../models/Listing');
 router.get('/', auth, async (req, res) => {
   try {
     const vendors = await Vendor.find({ 'sellers.seller': req.user._id })
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .populate('sellers.seller', 'name');
     res.json(vendors);
   } catch (error) {
@@ -163,7 +163,7 @@ router.post('/:id/invite', auth, async (req, res) => {
     }
 
     await updated.populate([
-      { path: 'listing', select: 'title price images' },
+      { path: 'listing', select: 'title price currency images' },
       { path: 'sellers.seller', select: 'name' },
     ]);
 
@@ -294,7 +294,7 @@ router.put('/:id/members/:sellerId', auth, async (req, res) => {
     );
     if (!updated) return res.status(400).json({ message: 'Total commission cannot exceed 100%' });
     await updated.populate([
-      { path: 'listing', select: 'title price images' },
+      { path: 'listing', select: 'title price currency images' },
       { path: 'sellers.seller', select: 'name' },
     ]);
     return res.json(updated);
@@ -332,7 +332,7 @@ router.delete('/:id/members/:sellerId', auth, async (req, res) => {
     );
     if (!updated) return res.status(404).json({ message: 'Vendor member not found' });
     await updated.populate([
-      { path: 'listing', select: 'title price images' },
+      { path: 'listing', select: 'title price currency images' },
       { path: 'sellers.seller', select: 'name' },
     ]);
     return res.json(updated);

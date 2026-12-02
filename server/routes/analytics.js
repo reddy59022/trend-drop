@@ -239,7 +239,7 @@ router.get('/analytics/top-listings', auth, async (req, res) => {
     ]);
     const result = [];
     for (const t of top) {
-      const listing = await Listing.findById(t._id).select('title images price').lean();
+      const listing = await Listing.findById(t._id).select('title images price currency').lean();
       result.push({ listing, revenue: t.revenue, sales: t.sales });
     }
 

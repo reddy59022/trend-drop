@@ -19,7 +19,7 @@ const isHttpUrl = (value) => {
 router.get('/', auth, async (req, res) => {
   try {
     const videos = await Video.find({ seller: req.user._id })
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .sort({ createdAt: -1 });
     res.json(videos);
   } catch (error) {
@@ -31,7 +31,7 @@ router.get('/', auth, async (req, res) => {
 router.get('/public', auth, async (req, res) => {
   try {
     const videos = await Video.find({ isPublic: true, status: 'active' })
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .populate('seller', 'name avatar')
       .sort({ 'analytics.views': -1 })
       .limit(50);
@@ -104,7 +104,7 @@ router.post('/upload', auth, async (req, res) => {
 router.get('/:id', auth, async (req, res) => {
   try {
     const video = await Video.findById(req.params.id)
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .populate('seller', 'name avatar');
     
     if (!video) {

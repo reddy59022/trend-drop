@@ -10,7 +10,7 @@ const { isValidInventoryQuantity, isValidAutoReorderPatch } = require('../critic
 router.get('/', auth, async (req, res) => {
   try {
     const inventory = await Inventory.find({ seller: req.user._id })
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .sort({ lastSync: -1 });
     res.json(inventory);
   } catch (error) {
@@ -22,7 +22,7 @@ router.get('/', auth, async (req, res) => {
 router.get('/:id', auth, async (req, res) => {
   try {
     const item = await Inventory.findOne({ _id: req.params.id, seller: req.user._id })
-      .populate('listing', 'title price images');
+      .populate('listing', 'title price currency images');
     
     if (!item) {
       return res.status(404).json({ message: 'Inventory item not found' });

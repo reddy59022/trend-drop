@@ -70,7 +70,7 @@ router.get('/', auth, async (req, res) => {
     const recentViews = await RecentlyViewed.find({ userId: req.user._id })
       .sort({ viewedAt: -1 })
       .limit(limit)
-      .populate('listingId', 'title price images available category status');
+      .populate('listingId', 'title price currency images available category status');
 
     // Drop entries whose listing was since deleted (populate resolves to null):
     // a null in the array crashes/shrinks the client grid. Same self-heal the

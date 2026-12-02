@@ -45,7 +45,7 @@ router.get('/', async (req, res) => {
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const party = await Party.findById(req.params.id)
-      .populate('listingIds', 'title price images available');
+      .populate('listingIds', 'title price currency images available');
 
     if (!party) {
       return res.status(404).json({ message: 'Party not found' });

@@ -146,7 +146,7 @@ router.get('/', optionalAuth, async (req, res) => {
     }
     
     const auctions = await Auction.find(query)
-      .populate('listing', 'title price images')
+      .populate('listing', 'title price currency images')
       .populate('seller', 'name')
       .sort({ endTime: 1 })
       .skip(skip)
@@ -163,7 +163,7 @@ router.get('/', optionalAuth, async (req, res) => {
 router.get('/:id', async (req, res) => {
   try {
     const auction = await Auction.findById(req.params.id)
-      .populate('listing', 'title price images description')
+      .populate('listing', 'title price currency images description')
       .populate('seller', 'name')
       .populate('bids.bidder', 'name');
     
@@ -640,7 +640,7 @@ router.post('/:id/close', auth, async (req, res) => {
       
       // Return auction with transaction info
       const populatedAuction = await Auction.findById(auction._id)
-        .populate('listing', 'title price images')
+        .populate('listing', 'title price currency images')
         .populate('seller', 'name')
         .populate('winner', 'name')
         .populate('bids.bidder', 'name');

@@ -30,7 +30,7 @@ const {
   markFirstListingComplete,
 } = require('../utils/sellerReadiness');
 
-const LISTING_LIST_FIELDS = 'title price originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost shipsFrom';
+const LISTING_LIST_FIELDS = 'title price currency originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost shipsFrom';
 const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards

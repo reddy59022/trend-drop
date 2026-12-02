@@ -56,7 +56,7 @@ router.get('/seller/:sellerId', async (req, res) => {
       seller: req.params.sellerId,
       isActive: true,
     })
-      .populate('listings', 'title price images category condition status available sold quantity')
+      .populate('listings', 'title price currency images category condition status available sold quantity')
       .sort({ sortOrder: 1 });
 
     // This endpoint is public: strip the same listings the catalog hides
@@ -85,7 +85,7 @@ router.get('/seller/:sellerId', async (req, res) => {
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
     const collection = await Collection.findById(req.params.id)
-      .populate('listings', 'title price images category condition likes status available sold quantity')
+      .populate('listings', 'title price currency images category condition likes status available sold quantity')
       .populate('seller', 'name avatar closetName');
 
     if (!collection) return res.status(404).json({ message: 'Collection not found' });
