@@ -1295,6 +1295,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
           subtotal: discountedSubtotal,
           originalSubtotal: plan.itemSubtotal,
           discountAmount,
+          // The discount is denominated in the line's own currency, so a
+          // receipt never formats a euro saving with a dollar sign.
+          discountCurrency: plan.listing.currency || 'USD',
           shippingCost: plan.shippingCostTotal,
           buyerProtectionFee: plan.protectionTotal,
           buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
