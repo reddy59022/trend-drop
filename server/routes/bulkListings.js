@@ -1,5 +1,5 @@
 const express = require('express');
-const { toUsdAmount } = require('../config/currencies');
+const { toUsdAmount, currencies } = require('../config/currencies');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
@@ -187,9 +187,18 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
           }
           
           const price = parseFloat(row.price);
+          // A CSV can mix currencies: the row names its own unit and falls back
+          // to the seller's account currency when the column is absent (older
+          // files). An unknown code is rejected rather than being read as USD,
+          // which would quietly re-price the item.
+          const rowCurrency = String(row.currency || '').trim().toUpperCase()
+            || (req.user.currency || 'USD');
+          if (!currencies[rowCurrency]) {
+            errors.push(`Unsupported currency "${row.currency}" in row: ${row.title}`);
+            return;
+          }
           // The platform floor is USD 5, so a row priced in another currency is
           // checked against its USD value (¥600 is ~$4, not $600).
-          const rowCurrency = req.user.currency || 'USD';
           if (isNaN(price) || toUsdAmount(price, rowCurrency) < 5) {
             errors.push(`Invalid price in row: ${row.title}`);
             return;
@@ -208,7 +217,7 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
             available: true,
             sold: false,
             seller: req.user._id,
-            currency: req.user.currency || 'USD',
+            currency: rowCurrency,
           });
         })
         .on('end', resolve)
@@ -248,16 +257,21 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
 router.get('/bulk-export', auth, async (req, res) => {
   try {
     const listings = await Listing.find({ seller: req.user._id })
-      .select('title description price category condition size weight images createdAt')
+      .select('title description price currency category condition size weight images createdAt')
       .lean();
     
-    // Convert to CSV
-    const headers = ['title', 'description', 'price', 'category', 'condition', 'size', 'weight', 'images'];
+    // The price column is meaningless without its unit: a seller listing in
+    // several currencies needs the currency on every row, and the file can be
+    // re-imported without repricing anything.
+    const headers = ['title', 'description', 'price', 'currency', 'category', 'condition', 'size', 'weight', 'images'];
     let csv = headers.join(',') + '\n';
     
     listings.forEach(listing => {
       const row = headers.map(h => {
         let val = listing[h] || '';
+        if (h === 'currency' && !val) {
+          val = 'USD'; // legacy documents without a currency are USD-priced
+        }
         if (h === 'images' && Array.isArray(val)) {
           val = val.join(';');
         }

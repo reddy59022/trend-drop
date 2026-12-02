@@ -81,6 +81,28 @@ describe('BulkListingManager page', () => {
     expect(screen.getByText(/applied in EUR/i)).toBeInTheDocument();
   });
 
+  test('the downloaded CSV template names a currency column', async () => {
+    // A price column with no unit silently assumes one currency for every
+    // seller; the template must show the currency alongside the price.
+    let captured = null;
+    globalThis.URL.createObjectURL = jest.fn((blob) => { captured = blob; return 'blob:mock'; });
+    globalThis.URL.revokeObjectURL = jest.fn();
+    api.get.mockResolvedValue({ data: { listings: [] } });
+    renderPage(<BulkListingManager />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /download template/i }));
+
+    expect(captured).toBeTruthy();
+    const text = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsText(captured);
+    });
+    expect(text.split('\n')[0]).toBe('title,description,price,currency,category,condition,size,weight,images');
+    expect(text).toMatch(/,45,USD,/);
+  });
+
   test('boosts the selected listings through the bulk endpoint', async () => {
     api.get.mockResolvedValue({ data: { listings: [sampleListing()] } });
     api.post.mockResolvedValue({ data: { boosted: 1 } });
