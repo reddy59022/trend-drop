@@ -341,9 +341,15 @@ describe('Batch Checkout: Payment + Order Creation', () => {
       const first = await createListing({ title: 'Batch Test Item Total One', price: 30, quantity: 1, weight: 1 });
       const second = await createListing({ title: 'Batch Test Item Total Two', price: 75, quantity: 1, weight: 1 });
       const pi = mockPaymentIntent('succeeded');
-      const expected = [first, second].reduce((sum, item) => {
-        return sum + calculatePaymentBreakdown(item.price, 'US', 'US', item.weight).buyer.totalPaid;
-      }, 0);
+      // Same seller + origin travels as one parcel: quote the combined weight
+      // once, then add each line's item and protection charges.
+      const groupedShipping = calculatePaymentBreakdown(
+        first.price + second.price, 'US', 'US', first.weight + second.weight,
+      ).buyer.shippingCost;
+      const expected = first.price + second.price
+        + groupedShipping
+        + calculatePaymentBreakdown(first.price, 'US', 'US', first.weight).buyer.buyerProtectionFee
+        + calculatePaymentBreakdown(second.price, 'US', 'US', second.weight).buyer.buyerProtectionFee;
 
       const response = await request(app)
         .post('/api/payments/confirm-batch')

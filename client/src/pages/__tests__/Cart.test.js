@@ -96,6 +96,30 @@ describe('Cart page', () => {
     await waitFor(() => expect(screen.getByText('$98.99')).toBeInTheDocument());
   });
 
+  test('two lines from one seller and origin show one combined shipping charge', async () => {
+    setCartStore({ cart: [
+      { listingId: 'l1', title: 'Linen Shirt', price: 20, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1', sellerName: 'Alex', sellerCountry: 'US', weight: 1 },
+      { listingId: 'l2', title: 'Wool Scarf', price: 30, currency: 'USD', quantity: 1, thumbnail: '', available: 5, sellerId: 'seller1', sellerName: 'Alex', sellerCountry: 'US', weight: 2 },
+    ] });
+    api.get.mockResolvedValue({ data: {} });
+    api.post.mockImplementation((url, body) => {
+      if (body.itemPrice === 50 && body.weightKg === 3) {
+        return Promise.resolve({ data: { buyer: { itemPrice: 50, shippingCost: 9.99, buyerProtectionFee: 2.5, totalPaid: 62.49 } } });
+      }
+      if (body.itemPrice === 20) {
+        return Promise.resolve({ data: { buyer: { itemPrice: 20, shippingCost: 5.99, buyerProtectionFee: 1, totalPaid: 26.99 } } });
+      }
+      return Promise.resolve({ data: { buyer: { itemPrice: 30, shippingCost: 7.99, buyerProtectionFee: 1.5, totalPaid: 39.49 } } });
+    });
+    renderPage(<Cart />);
+
+    expect(await screen.findByText(/Package 1/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Shipping: $9.99')).toBeInTheDocument());
+    expect(screen.queryByText('Shipping: $13.98')).not.toBeInTheDocument();
+    expect(screen.getAllByText(/Package \d+/)).toHaveLength(1);
+    expect(screen.getByText(/ships from US/)).toBeInTheDocument();
+  });
+
   test('promo apply flow calls validatePromo', async () => {
     setCartStore({ cart: [{ listingId: 'listing123', title: 'Jacket', price: 50, currency: 'USD', quantity: 1, thumbnail: '', available: 5 }] });
     api.get.mockResolvedValue({ data: {} });

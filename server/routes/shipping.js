@@ -590,6 +590,21 @@ router.post('/void/:transactionId', auth, async (req, res) => {
       });
     }
 
+    // A same-seller group shares one label. Voiding it from one line would
+    // strand the other items in the parcel, so only the last active line may
+    // release the carrier label.
+    const activeSiblings = await Transaction.countDocuments({
+      _id: { $ne: transaction._id },
+      'shipping.shipmentId': transaction.shipping.shipmentId,
+      status: { $nin: ['cancelled', 'cancelled_by_buyer', 'cancelled_by_seller', 'refunded', 'returned', 'chargeback_lost'] },
+    });
+    if (activeSiblings > 0) {
+      return res.status(409).json({
+        code: 'LABEL_SHARED_ACTIVE',
+        message: 'This label covers other items in the same parcel. Cancel or return those items first.',
+      });
+    }
+
     // Refund the platform's postage at EasyPost first. If the provider refuses,
     // keep the label live so support can retry instead of silently losing it.
     let providerRefund;

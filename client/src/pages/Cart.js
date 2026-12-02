@@ -31,6 +31,9 @@ const SHIPPING_FIELDS = [
 ];
 const shippingFieldId = (name) => `ship-${name}`;
 const shippingErrorId = (name) => `ship-${name}-error`;
+// One parcel is one seller at one ship-from origin, regardless of how many
+// listing lines are in the bag. Keep this in sync with server/utils/shippingGroups.js.
+const cartShippingGroupKey = (item) => `${item.sellerId || 'unknown'}::${String(item.shipsFrom || item.sellerCountry || 'US').toUpperCase()}`;
 
 const Cart = () => {
   const navigate = useNavigate();
@@ -516,6 +519,7 @@ const Cart = () => {
   };
 
   const [itemBreakdowns, setItemBreakdowns] = useState({});
+  const [shippingGroupQuotes, setShippingGroupQuotes] = useState({});
 
   // Keyed to the cart contents, matching the effect that calls it below, so the
   // effect still re-runs on exactly the same trigger as before.
@@ -541,11 +545,9 @@ const Cart = () => {
         try {
           const res = await api.post('/payments/breakdown', {
             itemPrice: item.price,
-            fromCountry: item.sellerCountry || 'US',
+            fromCountry: item.shipsFrom || item.sellerCountry || 'US',
             toCountry: shippingInfo.country || 'US',
-            // The API's shipping calculation is weight-based and charged once
-            // per listing line, so calculate the preview using the combined
-            // quantity weight rather than multiplying a one-unit shipment.
+            // Line protection/fee preview; shipping is quoted per parcel below.
             weightKg: (item.weight || 0.5) * normalizeQuantity(item.quantity),
           });
           breakdowns[item.listingId] = res.data;
@@ -563,6 +565,41 @@ const Cart = () => {
         }
       }
       setItemBreakdowns(breakdowns);
+
+      // Quote ONE parcel per seller + origin on the combined weight/subtotal.
+      const groups = {};
+      for (const item of cart) {
+        const key = cartShippingGroupKey(item);
+        if (!groups[key]) {
+          groups[key] = {
+            key,
+            fromCountry: item.shipsFrom || item.sellerCountry || 'US',
+            itemPrice: 0,
+            weightKg: 0,
+            freeShipping: true,
+          };
+        }
+        const qty = normalizeQuantity(item.quantity);
+        groups[key].itemPrice += (Number(item.price) || 0) * qty;
+        groups[key].weightKg += (Number(item.weight) || 0.5) * qty;
+        groups[key].freeShipping = groups[key].freeShipping && !!item.freeShipping;
+      }
+      const quotes = {};
+      await Promise.all(Object.values(groups).map(async (group) => {
+        try {
+          const res = await api.post('/payments/breakdown', {
+            itemPrice: Math.round(group.itemPrice * 100) / 100,
+            fromCountry: group.fromCountry,
+            toCountry: shippingInfo.country || 'US',
+            weightKg: Math.round(group.weightKg * 1000) / 1000,
+            freeShipping: group.freeShipping,
+          });
+          quotes[group.key] = res.data;
+        } catch (e) {
+          // Fallback is applied while rendering; the server remains authoritative.
+        }
+      }));
+      setShippingGroupQuotes(quotes);
     };
     if (cart.length > 0) {
       fetchBreakdowns();
@@ -570,14 +607,16 @@ const Cart = () => {
     }
   }, [cart, shippingInfo.country, fetchBundleDiscounts]);
 
-  // Group cart items by seller for package display
+  // Group cart items by seller + ship-from origin for package display.
   const sellerGroups = {};
   cart.forEach(item => {
-    const sellerKey = item.sellerId || 'unknown';
-    if (!sellerGroups[sellerKey]) {
-      sellerGroups[sellerKey] = {
-        sellerId: sellerKey,
+    const groupKey = cartShippingGroupKey(item);
+    if (!sellerGroups[groupKey]) {
+      sellerGroups[groupKey] = {
+        key: groupKey,
+        sellerId: item.sellerId || 'unknown',
         sellerName: item.sellerName || 'Seller',
+        origin: String(item.shipsFrom || item.sellerCountry || 'US').toUpperCase(),
         items: [],
         subtotal: 0,
         shipping: 0,
@@ -585,7 +624,7 @@ const Cart = () => {
         total: 0
       };
     }
-    const group = sellerGroups[sellerKey];
+    const group = sellerGroups[groupKey];
     const bd = itemBreakdowns[item.listingId];
     group.items.push({ ...item, breakdown: bd });
 
@@ -599,22 +638,34 @@ const Cart = () => {
     if (bd && bd.buyer) {
       const line = calculateCartDisplayLine(bd, normalizeQuantity(item.quantity));
       group.subtotal += toPreferred(line.itemPrice);
-      group.shipping += toPreferred(line.shippingCost);
       group.protection += toPreferred(line.protectionFee);
-      group.total += toPreferred(line.total);
     } else {
       // Keep a deterministic preview when the optional breakdown request is
       // unavailable (the payment endpoint remains authoritative).
       const qty = normalizeQuantity(item.quantity);
       const fallbackProtection = Math.round((Number(item.price) || 0) * 0.05 * 100) / 100;
       const fallbackLine = calculateCartDisplayLine({
-        buyer: { itemPrice: Number(item.price) || 0, shippingCost: 3.99, buyerProtectionFee: fallbackProtection },
+        buyer: { itemPrice: Number(item.price) || 0, shippingCost: 0, buyerProtectionFee: fallbackProtection },
       }, qty);
       group.subtotal += toPreferred(fallbackLine.itemPrice);
-      group.shipping += toPreferred(fallbackLine.shippingCost);
       group.protection += toPreferred(fallbackLine.protectionFee);
-      group.total += toPreferred(fallbackLine.total);
     }
+  });
+  Object.values(sellerGroups).forEach((group) => {
+    const quote = shippingGroupQuotes[group.key];
+    if (quote?.buyer) {
+      group.shipping = convertAmount(quote.buyer.shippingCost, group.items[0]?.currency || 'USD', currency || 'USD');
+    } else {
+      // One fallback charge, not one per line: use the largest line preview.
+      group.shipping = Math.max(0, ...group.items.map((item) => {
+        const qty = normalizeQuantity(item.quantity);
+        const line = item.breakdown?.buyer
+          ? calculateCartDisplayLine(item.breakdown, qty)
+          : { shippingCost: 3.99 };
+        return convertAmount(line.shippingCost, item.currency || 'USD', currency || 'USD');
+      }));
+    }
+    group.total = group.subtotal + group.shipping + group.protection;
   });
   const sellerPackages = Object.values(sellerGroups);
 
@@ -695,7 +746,7 @@ const Cart = () => {
           {/* Cart Items Grouped by Seller */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--td-space-md)' }}>
             {sellerPackages.map((pkg, pkgIndex) => (
-              <div key={pkg.sellerId || pkgIndex} className="glass-card" style={{ 
+              <div key={pkg.key || pkgIndex} className="glass-card" style={{
                 padding: 0, overflow: 'hidden',
                 animation: `fadeInUp 0.3s ease-out ${pkgIndex * 0.1}s both`
               }}>
@@ -712,6 +763,7 @@ const Cart = () => {
                     <FaTruck size={14} color="#fff" />
                     <span style={{ fontWeight: 700, color: '#fff', fontSize: 13 }}>
                       Package {pkgIndex + 1} — {pkg.sellerName}
+                      <span style={{ fontWeight: 500, opacity: 0.9 }}> · ships from {pkg.origin}</span>
                     </span>
                   </div>
                   <span style={{ fontWeight: 600, color: '#fff', fontSize: 12 }}>

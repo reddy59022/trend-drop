@@ -9,6 +9,7 @@
 const { createShippingLabel, refundShippingLabel } = require('./easypostService');
 const { countryUsesPostalCode } = require('../config/countries');
 const { refundLabelOrQueue } = require('./labelRefunds');
+const Transaction = require('../models/Transaction');
 
 const normalizeBuyerAddress = (address, fallbackName) => ({
   ...(address || {}),
@@ -72,17 +73,36 @@ const refundPurchasedLabels = async (labels = [], reason = 'purchase_failed') =>
 const purchaseBatchLabels = async ({ plans, buyerAddress, buyerName, paymentIntentId }) => {
   const purchased = [];
   const toAddress = normalizeBuyerAddress(buyerAddress, buyerName);
+  // One label per seller + ship-from group. Lines in a group share the same
+  // shipment id/tracking, but keep their own Transaction records downstream.
+  const groups = new Map();
   for (const plan of plans) {
+    const key = plan.shippingGroupKey || `${plan.seller._id}::${plan.sellerAddress?.country || plan.sellerCountry || 'US'}`;
+    if (!groups.has(key)) groups.set(key, { key, plans: [] });
+    groups.get(key).plans.push(plan);
+  }
+
+  for (const group of groups.values()) {
+    const lead = group.plans[0];
+    const weightKg = group.plans.reduce(
+      (sum, plan) => sum + (Number(plan.combinedWeight) || 0),
+      0,
+    );
+    const declaredValue = group.plans.reduce(
+      (sum, plan) => sum + Math.max(0, (plan.itemSubtotal || 0) - (plan.discountAmount || 0)),
+      0,
+    );
     try {
       const label = await createShippingLabel({
-        fromAddress: plan.sellerAddress,
+        fromAddress: lead.sellerAddress,
         toAddress,
-        weightKg: plan.combinedWeight,
-        reference: `batch:${paymentIntentId}:${plan.listing._id}`,
-        // Insure what the buyer actually paid, not the pre-discount subtotal.
-        declaredValue: Math.max(0, (plan.itemSubtotal || 0) - (plan.discountAmount || 0)),
+        weightKg,
+        reference: `batch:${paymentIntentId}:${group.key}`,
+        // Insure what the buyer actually paid for the whole parcel, not the
+        // pre-discount subtotal of one line.
+        declaredValue,
       });
-      plan.label = label;
+      for (const plan of group.plans) plan.label = label;
       purchased.push(label);
     } catch (labelError) {
       labelError.purchasedLabels = purchased;
@@ -93,8 +113,8 @@ const purchaseBatchLabels = async ({ plans, buyerAddress, buyerName, paymentInte
   // INVARIANT: an order may never be created from a label the carrier did not
   // actually issue. A provider response missing the shipment id or tracking
   // number is unusable, so refund every purchased label before failing.
-  for (const plan of plans) {
-    const label = plan.label;
+  for (const group of groups.values()) {
+    const label = group.plans[0]?.label;
     if (!label?.shipmentId || !label?.trackingNumber) {
       await refundPurchasedLabels(purchased, 'incomplete_label');
       const error = new Error('EasyPost did not return a usable shipping label; no order was created.');
@@ -130,6 +150,9 @@ const compensateFailedLabels = async (labelError) => {
  */
 const refundClosedTransactionLabel = async (transaction) => {
   if (!transaction?.shipping?.shipmentId) return;
+  if (await labelStillInUse(transaction, transaction.shipping.shipmentId)) {
+    return { requested: false, reason: 'shared_label_active' };
+  }
   try {
     const labelRefund = await refundShippingLabel(transaction.shipping.shipmentId);
     transaction.shipping = {
@@ -157,6 +180,18 @@ const TERMINAL_STATUSES = new Set([
   'refunded', 'returned', 'chargeback_lost',
 ]);
 
+// Same-seller groups share one carrier label. Closing one line must not void
+// the label while a sibling line is still in flight; the last active line owns
+// the refund so postage is recovered exactly once.
+const labelStillInUse = async (transaction, shipmentId) => {
+  if (!transaction?._id || !shipmentId) return false;
+  return (await Transaction.countDocuments({
+    _id: { $ne: transaction._id },
+    'shipping.shipmentId': shipmentId,
+    status: { $nin: [...TERMINAL_STATUSES] },
+  })) > 0;
+};
+
 /**
  * Request a carrier refund for a cancelled transaction's unused label and
  * persist the outcome. If EasyPost is unavailable the label stays marked
@@ -180,6 +215,9 @@ const refundTransactionLabel = async (transaction, { markVoided = true } = {}) =
     return { requested: false, reason: 'no_label' };
   }
   if (shipping.labelRefunded) return { requested: false, refunded: true, status: 'already_refunded' };
+  if (await labelStillInUse(transaction, shipping.shipmentId)) {
+    return { requested: false, reason: 'shared_label_active' };
+  }
   try {
     const result = await refundShippingLabel(shipping.shipmentId);
     transaction.shipping = {

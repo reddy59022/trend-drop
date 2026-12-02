@@ -68,6 +68,11 @@ const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sell
 const { sellerPlatformFeePercent } = require('../services/subscriptionEntitlements');
 const { resolveVendorSplit } = require('../services/vendorPayouts');
 const Vendor = require('../models/Vendor');
+const {
+  buildShippingGroups,
+  applyGroupShipping,
+  quoteShippingGroup,
+} = require('../utils/shippingGroups');
 
 // Flat per-sale boost fee: price × tier.feePercent / 100
 // Charged ONLY upon successful sale (never upfront)
@@ -195,7 +200,7 @@ router.get('/platform-fee', (req, res) => {
 
 router.post('/breakdown', (req, res) => {
   try {
-    const { itemPrice, fromCountry, toCountry, weightKg } = req.body;
+    const { itemPrice, fromCountry, toCountry, weightKg, freeShipping } = req.body;
     const parseMoneyInput = (field, value, fallback, max) => {
       if (value === undefined || value === null) return fallback;
       if (!isValidMoneyInput(value, max)) {
@@ -209,7 +214,10 @@ router.post('/breakdown', (req, res) => {
     const weight = parseMoneyInput('weightKg', weightKg, 0.5, 500);
     const sellerCountry = typeof fromCountry === 'string' && fromCountry.trim() ? fromCountry.trim() : 'US';
     const buyerCountry = typeof toCountry === 'string' && toCountry.trim() ? toCountry.trim() : 'US';
-    const breakdown = calculatePaymentBreakdown(price, sellerCountry, buyerCountry, weight);
+    const breakdown = calculatePaymentBreakdown(
+      price, sellerCountry, buyerCountry, weight, 1,
+      { freeShipping: freeShipping === true },
+    );
     res.json(breakdown);
   } catch (error) {
     console.error(error);
@@ -377,17 +385,41 @@ router.post('/create-intent', auth, async (req, res) => {
       const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
       const lineTotal = Math.round((itemSubtotal + shippingCostTotal + protectionTotal) * 100) / 100;
 
-      // The card is charged in USD while a listing/ledger amount is in its own
-      // currency. Authorize the USD value of the line, in integer cents, so a
-      // EUR/GBP/JPY listing is never charged at face value in dollars.
-      chargeCents += toUsdCents(lineTotal, listing.currency || 'USD');
-      totalAmount = chargeCents / 100;
       breakdowns.push(breakdown);
       itemData.push({
         listing, seller, sellerCountry, toCountry, salePrice, breakdown,
-        isNegotiated, exchangeRate, quantity: qty
+        isNegotiated, exchangeRate, quantity: qty,
+        combinedWeight, itemSubtotal, protectionTotal, shippingCostTotal, totalPaidTotal: lineTotal,
       });
     }
+
+    // One parcel per seller + ship-from origin. Quote the combined weight and
+    // put that single charge on the group's lead line; every other line keeps
+    // a zero shipping leg so the receipt sums to what the buyer authorized.
+    const shippingGroups = buildShippingGroups(itemData.map((d) => ({
+      sellerId: d.seller._id,
+      shipFrom: d.listing.shipsFrom || d.sellerCountry,
+      toCountry: d.toCountry,
+      currency: d.listing.currency || 'USD',
+      weightKg: d.combinedWeight,
+      itemSubtotal: d.itemSubtotal,
+      unitPrice: d.salePrice,
+      freeShipping: !!d.listing.shipping?.freeShipping,
+      exchangeRate: d.exchangeRate,
+      ref: d,
+    })));
+    for (const group of shippingGroups) {
+      applyGroupShipping(group, quoteShippingGroup(group));
+    }
+
+    // The card is charged in USD while a listing/ledger amount is in its own
+    // currency. Authorize the USD value of every line, in integer cents, so a
+    // EUR/GBP/JPY listing is never charged at face value in dollars.
+    chargeCents = itemData.reduce(
+      (sum, d) => sum + toUsdCents(d.totalPaidTotal, d.listing.currency || 'USD'),
+      0,
+    );
+    totalAmount = chargeCents / 100;
 
     // ===== Promo Code Application =====
     if (promoCode) {
@@ -582,6 +614,8 @@ router.post('/create-intent', auth, async (req, res) => {
         thumbnail: d.listing.images?.[0] || '',
         weight: d.listing.weight || 0.5,
         sellerCountry: d.sellerCountry,
+        shippingGroupKey: d.shippingGroupKey,
+        shippingCost: d.shippingCostTotal,
         isNegotiated: d.isNegotiated,
       })),
     });
@@ -933,6 +967,24 @@ router.post('/confirm-batch', auth, async (req, res) => {
       });
     }
 
+    // Same seller + origin = one parcel. Re-quote on the combined weight and
+    // assign the single charge to the group lead. This runs before the amount
+    // parity gate, so capture is compared with the exact grouped authorization.
+    const shippingGroups = buildShippingGroups(orderPlans.map((plan) => ({
+      sellerId: plan.seller._id,
+      shipFrom: plan.listing.shipsFrom || plan.sellerCountry,
+      toCountry: plan.toCountry,
+      currency: plan.listing.currency || 'USD',
+      weightKg: plan.combinedWeight,
+      itemSubtotal: plan.itemSubtotal,
+      unitPrice: plan.salePrice,
+      freeShipping: !!plan.listing.shipping?.freeShipping,
+      ref: plan,
+    })));
+    for (const group of shippingGroups) {
+      applyGroupShipping(group, quoteShippingGroup(group));
+    }
+
     // REVENUE INTEGRITY (round 25): binding + amount parity BEFORE any money
     // moves. Phase 1 performed no DB writes, so a rejection here is free.
     //   - buyerId: buyer A's authorization must never fulfil buyer B's order.
@@ -1112,12 +1164,37 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // the seller's earnings for each line must cover the actual EasyPost rate;
     // otherwise abort before capture and refund the labels already bought.
     try {
-      for (const plan of orderPlans) {
-        plan.math = batchLineMath(plan);
-        plan.postageFunding = requirePostageFunded({
-          labelCost: plan.label?.cost || 0,
-          buyerShipping: plan.shippingCostTotal,
-          sellerEarnings: plan.math.sellerEarningsWithBoost,
+      for (const plan of orderPlans) plan.math = batchLineMath(plan);
+      // Postage is funded by the whole parcel, not one arbitrarily chosen
+      // line: one label cost against the group's combined shipping charge and
+      // seller earnings. The uncovered subsidy is then shared across the
+      // group's lines by earnings so every Transaction carries its own share.
+      for (const group of shippingGroups) {
+        const groupPlans = group.lines.map((line) => line.ref || line);
+        const groupFunding = requirePostageFunded({
+          labelCost: groupPlans[0]?.label?.cost || 0,
+          buyerShipping: groupPlans.reduce((sum, plan) => sum + (plan.shippingCostTotal || 0), 0),
+          sellerEarnings: groupPlans.reduce((sum, plan) => sum + (plan.math.sellerEarningsWithBoost || 0), 0),
+        });
+        const subsidyCents = Math.round(groupFunding.sellerSubsidy * 100);
+        const earningsCents = groupPlans.map((plan) => Math.max(0, Math.round((plan.math.sellerEarningsWithBoost || 0) * 100)));
+        const totalEarningsCents = earningsCents.reduce((sum, cents) => sum + cents, 0) || 1;
+        let remainingSubsidy = subsidyCents;
+        groupPlans.forEach((plan, index) => {
+          const isLast = index === groupPlans.length - 1;
+          const proportional = isLast
+            ? remainingSubsidy
+            : Math.round((subsidyCents * earningsCents[index]) / totalEarningsCents);
+          const share = Math.max(0, Math.min(remainingSubsidy, earningsCents[index], proportional));
+          remainingSubsidy -= share;
+          const subsidy = share / 100;
+          plan.postageFunding = {
+            ...groupFunding,
+            labelCost: index === 0 ? groupFunding.labelCost : 0,
+            buyerShipping: plan.shippingCostTotal,
+            sellerSubsidy: subsidy,
+            sellerEarningsAfterPostage: Math.round(((plan.math.sellerEarningsWithBoost || 0) - subsidy) * 100) / 100,
+          };
         });
       }
     } catch (fundingError) {
@@ -1517,22 +1594,27 @@ router.post('/confirm-batch', auth, async (req, res) => {
     }
 
     // ========== ENTERPRISE ORDER: group all txns into one order ==========
-    // One checkout = one Order. Each seller gets their own shipment.
-    // Same-seller items are bundled into a single shipment with bundle
-    // shipping pricing (max single-item shipping, free if all free).
+    // One checkout = one Order. Each seller + ship-from origin gets one
+    // shipment/label; the same seller's lines stay separate order items.
     let createdOrder = null;
     try {
-      const sellerGroups = new Map();
+      const shipmentGroups = new Map();
       orderPlans.forEach((plan, i) => {
         const txn = createdTransactions[i];
         if (!txn) return;
-        const key = plan.seller._id.toString();
-        if (!sellerGroups.has(key)) {
-          sellerGroups.set(key, { seller: plan.seller, items: [], txns: [] });
+        const key = plan.shippingGroupKey || `${plan.seller._id}::${plan.sellerCountry || 'US'}`;
+        if (!shipmentGroups.has(key)) {
+          shipmentGroups.set(key, {
+            seller: plan.seller,
+            shipFromCountry: plan.listing.shipsFrom || plan.sellerCountry || 'US',
+            currency: plan.listing.currency || plan.breakdown.sellerCurrency || 'USD',
+            items: [],
+            txns: [],
+          });
         }
-        const g = sellerGroups.get(key);
+        const g = shipmentGroups.get(key);
         g.items.push({
-          shippingCost: plan.breakdown.buyer.shippingCost || 0,
+          shippingCost: plan.shippingCostTotal || 0,
           freeShipping: !!plan.listing.shipping?.freeShipping,
           // plan has no `toCurrency`; per-sale currency is the listing's
           // currency which is what the buyer is actually charged in.
@@ -1547,10 +1629,10 @@ router.post('/confirm-batch', auth, async (req, res) => {
       let protectionTotal = 0;
       let subtotalTotal = 0;
 
-      for (const group of sellerGroups.values()) {
-        // The payment intent charges each item's calculated shipping. The
-        // order confirmation must use that same authoritative amount rather
-        // than replacing it with a different bundle-shipping heuristic.
+      for (const group of shipmentGroups.values()) {
+        // The group's quoted shipping is authoritative; only its lead line
+        // carries the charge, so summing the group's lines yields exactly one
+        // shipping charge and never a per-item duplicate.
         const chargedShipping = group.txns.reduce(
           (sum, g) => sum + (g.plan.shippingCostTotal || 0),
           0
@@ -1562,6 +1644,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
           items: shipmentTxns,
           shippingCost: Math.round(chargedShipping * 100) / 100,
           currency: first.plan.breakdown.sellerCurrency || 'USD',
+          shipFromCountry: group.shipFromCountry,
           labelStatus: 'created',
           status: 'pending',
           carrier: first.plan.label?.carrier || '',
@@ -1601,8 +1684,11 @@ router.post('/confirm-batch', auth, async (req, res) => {
 
       // Sellers are already validated: the grouping above required a
       // NonNull plan.seller._id (`.toString()` on it is the map key), so
-      // validSellers always contains at least the grouped sellers.
-      const validSellers = [...sellerGroups.values()].map(g => g.seller._id).filter(id => id);
+      // validSellers always contains at least the grouped sellers. A seller
+      // with two origins appears once here but has two shipments above.
+      const validSellers = [...new Map(
+        [...shipmentGroups.values()].map((group) => [String(group.seller._id), group.seller._id]),
+      ).values()];
 
       createdOrder = await Order.create({
         buyer: req.user._id,

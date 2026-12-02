@@ -476,10 +476,13 @@ describe('EP.2 label failure cannot place an order or charge the buyer', () => {
   });
 
   test('a later label failure in a batch refunds labels already bought', async () => {
-    const seller = await makeUser('EP Seller 4', 'seller4');
+    const firstSeller = await makeUser('EP Seller 4', 'seller4');
+    // A second origin is a second parcel. Two lines from ONE seller now share
+    // a single label, so this failure needs two groups to exercise rollback.
+    const secondSeller = await makeUser('EP Seller 4b', 'seller4b');
     const buyer = await makeUser('EP Buyer 4', 'buyer4');
-    const first = await makeListing(seller);
-    const second = await makeListing(seller);
+    const first = await makeListing(firstSeller);
+    const second = await makeListing(secondSeller);
     const token = jwt.sign({ id: buyer._id }, SECRET, { expiresIn: '30d' });
     const intentId = `pi_ep_multi_${Date.now()}`;
     if (!global.__mockPaymentIntents) global.__mockPaymentIntents = {};

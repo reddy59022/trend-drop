@@ -85,6 +85,10 @@ const ListingCard = React.memo(({ listing }) => {
         available: availableQuantity,
         sellerId: listing.seller?._id || listing.seller,
         sellerName: listing.seller?.closetName || listing.seller?.name,
+        sellerCountry: listing.shipsFrom || 'US',
+        shipsFrom: listing.shipsFrom || 'US',
+        freeShipping: !!listing.shipping?.freeShipping,
+        weight: listing.weight || 0.5,
       });
       toast.success('Added to cart!');
     } catch (error) {

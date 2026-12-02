@@ -13,6 +13,9 @@ const mongoose = require('mongoose');
 const shipmentSchema = new mongoose.Schema({
   seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   items: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Transaction' }],
+  // One shipment is one seller + ship-from origin parcel. The country is
+  // shown to buyer/seller so two parcels from the same closet are distinct.
+  shipFromCountry: { type: String, default: 'US' },
   shippingCost: { type: Number, default: 0 },
   currency: { type: String, default: 'USD' },
   labelStatus: { type: String, enum: ['created', 'pending', 'failed'], default: 'created' },

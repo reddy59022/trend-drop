@@ -141,12 +141,16 @@ afterAll(async () => {
   await Listing.deleteMany({ _id: { $in: created } });
   await LabelRefund.deleteMany({ shipmentId: /^shp_safety_/ });
   await User.deleteMany({ _id: { $in: [seller._id, buyer._id] } });
+  await User.deleteMany({ email: /safety-seller2-/ });
   await mongoose.connection.close();
 });
 
 describe('label purchase safety', () => {
   test('LPS.1 second label failure creates no order/transaction and releases the authorization', async () => {
-    const [a, b] = await Promise.all([mkListing(), mkListing()]);
+    // Two origins mean two labels and two purchases. Two lines from one seller
+    // share ONE label now, so the second purchase needs a second seller.
+    const otherSeller = (await createUser('Safety Seller 2', `safety-seller2-${Date.now()}@test.com`)).user;
+    const [a, b] = await Promise.all([mkListing(), mkListing({ seller: otherSeller._id })]);
     const first = labelFor();
     createShippingLabel
       .mockResolvedValueOnce(first)
@@ -235,6 +239,33 @@ describe('label purchase safety', () => {
     expect(again.status).toBe(200);
     expect(again.body.alreadyCancelled).toBe(true);
     expect(refundShippingLabel.mock.calls.length).toBe(refundCalls);
+  });
+
+  test('LPS.4b a shared group label is only refunded after the last line closes', async () => {
+    const [a, b] = await Promise.all([mkListing(), mkListing()]);
+    const label = labelFor();
+    createShippingLabel.mockResolvedValue(label);
+    const pi = await createIntent([a, b]);
+    const confirmed = await confirmBatch(pi, [a, b]);
+    expect(confirmed.status).toBe(201);
+    expect(createShippingLabel).toHaveBeenCalledTimes(1);
+    const [firstId, secondId] = confirmed.body.transactions.map((txn) => txn._id);
+
+    const firstCancel = await request(app)
+      .post(`/api/orders/${firstId}/cancel`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ reason: 'one item changed mind' });
+    expect(firstCancel.status).toBe(200);
+    // The sibling still needs the parcel, so the carrier label stays live.
+    expect(refundShippingLabel).not.toHaveBeenCalled();
+
+    const secondCancel = await request(app)
+      .post(`/api/orders/${secondId}/cancel`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ reason: 'last item changed mind' });
+    expect(secondCancel.status).toBe(200);
+    expect(refundShippingLabel).toHaveBeenCalledTimes(1);
+    expect(refundShippingLabel).toHaveBeenCalledWith(label.shipmentId);
   });
 
   test('LPS.5 cancel refund provider failure leaves a pending flag the cron settles', async () => {

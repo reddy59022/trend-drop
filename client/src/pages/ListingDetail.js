@@ -315,6 +315,8 @@ const ListingDetail = () => {
         ...(negotiatedFlag != null ? { negotiatedPrice: negotiatedFlag } : {}),
         ...(latestOffer ? { offerId: latestOffer._id } : {}),
         sellerCountry: listing.shipsFrom || currentListing.shipsFrom || 'US',
+        shipsFrom: listing.shipsFrom || currentListing.shipsFrom || 'US',
+        freeShipping: !!listing.shipping?.freeShipping,
         weight: listing.weight || currentListing.weight || 0.5,
         sellerId: listing.seller?._id || listing.seller,
         sellerName: listing.seller?.name || 'Seller',

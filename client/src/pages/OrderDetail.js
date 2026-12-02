@@ -362,18 +362,18 @@ const OrderDetail = () => {
     }
   };
 
-  const downloadShippingLabel = async () => {
-    setLabelLoading('download');
+  const downloadShippingLabel = async (transactionId = primaryTransactionId) => {
+    setLabelLoading(`download:${transactionId}`);
     try {
-      const res = await api.get(`/shipping/label/${primaryTransactionId}`, { responseType: 'blob' });
+      const res = await api.get(`/shipping/label/${transactionId}`, { responseType: 'blob' });
       const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = `label-${primaryTransactionId}.pdf`;
+      link.download = `label-${transactionId}.pdf`;
       link.click();
       URL.revokeObjectURL(url);
     } catch (error) {
-      toast.error('Failed to download shipping label');
+      toast.error(error.response?.data?.message || 'Failed to download shipping label');
     } finally {
       setLabelLoading('');
     }
@@ -467,7 +467,14 @@ const OrderDetail = () => {
 
   const currentUserId = String(currentUser?._id || currentUser?.id || '');
   const isBuyer = currentUserId && String(viewOrder.buyer?._id || viewOrder.buyer) === currentUserId;
-  const isSeller = currentUserId && String(viewOrder.seller?._id || viewOrder.seller) === currentUserId;
+  const isSeller = Boolean(currentUserId) && (
+    (order.sellers || []).some((seller) => String(seller?._id || seller) === currentUserId)
+    || String(viewOrder.seller?._id || viewOrder.seller) === currentUserId
+  );
+  // A seller only sees their own parcel(s), even on a multi-seller order.
+  const visibleShipments = (order.shipments || []).filter((shipment) => (
+    !isSeller || String(shipment.seller?._id || shipment.seller) === currentUserId
+  ));
   const escrow = viewOrder.escrow || null;
   const myInsurance = insurancePolicies.filter(p => String(p.transaction?._id || p.transaction) === primaryTransactionId)[0] || null;
   const canInitiateEscrow = isBuyer && escrow?.status !== 'active' && escrow?.status !== 'disputed' &&
@@ -500,6 +507,16 @@ const OrderDetail = () => {
   };
   const timeline = buildTimeline();
   const orderNumber = order.orderNumber || (order._id ? order._id.slice(-8).toUpperCase() : '');
+  // Shipment cards are one per seller + ship-from origin. Map the shipment's
+  // transaction ids back to readable line items without treating each line as
+  // a separate parcel.
+  const itemByTransaction = new Map((order.items || []).map((item) => [
+    String(item.transaction?._id || item.transaction || ''),
+    item,
+  ]));
+  const shipmentLines = (shipment) => (shipment.items || [])
+    .map((transactionId) => itemByTransaction.get(String(transactionId)))
+    .filter(Boolean);
 
   return (
     <div className="page-container">
@@ -624,33 +641,63 @@ const OrderDetail = () => {
           </div>
 
           {/* Tracking */}
-          {viewOrder.shipping?.trackingNumber || (isConsolidated && order.shipments?.some(s => s.trackingNumber)) ? (
+          {viewOrder.shipping?.trackingNumber || (isConsolidated && visibleShipments.some(s => s.trackingNumber)) ? (
             <div className="glass-card" style={{ padding: 'var(--td-space-lg)' }}>
               <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Tracking</h3>
-              {isConsolidated && order.shipments?.filter(s => s.trackingNumber).length > 0 ? (
+              {isConsolidated && visibleShipments.filter(s => s.trackingNumber).length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  {order.shipments.filter(s => s.trackingNumber).map((s, i) => (
-                    <div key={i} style={{ fontSize: 14, padding: 8, background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)' }}>
-                      <div className="flex-between" style={{ marginBottom: 4 }}>
-                        <span style={{ color: 'var(--td-text-secondary)' }}>Package {i + 1} — Carrier</span>
-                        <span style={{ fontWeight: 600 }}>{s.carrier || 'N/A'}</span>
+                  {visibleShipments.filter(s => s.trackingNumber).map((s, i) => {
+                    const lines = shipmentLines(s);
+                    const labelTxnId = String((s.items || [])[0] || '');
+                    return (
+                      <div key={s._id || i} style={{ fontSize: 14, padding: 10, background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)' }}>
+                        <div className="flex-between" style={{ marginBottom: 4 }}>
+                          <span style={{ color: 'var(--td-text-secondary)' }}>Package {i + 1} — Carrier</span>
+                          <span style={{ fontWeight: 600 }}>{s.carrier || 'N/A'}</span>
+                        </div>
+                        <div className="flex-between" style={{ marginBottom: 4 }}>
+                          <span style={{ color: 'var(--td-text-secondary)' }}>Ships from</span>
+                          <span style={{ fontWeight: 600 }}>{s.shipFromCountry || 'US'}</span>
+                        </div>
+                        {lines.length > 0 && (
+                          <div style={{ marginBottom: 6 }}>
+                            <div style={{ color: 'var(--td-text-secondary)', marginBottom: 2 }}>Items in this parcel</div>
+                            <ul style={{ margin: 0, paddingLeft: 18 }}>
+                              {lines.map((line) => (
+                                <li key={String(line.transaction?._id || line.transaction)}>{line.title || line.listing?.title || 'Item'}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        <div className="flex-between" style={{ marginBottom: 4 }}>
+                          <span style={{ color: 'var(--td-text-secondary)' }}>Shipping</span>
+                          <span style={{ fontWeight: 600 }}>{formatPrice(s.shippingCost || 0, s.currency || viewOrder.currency || 'USD')}</span>
+                        </div>
+                        <div className="flex-between" style={{ marginBottom: 4 }}>
+                          <span style={{ color: 'var(--td-text-secondary)' }}>Tracking #</span>
+                          <span style={{ fontWeight: 600 }}>{s.trackingNumber}</span>
+                        </div>
+                        <div className="flex-between">
+                          <span style={{ color: 'var(--td-text-secondary)' }}>Status</span>
+                          <StatusBadge status={s.status} />
+                        </div>
+                        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                          {s.trackingUrl && (
+                            <a href={s.trackingUrl} target="_blank" rel="noopener noreferrer"
+                               className="btn btn-outline btn-sm">
+                              <FaTruck size={12} /> Track Package
+                            </a>
+                          )}
+                          {isSeller && labelTxnId && (
+                            <button className="btn btn-outline btn-sm" onClick={() => downloadShippingLabel(labelTxnId)}
+                              disabled={labelLoading === `download:${labelTxnId}`}>
+                              <FaDownload size={12} /> Download label
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex-between" style={{ marginBottom: 4 }}>
-                        <span style={{ color: 'var(--td-text-secondary)' }}>Tracking #</span>
-                        <span style={{ fontWeight: 600 }}>{s.trackingNumber}</span>
-                      </div>
-                      <div className="flex-between">
-                        <span style={{ color: 'var(--td-text-secondary)' }}>Status</span>
-                        <StatusBadge status={s.status} />
-                      </div>
-                      {s.trackingUrl && (
-                        <a href={s.trackingUrl} target="_blank" rel="noopener noreferrer" 
-                           className="btn btn-outline btn-sm" style={{ marginTop: 8 }}>
-                          <FaTruck size={12} /> Track Package
-                        </a>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div style={{ fontSize: 14 }}>
@@ -846,8 +893,8 @@ const OrderDetail = () => {
                     {labelLoading === 'create' ? <FaSpinner className="spinner-sm" /> : <FaTruck size={14} />} Create shipping label
                   </button>
                 ) : null}
-                <button className="btn btn-outline btn-block" onClick={downloadShippingLabel} disabled={labelLoading === 'download'}>
-                  {labelLoading === 'download' ? <FaSpinner className="spinner-sm" /> : <FaDownload size={14} />} Download label
+                <button className="btn btn-outline btn-block" onClick={() => downloadShippingLabel()} disabled={labelLoading === `download:${primaryTransactionId}`}>
+                  {labelLoading === `download:${primaryTransactionId}` ? <FaSpinner className="spinner-sm" /> : <FaDownload size={14} />} Download label
                 </button>
                 {(shippingInfo?.trackingNumber || shippingInfo?.labelUrl) && !shippingInfo?.voided ? (
                   <button className="btn btn-outline btn-block" style={{ color: 'var(--td-error)' }} onClick={voidShippingLabel} disabled={labelLoading === 'void'}>

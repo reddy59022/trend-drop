@@ -55,6 +55,8 @@ const toLocalItem = (serverItem) => {
     // name — "Package 1 — Seller" told a shopper nothing.
     sellerName: listing.seller?.closetName || listing.seller?.name,
     sellerCountry: listing.shipsFrom || 'US',
+    shipsFrom: listing.shipsFrom || 'US',
+    freeShipping: !!listing.shipping?.freeShipping,
     weight: listing.weight,
     serverSynced: true,
   };
