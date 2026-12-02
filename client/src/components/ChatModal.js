@@ -31,18 +31,24 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
     : null;
   const conversationKeyRef = useRef(conversationKey);
   conversationKeyRef.current = conversationKey;
+  // Monotonic id for conversation loads. The 3s poll and the refresh after a
+  // send overlap, and the poll's snapshot can be OLDER than the send; without
+  // this a late poll response erased the message the buyer had just written.
+  const loadSeqRef = useRef(0);
 
   const loadConversation = useCallback(async () => {
     const key = conversationKeyRef.current;
     if (!key || !userIdForThread || !listingIdForThread || !sellerIdForThread) return;
+    const requestId = ++loadSeqRef.current;
+    const isCurrent = () => conversationKeyRef.current === key && loadSeqRef.current === requestId;
     try {
       // Unified thread: ALL past/current/future messages with this person,
       // across every listing, plus every offer exchanged between us. The
       // server marks everything as read on load.
       const res = await getConversationWithUser(sellerIdForThread);
-      // A slow response for the previous chat must never paint over the one on
-      // screen now.
-      if (conversationKeyRef.current !== key) return;
+      // A slow response must never paint over a newer one: neither a reply for
+      // the previous chat nor a poll snapshot taken before the latest send.
+      if (!isCurrent()) return;
       const data = res.data || {};
       setMessages(Array.isArray(data.messages) ? data.messages : []);
       // Offers come back as an array (one per listing discussed) — surface the
@@ -56,10 +62,10 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
         offers[0] || null;
       setOffer(currentOffer);
     } catch (error) {
-      if (conversationKeyRef.current !== key) return;
+      if (!isCurrent()) return;
       setMessages([]);
     }
-    if (conversationKeyRef.current === key) setLoading(false);
+    if (isCurrent()) setLoading(false);
   }, [userIdForThread, listingIdForThread, sellerIdForThread]);
 
   useEffect(() => {
