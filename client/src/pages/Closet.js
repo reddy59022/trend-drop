@@ -15,6 +15,15 @@ const Closet = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
+  // Paging belongs to one seller's closet. Routing straight from page 3 of one
+  // closet to another seller asked for THEIR page 3, which is often empty even
+  // though the header showed items. Reset to page 1 when the closet changes.
+  const [loadedClosetId, setLoadedClosetId] = useState(id);
+  if (loadedClosetId !== id) {
+    setLoadedClosetId(id);
+    setPage(1);
+  }
+
   useEffect(() => { fetchCloset(); }, [id, sort, page]); // eslint-disable-line
 
   // Sequence guard: rapid sort/page changes fire overlapping requests; a slow
