@@ -4,6 +4,7 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const { auth, optionalAuth } = require('../middleware/auth');
 const { visibilityCountry, withCountryVisibility } = require('../utils/listingVisibility');
+const { sortByUsdPrice } = require('../utils/usdPriceSort');
 
 // GET /api/users/search - Search users
 router.get('/search', async (req, res) => {
@@ -83,11 +84,20 @@ router.get('/feed', auth, async (req, res) => {
       quantity: { $gt: 0 },
     }, await visibilityCountry(req));
 
-    const listings = await Listing.find(feedFilter)
-      .populate('seller', 'name avatar')
-      .sort(sortOption)
-      .limit(limit)
-      .skip((page - 1) * limit);
+    // Price sorts compare USD value: a €100 (=$108.70) item belongs above a
+    // $105 one whatever number is stored on each listing.
+    const listings = (sort === 'price_low' || sort === 'price_high')
+      ? await sortByUsdPrice(Listing, {
+        filter: feedFilter,
+        direction: sort === 'price_low' ? 1 : -1,
+        limit,
+        skip: (page - 1) * limit,
+      })
+      : await Listing.find(feedFilter)
+        .populate('seller', 'name avatar')
+        .sort(sortOption)
+        .limit(limit)
+        .skip((page - 1) * limit);
 
     const total = await Listing.countDocuments(feedFilter);
 
@@ -281,6 +291,13 @@ router.get('/:id/following', async (req, res) => {
 router.get('/:id/closet', async (req, res) => {
   try {
     const { sort, page = 1, limit = 20 } = req.query;
+    // Aggregations do not cast query values through the schema, so the seller
+    // id has to be an ObjectId before it reaches the price-sort pipeline.
+    const mongoose = require('mongoose');
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid user id' });
+    }
+    const sellerId = new mongoose.Types.ObjectId(String(req.params.id));
     let sortOption = { createdAt: -1 };
     if (sort === 'price_low') sortOption = { price: 1 };
     else if (sort === 'price_high') sortOption = { price: -1 };
@@ -295,18 +312,27 @@ router.get('/:id/closet', async (req, res) => {
     // The public closet must show exactly what the profile count counts:
     // active, unsold, in-stock listings. Drafts previously leaked here.
     const closetFilter = withCountryVisibility({
-      seller: req.params.id,
+      seller: sellerId,
       status: 'active',
       sold: false,
       available: true,
       quantity: { $gt: 0 },
     }, await visibilityCountry(req));
 
-    const listings = await Listing.find(closetFilter)
-      .populate('seller', 'name avatar')
-      .sort(sortOption)
-      .limit(limitNum)
-      .skip((pageNum - 1) * limitNum);
+    // Price sorts compare USD value (see utils/usdPriceSort): raw numbers mix
+    // currencies and put a €100 item below a $105 one.
+    const listings = (sort === 'price_low' || sort === 'price_high')
+      ? await sortByUsdPrice(Listing, {
+        filter: closetFilter,
+        direction: sort === 'price_low' ? 1 : -1,
+        limit: limitNum,
+        skip: (pageNum - 1) * limitNum,
+      })
+      : await Listing.find(closetFilter)
+        .populate('seller', 'name avatar')
+        .sort(sortOption)
+        .limit(limitNum)
+        .skip((pageNum - 1) * limitNum);
 
     const total = await Listing.countDocuments(closetFilter);
 

@@ -3,6 +3,7 @@ const router = express.Router();
 const { isValidObjectId, asNumber, escapeRegex } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
 const { priceRangeClauses } = require('../utils/priceFilter');
+const { paginateByUsdPrice } = require('../utils/usdPriceSort');
 const { currencies, countryCurrencyMap, toUsdAmount } = require('../config/currencies');
 
 // Platform catalog floor, denominated in USD (the platform's settlement
@@ -43,76 +44,12 @@ const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards
 // can render the boost badge (works for individual + shop-boosted items).
-// USD value of a listing price, as an aggregation expression. Rates are units
-// per USD, so a listing priced in EUR is worth price / 0.92 dollars. Used to
-// order the catalog by real price instead of by raw numbers in mixed
-// currencies (€100 sorted below $105 although it costs more).
-const usdPriceExpression = () => ({
-  $divide: [
-    { $ifNull: ['$price', 0] },
-    {
-      $switch: {
-        branches: Object.keys(currencies).map((code) => ({
-          case: { $eq: ['$currency', code] },
-          then: currencies[code].rate || 1,
-        })),
-        default: 1,
-      },
-    },
-  ],
-});
-
-// Aggregation-backed pagination for the price sorts. Mirrors utils/pagination
-// (same clamping and metadata) and keeps the list response shape: an explicit
-// projection so seller-only settings on the listing never leak.
-const LISTING_AGG_PROJECT = {
-  ...Object.fromEntries(LISTING_LIST_FIELDS.split(' ').map((field) => [field, 1])),
-  seller: 1,
-};
-
-const paginateByUsdPrice = async ({ filter, page, limit, direction }) => {
-  const total = await Listing.countDocuments(filter);
-  const totalPages = Math.ceil(total / limit);
-  const effectivePage = Math.min(page, Math.max(1, totalPages));
-  const skip = (effectivePage - 1) * limit;
-
-  const docs = await Listing.aggregate([
-    { $match: filter },
-    { $addFields: { _priceUsd: usdPriceExpression() } },
-    { $sort: { _priceUsd: direction, _id: 1 } },
-    { $skip: skip },
-    { $limit: limit },
-    {
-      $lookup: {
-        from: 'users',
-        localField: 'seller',
-        foreignField: '_id',
-        as: '_seller',
-        pipeline: [{ $project: { name: 1, avatar: 1 } }],
-      },
-    },
-    { $unwind: { path: '$_seller', preserveNullAndEmptyArrays: true } },
-    { $addFields: { seller: '$_seller' } },
-    // Inclusion-only projection: it already drops _seller/_priceUsd, and mixing
-    // inclusions with exclusions is refused by MongoDB.
-    { $project: LISTING_AGG_PROJECT },
-  ]);
-
-  return {
-    docs,
-    pagination: {
-      total,
-      totalPages,
-      currentPage: effectivePage,
-      limit,
-      hasMore: skip + docs.length < total,
-      hasNextPage: effectivePage < totalPages,
-      hasPrevPage: effectivePage > 1,
-      nextPage: effectivePage < totalPages ? effectivePage + 1 : null,
-      prevPage: effectivePage > 1 ? effectivePage - 1 : null,
-    },
-  };
-};
+// Aggregation-backed pagination for the price sorts: an explicit projection so
+// seller-only settings on the listing never leak, and ordering by USD value so
+// mixed currencies sort by what items actually cost.
+const LISTING_AGG_PROJECT = Object.fromEntries(
+  LISTING_LIST_FIELDS.split(' ').map((field) => [field, 1]),
+);
 
 const markBoosted = (doc) => {
   if (doc && typeof doc === 'object') {
@@ -219,11 +156,12 @@ router.get('/', optionalAuth, async (req, res) => {
 
     const listFilter = withCountryVisibility(query, country);
     const result = (sort === 'price_low' || sort === 'price_high')
-      ? await paginateByUsdPrice({
+      ? await paginateByUsdPrice(Listing, {
         filter: listFilter,
         page: pageNum,
         limit: limitNum,
         direction: sort === 'price_low' ? 1 : -1,
+        project: LISTING_AGG_PROJECT,
       })
       : await paginate(Listing, {
         page: pageNum,

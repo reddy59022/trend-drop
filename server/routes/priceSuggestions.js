@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
+const { sortByUsdPrice } = require('../utils/usdPriceSort');
 
 // ===================== PRICE SUGGESTION AI =====================
 // ML-based price recommendations based on market data
@@ -133,10 +134,15 @@ router.post('/similar', auth, async (req, res) => {
     if (category) searchQuery.category = category;
     if (brand) searchQuery.brand = brand;
     
-    // Text search on title
-    const listings = await Listing.find(searchQuery)
-      .sort({ price: -1 })
-      .limit(10);
+    // Ranked by USD value: sorting the raw numbers listed a ¥25000 ($167) sale
+    // above a $200 one. Seller is not populated here; callers only render the
+    // comparable item's own fields.
+    const listings = await sortByUsdPrice(Listing, {
+      filter: searchQuery,
+      direction: -1,
+      limit: 10,
+      populateSeller: false,
+    });
     
     res.json({ similar: listings });
   } catch (error) {
