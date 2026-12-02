@@ -41,6 +41,7 @@ const SellerOnboarding = () => {
       setOnboarding(res.data.onboarding);
     } catch (error) {
       console.error('Failed to fetch onboarding:', error);
+      toast.error('Could not load your onboarding');
     } finally {
       setLoading(false);
     }
@@ -52,6 +53,7 @@ const SellerOnboarding = () => {
       setTips(res.data.tips || []);
     } catch (error) {
       console.error('Failed to fetch tips:', error);
+      toast.error('Could not load seller tips');
     }
   };
 

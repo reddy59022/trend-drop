@@ -19,6 +19,8 @@ jest.mock('socket.io-client', () => {
 });
 import api from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, renderPageWithRoute, authUser, sampleListing } from '../../test-utils';
+import { deleteCollection } from '../../services/api';
+import { toast } from 'react-toastify';
 
 import Collections from '../Collections';
 
@@ -51,5 +53,16 @@ describe('Collections page', () => {
     fireEvent.change(screen.getByPlaceholderText('Collection name'), { target: { value: 'Winter' } });
     fireEvent.click(screen.getByRole('button', { name: /^Create$/ }));
     await waitFor(() => expect(api.createCollection).toHaveBeenCalledWith({ name: 'Winter', description: '' }));
+  });
+  test('a failed delete tells the user instead of silently doing nothing', async () => {
+    owner();
+    api.getSellerCollections.mockResolvedValue({ data: [{ _id: 'c1', name: 'Summer Fits', listings: [] }] });
+    api.getCollection.mockResolvedValue({ data: { listings: [] } });
+    deleteCollection.mockRejectedValue(new Error('network down'));
+    renderPageWithRoute(<Collections />, { route: '/collections/seller1', path: '/collections/:sellerId' });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Delete collection Summer Fits/i }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not delete the collection'));
   });
 });

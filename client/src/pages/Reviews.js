@@ -39,7 +39,8 @@ const Reviews = () => {
         count: Number(body.count) || 0,
         ratings: Array.isArray(body.ratings) ? body.ratings : [],
       });
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load reviews'); }
     finally { setLoading(false); }
   };
 

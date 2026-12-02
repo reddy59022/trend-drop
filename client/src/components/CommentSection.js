@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { FaPaperPlane, FaTrash, FaSpinner, FaUserCircle, FaComment } from 'react-icons/fa';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -115,7 +116,7 @@ const CommentSection = ({ listingId, comments, onCommentsUpdate }) => {
           marginBottom: 16,
         }}>
           <FaUserCircle size={24} style={{ marginRight: 8, opacity: 0.5 }} />
-          <a href="/login" style={{ color: 'var(--td-primary)', fontWeight: 600 }}>Login</a> to leave a comment
+          <Link to="/login" style={{ color: 'var(--td-primary)', fontWeight: 600 }}>Login</Link> to leave a comment
         </div>
       )}
 

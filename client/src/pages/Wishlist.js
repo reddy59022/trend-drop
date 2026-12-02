@@ -22,7 +22,8 @@ const Wishlist = () => {
     try {
       const res = await getWishlist();
       setItems(Array.isArray(res.data) ? res.data : []);
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load your wishlist'); }
     finally { setLoading(false); }
   };
 

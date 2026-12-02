@@ -98,7 +98,10 @@ const Search = () => {
       setListings(res.data.listings || res.data.docs || []);
       setPagination(res.data.pagination || { total: res.data.total, totalPages: res.data.totalPages, currentPage: Number(page) });
     } catch (error) {
-      if (seq === fetchSeqRef.current) console.error(error);
+      if (seq === fetchSeqRef.current) {
+        console.error(error);
+        toast.error('Could not load results');
+      }
     }
     if (seq === fetchSeqRef.current) setLoading(false);
   };
@@ -149,6 +152,7 @@ const Search = () => {
       toast.success('Search saved! You can find it in Saved Searches.');
     } catch (error) {
       console.error('Error saving search:', error);
+      toast.error('Could not save search');
     }
   };
 

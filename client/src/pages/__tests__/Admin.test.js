@@ -10,6 +10,7 @@ jest.mock('../../context/CartContext', () => ({ __esModule: true, useCart: () =>
 jest.mock('../../context/ConfirmContext', () => ({ __esModule: true, useConfirm: () => globalThis.__tdConfirm, ConfirmProvider: ({ children }) => <>{children}</> }));
 jest.mock('../../context/SocketContext', () => ({ __esModule: true, useSocket: () => globalThis.__tdSocket || { socket: null, connected: false }, SocketProvider: ({ children }) => <>{children}</> }));
 jest.mock('react-toastify', () => ({ toast: { success: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() } }));
+jest.mock('../../services/native', () => ({ __esModule: true, promptText: jest.fn() }));
 jest.mock('@stripe/stripe-js', () => ({ __esModule: true, loadStripe: jest.fn(() => Promise.resolve({})) }));
 jest.mock('@stripe/react-stripe-js', () => ({ __esModule: true, Elements: ({ children }) => <div>{children}</div> }));
 jest.mock('socket.io-client', () => {
@@ -24,7 +25,9 @@ import {
   getAdminListings, deleteAdminListing, getAdminReports, updateAdminReportStatus,
   getAdminTransactions, adminRefundTransaction, autoSuspendUsers, getPendingSellerVerifications, reviewSellerBadge,
   getInsuranceClaims, reviewInsuranceClaim, auditSettlements, reconcileSettlements,
+  getSellerRiskQueue, reviewSellerRisk,
 } from '../../services/api';
+import { promptText } from '../../services/native';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser } from '../../test-utils';
 import { toast } from 'react-toastify';
 
@@ -386,5 +389,31 @@ describe('admin sections are addressable', () => {
 
     expect(await screen.findByText('Dashboard')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Dashboard/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('a risk decision takes its audit note through the cross-platform prompt', async () => {
+    // window.prompt is blocked inside the mobile WebView, so the admin note is
+    // collected by services/native and must reach the review body.
+    getSellerRiskQueue.mockResolvedValue({ data: { sellers: [{ _id: 's1', name: 'Risky Seller', moderation: {} }], probationOrderLimit: 5 } });
+    reviewSellerRisk.mockResolvedValue({ data: { message: 'Seller reinstated' } });
+    promptText.mockResolvedValue({ ok: true, value: 'checked the order history' });
+
+    renderPage(<Admin />, { route: '/admin?tab=risk' });
+    fireEvent.click(await screen.findByRole('button', { name: /Reinstate/i }));
+
+    await waitFor(() => expect(reviewSellerRisk).toHaveBeenCalledWith('s1', { decision: 'reinstate', note: 'checked the order history' }));
+  });
+
+  test('cancelling the note prompt leaves the seller untouched', async () => {
+    getSellerRiskQueue.mockResolvedValue({ data: { sellers: [{ _id: 's1', name: 'Risky Seller', moderation: {} }], probationOrderLimit: 5 } });
+    promptText.mockResolvedValue({ ok: false, value: '' });
+
+    renderPage(<Admin />, { route: '/admin?tab=risk' });
+    const reinstate = await screen.findByRole('button', { name: /Reinstate/i });
+    reviewSellerRisk.mockClear();
+    fireEvent.click(reinstate);
+
+    await waitFor(() => expect(promptText).toHaveBeenCalled());
+    expect(reviewSellerRisk).not.toHaveBeenCalled();
   });
 });

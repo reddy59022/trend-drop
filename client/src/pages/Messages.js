@@ -82,7 +82,8 @@ const Messages = () => {
         return tb - ta;
       });
       setConversations(merged);
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load messages'); }
     finally { if (!silent) setLoading(false); }
   };
 

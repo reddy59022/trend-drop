@@ -43,6 +43,7 @@ const VideoShopping = () => {
       setUserListings(Array.isArray(listingsRes.data) ? listingsRes.data : (listingsRes.data?.listings || []));
     } catch (error) {
       console.error('Error fetching video data:', error);
+      toast.error('Could not load videos');
     } finally {
       setLoading(false);
     }

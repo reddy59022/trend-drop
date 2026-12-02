@@ -12,6 +12,7 @@ import {
 } from '../services/api';
 import ListingCard from '../components/ListingCard';
 import { FaStore, FaPlus, FaTrash, FaEdit, FaTimes, FaSave, FaImage } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 
 const Collections = () => {
   const { user } = useAuth();
@@ -42,6 +43,7 @@ const Collections = () => {
       }
     } catch (error) {
       console.error('Error fetching collections:', error);
+      toast.error('Could not load collections');
     } finally {
       setLoading(false);
     }
@@ -59,6 +61,7 @@ const Collections = () => {
       setCollectionListings(res.data.listings || []);
     } catch (error) {
       console.error('Error fetching collection listings:', error);
+      toast.error('Could not load the items in this collection');
       setCollectionListings([]);
     }
   };
@@ -72,6 +75,7 @@ const Collections = () => {
       fetchCollections();
     } catch (error) {
       console.error('Error creating collection:', error);
+      toast.error('Could not create the collection');
     }
   };
 
@@ -84,6 +88,7 @@ const Collections = () => {
       fetchCollections();
     } catch (error) {
       console.error('Error updating collection:', error);
+      toast.error('Could not update the collection');
     }
   };
 
@@ -101,6 +106,7 @@ const Collections = () => {
       fetchCollections();
     } catch (error) {
       console.error('Error deleting collection:', error);
+      toast.error('Could not delete the collection');
     }
   };
 
@@ -110,6 +116,7 @@ const Collections = () => {
       fetchCollectionListings(collectionId);
     } catch (error) {
       console.error('Error removing listing:', error);
+      toast.error('Could not remove the listing');
     }
   };
 

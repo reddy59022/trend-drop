@@ -60,6 +60,7 @@ const AIStylist = () => {
       }
     } catch (error) {
       console.error('Error fetching AI stylist data:', error);
+      toast.error('Could not load your stylist data');
     } finally {
       setLoading(false);
     }
@@ -79,6 +80,7 @@ const AIStylist = () => {
       setRecommendations(res.data || []);
     } catch (error) {
       console.error('Error generating recommendations:', error);
+      toast.error('Could not generate recommendations');
     }
   };
 
@@ -128,6 +130,7 @@ const AIStylist = () => {
       setOutfits(res.data || []);
     } catch (error) {
       console.error('Error fetching outfits:', error);
+      toast.error('Could not load outfits');
     }
   };
 

@@ -4,6 +4,7 @@ import api from '../services/api';
 import ListingCard from '../components/ListingCard';
 import Pagination from '../components/Pagination';
 import { FaStore, FaFilter, FaTshirt } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 
 const Closet = () => {
   const { id } = useParams();
@@ -29,7 +30,10 @@ const Closet = () => {
       setTotalPages(res.data.totalPages || 1);
       setTotal(res.data.total || res.data.listings?.length || 0);
     } catch (error) {
-      if (seq === fetchSeqRef.current) console.error(error);
+      if (seq === fetchSeqRef.current) {
+        console.error(error);
+        toast.error('Could not load this closet');
+      }
     }
     if (seq === fetchSeqRef.current) setLoading(false);
   };

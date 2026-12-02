@@ -68,6 +68,7 @@ const Subscriptions = () => {
       setSubscription(subRes.data || null);
     } catch (error) {
       console.error('Error fetching subscription data:', error);
+      toast.error('Could not load your subscription');
     } finally {
       setLoading(false);
     }

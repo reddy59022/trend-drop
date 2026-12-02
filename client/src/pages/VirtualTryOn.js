@@ -101,6 +101,7 @@ const VirtualTryOn = () => {
       setSettings(res.data);
     } catch (error) {
       console.error('Failed to fetch settings', error);
+      toast.error('Could not load your try-on settings');
     }
   };
 

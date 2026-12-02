@@ -31,7 +31,8 @@ import {
   reconcileSettlements,
 } from '../services/api';
 import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes, FaCheck, FaBan, FaTrash, FaUserShield, FaIdCard, FaFileAlt } from 'react-icons/fa';
-import { formatPrice } from '../utils/helpers';
+import { displayDate, formatPrice } from '../utils/helpers';
+import { promptText } from '../services/native';
 
 const ADMIN_TABS = ['dashboard', 'users', 'risk', 'identity', 'listings', 'reports', 'transactions', 'verifications', 'insurance', 'settlements'];
 const ADMIN_ONLY_TABS = ['risk', 'identity', 'verifications', 'insurance'];
@@ -119,6 +120,7 @@ const Admin = () => {
       }
     } catch (error) {
       console.error('Admin fetch error:', error);
+      toast.error('Could not load admin data');
     } finally {
       setLoading(false);
     }
@@ -277,7 +279,9 @@ const Admin = () => {
       danger: !reinstating,
     });
     if (!ok) return;
-    const note = window.prompt('Review note (stored in the audit trail):', '') || '';
+    const answer = await promptText({ title: 'Review note (stored in the audit trail)', confirmLabel: 'Save note' });
+    if (!answer.ok) return;
+    const note = answer.value;
     try {
       const res = await reviewSellerRisk(seller._id, { decision, note });
       toast.success(res.data.message);
@@ -297,11 +301,12 @@ const Admin = () => {
   };
 
   const handleIdentityReview = async (verification, decision) => {
-    const note = window.prompt(
-      decision === 'reject' ? 'Rejection reason (shown to the seller):' : 'Review note (stored in the audit trail):',
-      '',
-    );
-    if (note === null) return;
+    const answer = await promptText({
+      title: decision === 'reject' ? 'Rejection reason (shown to the seller)' : 'Review note (stored in the audit trail)',
+      confirmLabel: decision === 'reject' ? 'Reject' : 'Save note',
+    });
+    if (!answer.ok) return;
+    const note = answer.value;
     if (decision === 'reject' && !note.trim()) {
       toast.error('A rejection reason is required');
       return;
@@ -330,7 +335,9 @@ const Admin = () => {
       danger: decision !== 'approve',
     });
     if (!ok) return;
-    const note = window.prompt('Decision note (shown to the seller):', '') || '';
+    const answer = await promptText({ title: 'Decision note (shown to the seller)', confirmLabel: 'Save note' });
+    if (!answer.ok) return;
+    const note = answer.value;
     setReinstatementActionId(request._id);
     try {
       const res = await reviewAdminReinstatement(request._id, { decision, note });
@@ -1059,7 +1066,7 @@ const Admin = () => {
                         )}
                       </td>
                       <td style={{ padding: '12px 16px' }}>{item.seller?.moderation?.reason || item.seller?.moderation?.status || '—'}</td>
-                      <td style={{ padding: '12px 16px' }}>{new Date(item.createdAt).toLocaleDateString()}</td>
+                      <td style={{ padding: '12px 16px' }}>{displayDate(item.createdAt)}</td>
                       <td style={{ padding: '12px 16px' }}>
                         {item.status === 'pending' ? (
                           <>
@@ -1095,7 +1102,7 @@ const Admin = () => {
                             </span>
                             {item.reviewedAt && (
                               <div style={{ marginTop: 4, fontSize: 12, color: 'var(--td-text-tertiary)' }}>
-                                Decided {new Date(item.reviewedAt).toLocaleDateString()}
+                                Decided {displayDate(item.reviewedAt)}
                               </div>
                             )}
                             {item.decisionNote && (

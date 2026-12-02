@@ -39,6 +39,7 @@ const Referrals = () => {
       }
     } catch (error) {
       console.error(error);
+      toast.error('Could not load your referral code');
     }
     setLoading(false);
   };

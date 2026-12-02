@@ -42,6 +42,7 @@ const SellerAnalytics = () => {
       setRevenueData(res.data.revenue || []);
     } catch (error) {
       if (seq === revenueSeqRef.current) console.error('Failed to load revenue data:', error);
+      toast.error('Could not load revenue data');
     }
   }, [period]);
 
@@ -53,6 +54,7 @@ const SellerAnalytics = () => {
       setTopListings(res.data.topListings || []);
     } catch (error) {
       if (seq === topListingsSeqRef.current) console.error('Failed to load top listings:', error);
+      toast.error('Could not load your top listings');
     }
   }, [period]);
 

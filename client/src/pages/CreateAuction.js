@@ -71,6 +71,7 @@ const CreateAuction = () => {
         }
       } catch (err) {
         console.error('Stats error:', err);
+        toast.error('Could not load your stats');
       }
     }, 1000);
   }, []);
@@ -107,6 +108,7 @@ const CreateAuction = () => {
       toast.success('Live preview started - you can stream during the auction');
     } catch (error) {
       console.error('Error starting stream:', error);
+      toast.error('Could not start the preview stream');
       let errorMessage = 'Failed to access camera/microphone';
       
       if (error.name === 'NotAllowedError') {

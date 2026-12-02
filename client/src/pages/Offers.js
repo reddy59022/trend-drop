@@ -56,7 +56,8 @@ const Offers = () => {
       const [received, sent] = await Promise.all([api.get('/offers/received'), api.get('/offers/sent')]);
       setReceivedOffers(received.data);
       setSentOffers(sent.data);
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load offers'); }
     setLoading(false);
   };
 

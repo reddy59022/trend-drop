@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaShareAlt, FaInstagram, FaTiktok, FaPinterest, FaSnapchat, FaFacebook, FaPlus, FaSync, FaTrash, FaMobileAlt } from 'react-icons/fa';
 import api from '../services/api';
 import useDialogA11y from '../hooks/useDialogA11y';
+import { toast } from 'react-toastify';
 
 const SocialCommerce = () => {
   const { user } = useAuth();
@@ -41,6 +42,7 @@ const SocialCommerce = () => {
       setAvailablePlatforms(platformsRes.data || []);
     } catch (error) {
       console.error('Error fetching social commerce data:', error);
+      toast.error('Could not load your connected accounts');
     } finally {
       setLoading(false);
     }
@@ -59,6 +61,7 @@ const SocialCommerce = () => {
       fetchData();
     } catch (error) {
       console.error('Error connecting:', error);
+      toast.error('Could not connect the account');
     }
   };
 
@@ -68,6 +71,7 @@ const SocialCommerce = () => {
       fetchData();
     } catch (error) {
       console.error('Error syncing:', error);
+      toast.error('Could not sync the account');
     }
   };
 
@@ -84,6 +88,7 @@ const SocialCommerce = () => {
       fetchData();
     } catch (error) {
       console.error('Error disconnecting:', error);
+      toast.error('Could not disconnect the account');
     }
   };
 

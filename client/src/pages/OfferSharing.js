@@ -48,6 +48,7 @@ const OfferSharing = () => {
       setStats(res.data);
     } catch (error) {
       console.error('Error fetching stats:', error);
+      toast.error('Could not load your offer stats');
     } finally {
       setLoading(false);
     }
@@ -59,6 +60,7 @@ const OfferSharing = () => {
       setUserListings(res.data.listings || res.data.docs || []);
     } catch (error) {
       console.error('Error fetching listings:', error);
+      toast.error('Could not load your listings');
     }
   };
 

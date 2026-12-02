@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getFraudSettings, checkFraud, flagFraud } from '../services/api';
 import { FaShieldAlt, FaFlag } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 
 const RISK_COLORS = {
   low: { color: 'var(--td-success)', bg: 'rgba(34,197,94,0.1)' },
@@ -29,6 +30,7 @@ const FraudProtection = () => {
       setSettings(res.data);
     } catch (e) {
       console.error('Failed to fetch fraud settings:', e);
+      toast.error('Could not load fraud settings');
     } finally {
       setLoading(false);
     }

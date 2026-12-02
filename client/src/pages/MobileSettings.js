@@ -55,6 +55,7 @@ function MobileSettings() {
       setShippingEstimate(res.data);
     } catch (error) {
       console.error('Failed to get shipping estimate', error);
+      toast.error('Could not get the shipping estimate');
     }
   };
 

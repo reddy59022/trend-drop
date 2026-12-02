@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FaFire, FaChartLine, FaSync, FaClock, FaEye, FaRetweet, FaComment, FaHeart } from 'react-icons/fa';
 import api from '../services/api';
 import { displayDateTime } from '../utils/helpers';
+import { toast } from 'react-toastify';
 
 const Trends = () => {
   const [trends, setTrends] = useState([]);
@@ -25,6 +26,7 @@ const Trends = () => {
       setTrends(res.data || []);
     } catch (error) {
       if (seq === fetchSeqRef.current) console.error('Error fetching trends:', error);
+      toast.error('Could not load trends');
     } finally {
       if (seq === fetchSeqRef.current) setLoading(false);
     }
@@ -40,6 +42,7 @@ const Trends = () => {
       fetchTrends();
     } catch (error) {
       console.error('Error refreshing trends:', error);
+      toast.error('Could not refresh trends');
     }
   };
 

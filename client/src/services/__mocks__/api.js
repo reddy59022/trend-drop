@@ -27,6 +27,7 @@ __names.forEach((n) => { __named[n] = jest.fn(); api[n] = __named[n]; });
   'bootstrapLegalPolicyTargets', 'createLegalPolicyPack', 'submitLegalPolicyPack', 'approveLegalPolicyPack',
   'rejectLegalPolicyPack', 'publishLegalPolicyPack', 'rollbackLegalPolicyPack',
   'updateLegalPolicyTranslations', 'signOffLegalPolicyLanguage',
+  'getSellerRiskQueue', 'reviewSellerRisk', 'isSessionExpired',
 ].forEach((name) => {
   if (!api[name]) {
     __named[name] = jest.fn();

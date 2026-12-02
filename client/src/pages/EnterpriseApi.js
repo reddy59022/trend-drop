@@ -28,6 +28,7 @@ const EnterpriseApi = () => {
       await api.get('/enterprise/listings');
     } catch (error) {
       console.error('Error fetching data:', error);
+      toast.error('Could not load your API data');
     } finally {
       setLoading(false);
     }

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaCube, FaPlus, FaTrash, FaHeart, FaEye, FaHome, FaBed, FaChair, FaStore } from 'react-icons/fa';
 import api from '../services/api';
 import useDialogA11y from '../hooks/useDialogA11y';
+import { toast } from 'react-toastify';
 
 const ARShowrooms = () => {
   const { user } = useAuth();
@@ -41,6 +42,7 @@ const ARShowrooms = () => {
       }
     } catch (error) {
       console.error('Error fetching showrooms:', error);
+      toast.error('Could not load showrooms');
     } finally {
       setLoading(false);
     }
@@ -69,6 +71,7 @@ const ARShowrooms = () => {
       fetchData();
     } catch (error) {
       console.error('Error creating showroom:', error);
+      toast.error('Could not create the showroom');
     }
   };
 
@@ -85,6 +88,7 @@ const ARShowrooms = () => {
       fetchData();
     } catch (error) {
       console.error('Error deleting showroom:', error);
+      toast.error('Could not delete the showroom');
     }
   };
 
@@ -94,6 +98,7 @@ const ARShowrooms = () => {
       fetchData();
     } catch (error) {
       console.error('Error liking showroom:', error);
+      toast.error('Could not like the showroom');
     }
   };
 

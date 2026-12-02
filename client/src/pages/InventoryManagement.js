@@ -27,6 +27,7 @@ const InventoryManagement = () => {
       setInventory(res.data || []);
     } catch (error) {
       console.error('Error fetching inventory:', error);
+      toast.error('Could not load inventory');
     } finally {
       setLoading(false);
     }
@@ -82,6 +83,7 @@ const InventoryManagement = () => {
       fetchData();
     } catch (error) {
       console.error('Error setting auto reorder:', error);
+      toast.error('Could not update auto-reorder');
     }
   };
 

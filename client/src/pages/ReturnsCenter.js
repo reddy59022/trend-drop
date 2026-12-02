@@ -50,6 +50,7 @@ const ReturnsCenter = () => {
       setReturnWindowDays(elig.returnWindowDays || 3);
     } catch (error) {
       console.error(error);
+      toast.error('Could not load returns');
     }
     setLoading(false);
   };

@@ -40,6 +40,7 @@ const TrendForecast = () => {
       setAlerts(Array.isArray(alertRes.data?.categories) ? alertRes.data.categories : []);
     } catch (error) {
       console.error('Error fetching trend forecasts:', error);
+      toast.error('Could not load trend forecasts');
     } finally {
       setLoading(false);
     }
@@ -51,6 +52,7 @@ const TrendForecast = () => {
       fetchData();
     } catch (error) {
       console.error('Error generating forecast:', error);
+      toast.error('Could not generate forecast');
     }
   };
 

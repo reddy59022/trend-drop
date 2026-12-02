@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaVideo, FaCalendarAlt, FaUsers, FaTag, FaPlay, FaClock, FaChartBar, FaPlus } from 'react-icons/fa';
 import api from '../services/api';
 import useDialogA11y from '../hooks/useDialogA11y';
+import { toast } from 'react-toastify';
 
 const LiveEvents = () => {
   const { user } = useAuth();
@@ -50,6 +51,7 @@ const LiveEvents = () => {
       }
     } catch (error) {
       console.error('Error fetching live events data:', error);
+      toast.error('Could not load live events');
     } finally {
       setLoading(false);
     }
@@ -86,6 +88,7 @@ const LiveEvents = () => {
       fetchData();
     } catch (error) {
       console.error('Error creating event:', error);
+      toast.error('Could not create the event');
     }
   };
 
@@ -95,6 +98,7 @@ const LiveEvents = () => {
       fetchData();
     } catch (error) {
       console.error('Error joining event:', error);
+      toast.error('Could not join the event');
     }
   };
 

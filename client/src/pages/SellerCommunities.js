@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaUsers, FaPlus, FaTrophy, FaBullhorn, FaCrown, FaUserFriends } from 'react-icons/fa';
 import api from '../services/api';
+import { toast } from 'react-toastify';
 
 const SellerCommunities = () => {
   const { user } = useAuth();
@@ -34,6 +35,7 @@ const SellerCommunities = () => {
       setCommunities(res.data || []);
     } catch (error) {
       console.error('Error fetching communities:', error);
+      toast.error('Could not load communities');
     } finally {
       setLoading(false);
     }
@@ -47,6 +49,7 @@ const SellerCommunities = () => {
       fetchData();
     } catch (error) {
       console.error('Error creating community:', error);
+      toast.error('Could not create the community');
     }
   };
 
@@ -56,6 +59,7 @@ const SellerCommunities = () => {
       fetchData();
     } catch (error) {
       console.error('Error joining community:', error);
+      toast.error('Could not join the community');
     }
   };
 
@@ -74,6 +78,7 @@ const SellerCommunities = () => {
       setLeaderboards((prev) => ({ ...prev, [communityId]: res.data || [] }));
     } catch (error) {
       console.error('Error fetching leaderboard:', error);
+      toast.error('Could not load the leaderboard');
     }
   };
 
@@ -90,6 +95,7 @@ const SellerCommunities = () => {
       fetchData();
     } catch (error) {
       console.error('Error awarding achievement:', error);
+      toast.error('Could not award the achievement');
     }
   };
 
@@ -106,6 +112,7 @@ const SellerCommunities = () => {
       fetchData();
     } catch (error) {
       console.error('Error creating challenge:', error);
+      toast.error('Could not create the challenge');
     }
   };
 

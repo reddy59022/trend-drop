@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { FaComment, FaHeart, FaReply, FaHashtag, FaPaperPlane } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 
 const Comments = ({ listingId }) => {
   const { user } = useAuth();
@@ -20,6 +21,7 @@ const Comments = ({ listingId }) => {
       setComments(res.data.comments || []);
     } catch (error) {
       console.error('Failed to fetch comments', error);
+      toast.error('Could not load comments');
     }
   };
 
@@ -46,6 +48,7 @@ const Comments = ({ listingId }) => {
       setReplyTo(null);
     } catch (error) {
       console.error('Failed to post comment', error);
+      toast.error('Could not post your comment');
     }
     setLoading(false);
   };
@@ -56,6 +59,7 @@ const Comments = ({ listingId }) => {
       fetchComments();
     } catch (error) {
       console.error('Failed to like comment', error);
+      toast.error('Could not like the comment');
     }
   };
 

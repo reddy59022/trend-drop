@@ -23,7 +23,8 @@ const Notifications = () => {
     try {
       const res = await api.get('/notifications');
       setNotifications(Array.isArray(res.data) ? res.data : (res.data?.notifications || []));
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load notifications'); }
     setLoading(false);
   };
 

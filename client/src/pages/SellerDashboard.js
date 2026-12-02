@@ -67,7 +67,8 @@ const SellerDashboard = () => {
       fetchBundleRules();
       fetchPromos();
       fetchListings();
-    } catch (error) { console.error(error); }
+    } catch (error) { console.error(error);
+    toast.error('Could not load your dashboard'); }
     finally { setLoading(false); }
   };
 
@@ -499,9 +500,9 @@ const SellerDashboard = () => {
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)' }}>
-                    {promo.discountType === 'percentage' ? `${promo.discountValue}% off` : `$${promo.discountValue} off`}
+                    {promo.discountType === 'percentage' ? `${promo.discountValue}% off` : `${formatPrice(promo.discountValue, 'USD')} off`}
                     {promo.usageLimit > 0 && ` • Used ${promo.usageCount}/${promo.usageLimit}`}
-                    {promo.minPurchaseAmount > 0 && ` • Min $${promo.minPurchaseAmount}`}
+                    {promo.minPurchaseAmount > 0 && ` • Min ${formatPrice(promo.minPurchaseAmount, 'USD')}`}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>

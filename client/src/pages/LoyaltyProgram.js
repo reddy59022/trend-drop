@@ -30,6 +30,7 @@ const LoyaltyProgram = () => {
       setLoyalty(res.data);
     } catch (error) {
       console.error('Error fetching loyalty data:', error);
+      toast.error('Could not load your rewards');
     } finally {
       setLoading(false);
     }

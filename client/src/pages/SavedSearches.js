@@ -11,6 +11,7 @@ import {
 } from '../services/api';
 import ListingCard from '../components/ListingCard';
 import { FaSearch, FaBell, FaTrash, FaEdit, FaTimes, FaSave } from 'react-icons/fa';
+import { toast } from 'react-toastify';
 
 const SavedSearches = () => {
   const { user } = useAuth();
@@ -44,6 +45,7 @@ const SavedSearches = () => {
       }
     } catch (error) {
       console.error('Error fetching saved searches:', error);
+      toast.error('Could not load saved searches');
     } finally {
       setLoading(false);
     }
@@ -61,6 +63,7 @@ const SavedSearches = () => {
       setResults(res.data.listings || res.data.results || []);
     } catch (error) {
       console.error('Error fetching results:', error);
+      toast.error('Could not load these results');
       setResults([]);
     }
   };
@@ -79,6 +82,7 @@ const SavedSearches = () => {
       fetchSearches();
     } catch (error) {
       console.error('Error creating saved search:', error);
+      toast.error('Could not create the saved search');
     }
   };
 
@@ -94,6 +98,7 @@ const SavedSearches = () => {
       fetchSearches();
     } catch (error) {
       console.error('Error updating saved search:', error);
+      toast.error('Could not update the saved search');
     }
   };
 
@@ -111,6 +116,7 @@ const SavedSearches = () => {
       fetchSearches();
     } catch (error) {
       console.error('Error deleting saved search:', error);
+      toast.error('Could not delete the saved search');
     }
   };
 

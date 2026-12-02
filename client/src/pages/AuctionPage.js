@@ -25,6 +25,7 @@ const AuctionPage = () => {
       setAuctions(response.data.auctions || []);
     } catch (error) {
       console.error('Error fetching auctions:', error);
+      toast.error('Could not load auctions');
     } finally {
       setLoading(false);
     }

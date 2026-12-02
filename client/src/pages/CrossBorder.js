@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaGlobeAmericas, FaSave, FaBox, FaInfoCircle } from 'react-icons/fa';
 import api from '../services/api';
 import { getFeatureFlags } from '../services/features';
+import { toast } from 'react-toastify';
 
 const CrossBorder = () => {
   const { user } = useAuth();
@@ -40,6 +41,7 @@ const CrossBorder = () => {
       setAvailableCountries(countriesRes.data || []);
     } catch (error) {
       console.error('Error fetching cross-border data:', error);
+      toast.error('Could not load your international settings');
     } finally {
       setLoading(false);
     }
@@ -51,6 +53,7 @@ const CrossBorder = () => {
       fetchData();
     } catch (error) {
       console.error('Error saving settings:', error);
+      toast.error('Could not save settings');
     }
   };
 
