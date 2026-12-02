@@ -63,6 +63,13 @@ const transactionSchema = new mongoose.Schema({
     // both values lets orders, refunds, payouts, and dashboards reconcile.
     originalSubtotal: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0, min: 0 },
+    // Split of `discountAmount` by source, so a receipt can itemise
+    // "promo −€18.40" separately from a bundle saving. Both are denominated in
+    // the transaction's own currency (`discountCurrency`).
+    promoDiscount: { type: Number, default: 0, min: 0 },
+    bundleDiscount: { type: Number, default: 0, min: 0 },
+    discountCurrency: { type: String, default: '' },
+    promoCode: { type: String, default: '' },
     shippingCost: { type: Number, default: 0 },
     buyerProtectionFee: { type: Number, default: 0 },
     buyerProtectionPercent: { type: Number, default: 5 },

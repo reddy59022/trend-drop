@@ -16,6 +16,7 @@ jest.mock('@stripe/react-stripe-js', () => ({ __esModule: true, Elements: ({ chi
 import api from '../../services/api';
 import { toast } from 'react-toastify';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, renderPageWithRoute, authUser } from '../../test-utils';
+import { setPreferredCurrency } from '../../utils/helpers';
 
 import OrderDetail from '../OrderDetail';
 
@@ -95,6 +96,35 @@ describe('OrderDetail page', () => {
     api.get.mockRejectedValue(new Error('boom'));
     renderPageWithRoute(<OrderDetail />, { route: '/orders/order123', path: '/orders/:id' });
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to load order details'));
+  });
+
+  test('a cart receipt shows the stored promo discount in the order currency', async () => {
+    setPreferredCurrency('EUR');
+    const discounted = order({
+      currency: 'EUR',
+      paymentBreakdown: {
+        subtotal: 81.6,
+        originalSubtotal: 100,
+        discountAmount: 18.4,
+        promoDiscount: 18.4,
+        discountCurrency: 'EUR',
+        shippingCost: 0,
+        buyerProtectionFee: 4.08,
+        totalPaid: 85.68,
+      },
+    });
+    api.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/orders/order123') return Promise.resolve({ data: { order: discounted } });
+      if (u.includes('/shipping-insurance/my')) return Promise.resolve({ data: { policies: [] } });
+      return Promise.resolve({ data: {} });
+    });
+    renderPageWithRoute(<OrderDetail />, { route: '/orders/order123', path: '/orders/:id' });
+
+    const row = await screen.findByText('Coupon / Bundle Savings');
+    // €18.40 — never a dollar figure on a euro receipt, and never $0.
+    expect(row.parentElement.textContent).toMatch(/18[.,]40/);
+    setPreferredCurrency('USD');
   });
 });
 

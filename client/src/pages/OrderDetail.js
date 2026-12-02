@@ -247,12 +247,16 @@ const OrderDetail = () => {
   const shippingInfo = transactionShipping || viewOrder.shipping;
   const primaryStatus = transactionStatus || actionUnits[0]?.status || viewOrder.status;
 
+  // Cart receipts persist the promo/bundle saving on the payment breakdown in
+  // the transaction's own currency; older batch orders only carry an order
+  // total, so prefer those and fall back to the stored line discount.
+  const breakdownDiscount = Number(viewOrder.paymentBreakdown?.discountAmount) || 0;
   const discountTotal = Number(
     order?.totals?.discounts
       ?? viewOrder.totals?.discounts
       ?? viewOrder.paymentBreakdown?.discounts
-      ?? 0
-  );
+      ?? (breakdownDiscount > 0 ? breakdownDiscount : 0)
+  ) || 0;
 
   // ===== Escrow handlers =====
   const handleEscrowInitiate = async () => {

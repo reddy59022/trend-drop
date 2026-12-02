@@ -7,8 +7,9 @@ const Offer = require('../models/Offer');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
+const Promo = require('../models/Promo');
 const { calculatePaymentBreakdown, releaseAuthorization, issueRefund } = require('../config/payments');
-const { toUsdCents } = require('../config/currencies');
+const { convertPrice, toUsdCents } = require('../config/currencies');
 const {
   createShippingLabel,
   shippingLabelPayload,
@@ -53,7 +54,7 @@ const recordBoostFeeOwed = async (listingId, boostFee, saleQuantity = 1) => {
   );
 };
 
-const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qty, price) => {
+const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qty, price, discountAmount = 0) => {
   const salePrice = price != null ? price : listing.price;
   const combinedWeight = Math.round(((listing.weight || 0.5) * qty) * 1000) / 1000;
   const breakdown = calculatePaymentBreakdown(
@@ -67,18 +68,116 @@ const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qt
   const itemSubtotal = Math.round(salePrice * qty * 100) / 100;
   const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
   const lineTotal = Math.round((itemSubtotal + breakdown.buyer.shippingCost + protectionTotal) * 100) / 100;
-  // Fees and boost are capped by the line's own proceeds so a discount can
-  // never leave the seller owing money for a sale (see allocateLineLedger).
+
+  // Seller-funded promos/bundles lower this line's item price in the LINE'S
+  // OWN currency. Shipping and buyer protection were authorized on the listed
+  // price and stay untouched; the fee and boost are recomputed on the amount
+  // actually charged, then capped by the line's proceeds (allocateLineLedger).
+  const discount = Math.round(Math.min(Math.max(Number(discountAmount) || 0, 0), itemSubtotal) * 100) / 100;
+  const discountedSubtotal = Math.round((itemSubtotal - discount) * 100) / 100;
+  const discountedUnitPrice = qty > 0 ? Math.round((discountedSubtotal / qty) * 100) / 100 : 0;
+  const discountedBreakdown = discount > 0
+    ? calculatePaymentBreakdown(
+      discountedUnitPrice, sellerCountry, toCountry, combinedWeight, 1,
+      {
+        freeShipping: !!listing.shipping?.freeShipping,
+        platformFeePercent: breakdown.seller.platformFeePercent,
+      },
+    )
+    : breakdown;
   const ledger = allocateLineLedger({
-    discountedSubtotal: itemSubtotal,
-    platformFee: Math.round(breakdown.seller.platformFee * qty * 100) / 100,
-    boostFee: Math.round(getBoostFee(listing, salePrice) * qty * 100) / 100,
+    discountedSubtotal,
+    platformFee: Math.round(discountedBreakdown.seller.platformFee * qty * 100) / 100,
+    boostFee: Math.round(getBoostFee(listing, discountedUnitPrice) * qty * 100) / 100,
   });
   const platformTotal = ledger.platformFee;
   const boostFee = ledger.boostFee;
   const netEarnings = ledger.sellerEarnings;
   const earningsTotal = Math.round((netEarnings + boostFee) * 100) / 100;
-  return { combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal, platformTotal, earningsTotal, boostFee, netEarnings };
+  return {
+    combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal,
+    platformTotal, earningsTotal, boostFee, netEarnings,
+    discountAmount: discount,
+    discountedSubtotal,
+    discountedUnitPrice,
+    discountedBreakdown,
+  };
+};
+
+// Share a USD promo/bundle discount across the cart lines it applies to, by
+// USD value, in each line's own currency. Mirrors the confirm-batch allocator:
+// integer USD cents for the split, the remainder to the last eligible line, and
+// each share capped by the line's own remaining subtotal so a discount can
+// never exceed the money it discounts.
+const allocateCartDiscounts = (lines, metadata) => {
+  const result = new Map();
+  const entryFor = (line) => {
+    const key = String(line.listing._id);
+    if (!result.has(key)) {
+      result.set(key, {
+        promoDiscount: 0,
+        bundleDiscount: 0,
+        discountAmount: 0,
+        currency: line.currency,
+      });
+    }
+    return result.get(key);
+  };
+
+  let bundleDiscountBySeller = {};
+  try {
+    bundleDiscountBySeller = JSON.parse(metadata?.bundleDiscountBySeller || '{}') || {};
+  } catch (e) { bundleDiscountBySeller = {}; }
+
+  const promoDiscount = Math.max(0, Number(metadata?.promoDiscount) || 0);
+  const promoSellerId = metadata?.promoSellerId;
+  const sources = [];
+  if (promoDiscount > 0) {
+    sources.push({ kind: 'promo', amount: promoDiscount, sellerId: promoSellerId || null });
+  }
+  for (const [sellerId, amount] of Object.entries(bundleDiscountBySeller)) {
+    if (Number(amount) > 0) {
+      sources.push({ kind: 'bundle', amount: Number(amount), sellerId });
+    }
+  }
+
+  for (const source of sources) {
+    const candidates = lines.filter((line) => !source.sellerId
+      || String(line.listing.seller) === String(source.sellerId));
+    if (candidates.length === 0) continue;
+
+    const usdCents = candidates.map((line) => toUsdCents(line.subtotal, line.currency));
+    const totalUsdCents = usdCents.reduce((sum, cents) => sum + cents, 0);
+    if (totalUsdCents <= 0) continue;
+    const capacityUsdCents = (line, index) => Math.max(0,
+      usdCents[index] - toUsdCents(entryFor(line).discountAmount, line.currency));
+    const sourceCents = Math.round(source.amount * 100);
+    let remaining = Math.min(sourceCents, candidates.reduce(
+      (sum, line, index) => sum + capacityUsdCents(line, index), 0,
+    ));
+
+    candidates.forEach((line, index) => {
+      if (remaining <= 0) return;
+      const capacity = capacityUsdCents(line, index);
+      const shareUsdCents = index === candidates.length - 1
+        ? Math.min(remaining, capacity)
+        : Math.min(remaining, Math.round((sourceCents * usdCents[index]) / totalUsdCents), capacity);
+      if (shareUsdCents <= 0) return;
+      const entry = entryFor(line);
+      const shareLocal = Math.min(
+        convertPrice(shareUsdCents / 100, line.currency),
+        Math.max(0, Math.round((line.subtotal - entry.discountAmount) * 100) / 100),
+      );
+      if (shareLocal <= 0) return;
+      entry[source.kind === 'promo' ? 'promoDiscount' : 'bundleDiscount'] = Math.round(
+        (entry[source.kind === 'promo' ? 'promoDiscount' : 'bundleDiscount'] + shareLocal) * 100,
+      ) / 100;
+      entry.discountAmount = Math.round((entry.discountAmount + shareLocal) * 100) / 100;
+      remaining -= shareUsdCents;
+    });
+  }
+
+  return result;
 };
 
 // The only thing that may legitimately lower a cart line's charge is an
@@ -556,6 +655,63 @@ router.post('/checkout', auth, async (req, res) => {
       return res.status(400).json({ message: amountCheck.reason });
     }
 
+    // Seller-funded discounts are recorded on the receipt and taken off the
+    // seller's credit, not only off the authorization. The intent carries USD
+    // amounts (promo values are authored in USD); each line receives its share
+    // in its own currency so a euro or yen sale shows a matching discount.
+    const linePricing = cart.items
+      .map((item, index) => {
+        const planned = plannedLines[index];
+        if (!planned) return null;
+        const qty = Math.max(1, Math.floor(item.quantity || 1));
+        const price = plannedPriceByListing.has(String(planned.listing._id))
+          ? plannedPriceByListing.get(String(planned.listing._id))
+          : planned.listing.price;
+        return {
+          listing: planned.listing,
+          currency: planned.listing.currency || 'USD',
+          subtotal: Math.round(price * qty * 100) / 100,
+        };
+      })
+      .filter(Boolean);
+    const discountByListing = allocateCartDiscounts(linePricing, pi.metadata);
+    const promoDiscountTotal = [...discountByListing.values()]
+      .reduce((sum, entry) => sum + entry.promoDiscount, 0);
+
+    // Reserve the promo use exactly once, before any money moves. create-intent
+    // only advised that the code was still valid; without this claim two carts
+    // could both take the last use of a limited promo.
+    const appliedPromoId = pi.metadata?.appliedPromoId;
+    let appliedPromo = null;
+    if (promoDiscountTotal > 0 && appliedPromoId) {
+      if (!isValidObjectId(appliedPromoId)) {
+        try {
+          if (pi.status === 'succeeded') await issueRefund(pi.id);
+          else await releaseAuthorization(pi.id);
+        } catch (e) { console.error('Cart payment release failed:', e.message); }
+        return res.status(400).json({ message: 'Invalid promo code reference.' });
+      }
+      appliedPromo = await Promo.findOneAndUpdate(
+        {
+          _id: appliedPromoId,
+          isActive: true,
+          $and: [
+            { $or: [{ expiresAt: { $exists: false } }, { expiresAt: null }, { expiresAt: { $gt: new Date() } }] },
+            { $or: [{ usageLimit: 0 }, { $expr: { $lt: ['$usageCount', '$usageLimit'] } }] },
+          ],
+        },
+        { $inc: { usageCount: 1 } },
+        { new: true },
+      );
+      if (!appliedPromo) {
+        try {
+          if (pi.status === 'succeeded') await issueRefund(pi.id);
+          else await releaseAuthorization(pi.id);
+        } catch (e) { console.error('Cart payment release failed:', e.message); }
+        return res.status(400).json({ message: 'Promo code usage limit reached or is no longer valid.' });
+      }
+    }
+
     // BUY PLATFORM POSTAGE BEFORE ANY ORDER STATE. All labels are purchased
     // first so a single failure aborts the whole cart with no partial orders.
     // Preflight every seller's ship-from address BEFORE buying anything: an
@@ -651,8 +807,17 @@ router.post('/checkout', auth, async (req, res) => {
         ? plannedPriceByListing.get(String(listing._id))
         : listing.price;
 
-      const { combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal, platformTotal, earningsTotal, boostFee, netEarnings } =
-        computeCartLineFinancials(listing, seller, sellerCountry, toCountry, qty, salePrice);
+      const lineDiscount = discountByListing.get(String(listing._id)) || {
+        promoDiscount: 0, bundleDiscount: 0, discountAmount: 0,
+        currency: listing.currency || 'USD',
+      };
+      const {
+        combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal,
+        platformTotal, earningsTotal, boostFee, netEarnings,
+        discountAmount, discountedSubtotal, discountedBreakdown,
+      } = computeCartLineFinancials(
+        listing, seller, sellerCountry, toCountry, qty, salePrice, lineDiscount.discountAmount,
+      );
 
       const label = labelByListing.get(String(listing._id));
       if (!label) {
@@ -692,15 +857,24 @@ router.post('/checkout', auth, async (req, res) => {
         quantity: qty,
         itemPrice: itemSubtotal,
         currency: listing.currency || 'USD',
+        promoId: appliedPromo?._id || null,
         paymentBreakdown: {
-          subtotal: itemSubtotal,
+          subtotal: discountedSubtotal,
+          originalSubtotal: itemSubtotal,
+          discountAmount,
+          promoDiscount: lineDiscount.promoDiscount,
+          bundleDiscount: lineDiscount.bundleDiscount,
+          // The discount is denominated in the line's own currency.
+          discountCurrency: listing.currency || 'USD',
+          promoCode: appliedPromo?.code || '',
           shippingCost: breakdown.buyer.shippingCost,
           buyerProtectionFee: protectionTotal,
           buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
           tax: 0,
-          totalPaid: lineTotal,
+          totalPaid: Math.round((lineTotal - discountAmount) * 100) / 100,
+          cashPaid: Math.round((lineTotal - discountAmount) * 100) / 100,
           platformFee: platformTotal,
-          platformFeePercent: breakdown.seller.platformFeePercent,
+          platformFeePercent: discountedBreakdown.seller.platformFeePercent,
           shippingPayout: 0,
           labelCost: postageFunding.labelCost,
           sellerPostageSubsidy: postageFunding.sellerSubsidy,
