@@ -299,7 +299,7 @@ function App() {
                 <Route path="/auctions/create" element={<ProtectedRoute><CreateAuctionPage /></ProtectedRoute>} />
                 <Route path="/auctions/:id" element={<ProtectedRoute><AuctionDetail /></ProtectedRoute>} />
                 <Route path="/seller-badges" element={<ProtectedRoute><SellerBadgesPage /></ProtectedRoute>} />
-                <Route path="/fraud-protection" element={<ProtectedRoute><FraudProtectionPage /></ProtectedRoute>} />
+                <Route path="/fraud-protection" element={<ProtectedRoute requiredRole="admin"><FraudProtectionPage /></ProtectedRoute>} />
 
                 {/* Admin-only routes */}
                 <Route path="/admin" element={<ProtectedRoute requiredRole="admin"><AdminPage /></ProtectedRoute>} />

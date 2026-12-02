@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
+const { adminAuth } = require('../middleware/admin');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
@@ -98,7 +99,10 @@ router.post('/check', auth, async (req, res) => {
 
 // ===================== GET RISK SETTINGS =====================
 // GET /api/fraud/settings - Get platform risk settings
-router.get('/settings', (req, res) => {
+// Admin-only: these thresholds are the fraud model's trigger points (velocity,
+// manual review, decline) and naming the high-risk countries tells an attacker
+// exactly what to stay under. The only consumer is the admin console.
+router.get('/settings', auth, adminAuth, (req, res) => {
   res.json({
     highValueThreshold: 500, // USD
     velocityThreshold: 5, // transactions per hour
