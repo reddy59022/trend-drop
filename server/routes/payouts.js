@@ -588,6 +588,11 @@ router.get('/balance', auth, async (req, res) => {
       totalCommissionPaid: round2(totalCommissionPaid),
       commissionRate: commissionPercent / 100,
       commissionPercent,
+      // The amounts above are normalised to USD for cross-currency reporting.
+      // Say so explicitly, and name the seller's own ledger currency, so an
+      // Australian (AUD) seller never sees a dollar figure labelled A$.
+      currency: 'USD',
+      accountCurrency: sellerDoc?.balance?.currency || 'USD',
     });
   } catch (error) {
     console.error(error);

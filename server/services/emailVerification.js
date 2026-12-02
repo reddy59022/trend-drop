@@ -5,6 +5,7 @@ const { CURRENT_VERSIONS } = require('../config/legal');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
 const { applyReferralCode } = require('./referrals');
+const { getCurrencyForCountry } = require('../config/marketplace');
 
 class VerificationError extends Error {
   constructor(status, message) {
@@ -24,12 +25,20 @@ class VerificationError extends Error {
 async function createUserFromPending(pending, token) {
   let user;
   try {
+    // The account's money is denominated in its own market's currency. Without
+    // this every signup kept the USD model default: an Australian member was
+    // shown and credited US dollars, and a euro member's balance was labelled
+    // USD while prices rendered in euros.
+    const accountCountry = pending.country || 'US';
+    const accountCurrency = getCurrencyForCountry(accountCountry);
     user = await User.create({
       name: pending.name,
       email: pending.email,
       password: pending.password,
       avatar: pending.avatar,
-      country: pending.country || 'US',
+      country: accountCountry,
+      currency: accountCurrency,
+      balance: { currency: accountCurrency },
       legalConsent: {
         ...(pending.legalConsent || {}),
         termsVersion: pending.legalConsent?.termsVersion || CURRENT_VERSIONS.terms,
