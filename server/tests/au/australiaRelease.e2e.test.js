@@ -30,6 +30,7 @@ const Transaction = require('../../models/Transaction');
 const LoyaltyProgram = require('../../models/LoyaltyProgram');
 const Auction = require('../../models/Auction');
 const { sellerReadyFields } = require('../support/sellerReady');
+const { bidWithAuthorization } = require('../support/auctionAuth');
 const { CURRENT_VERSIONS } = require('../../config/legal');
 const { calculateTax } = require('../../config/tax');
 const { toUsdAmount, convertPrice } = require('../../config/currencies');
@@ -298,8 +299,7 @@ describe('Australia release: buyer features', () => {
     expect(auctionRes.status).toBe(201);
 
     const auction = auctionRes.body.auction || auctionRes.body;
-    const bid = await authed(request(app).post(`/api/auctions/${auction._id}/bids`), state.buyerToken)
-      .send({ amount: 320 });
+    const bid = await bidWithAuthorization(state.buyerToken, auction._id, 320, SYDNEY);
     expect(bid.status).toBe(200);
     expect(Number(bid.body.currentBid ?? bid.body.auction?.currentBid)).toBe(320);
 

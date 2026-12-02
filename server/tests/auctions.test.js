@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
 const jwt = require('jsonwebtoken');
+const { authorizeAuctionBid, bidWithAuthorization } = require('./support/auctionAuth');
 
 let sellerToken;
 let buyerToken;
@@ -211,10 +212,7 @@ describe('Auction/Bidding System', () => {
       });
       auctionId = auction._id;
 
-      const res = await request(app)
-        .post(`/api/auctions/${auctionId}/bids`)
-        .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ amount: 150 });
+      const res = await bidWithAuthorization(buyerToken, auctionId, 150);
 
       expect(res.statusCode).toBe(200);
       expect(res.body.auction.currentBid).toBe(150);
@@ -312,9 +310,15 @@ describe('Auction/Bidding System', () => {
 
       const otherBuyer = await createUser(`other_buyer_auction_${Date.now()}@example.com`);
       const otherToken = jwt.sign({ id: otherBuyer._id }, process.env.JWT_SECRET || 'fallback_secret_change_me', { expiresIn: '1h' });
+      const buyerAuth = await authorizeAuctionBid(buyerToken, auctionId, 150);
+      const otherAuth = await authorizeAuctionBid(otherToken, auctionId, 200);
+      expect(buyerAuth.statusCode).toBe(200);
+      expect(otherAuth.statusCode).toBe(200);
       const [first, second] = await Promise.all([
-        request(app).post(`/api/auctions/${auctionId}/bids`).set('Authorization', `Bearer ${buyerToken}`).send({ amount: 150 }),
-        request(app).post(`/api/auctions/${auctionId}/bids`).set('Authorization', `Bearer ${otherToken}`).send({ amount: 200 }),
+        request(app).post(`/api/auctions/${auctionId}/bids`).set('Authorization', `Bearer ${buyerToken}`)
+          .send({ amount: 150, paymentIntentId: buyerAuth.body.paymentIntentId, consent: true, shippingAddress: buyerAuth.body.shippingAddress }),
+        request(app).post(`/api/auctions/${auctionId}/bids`).set('Authorization', `Bearer ${otherToken}`)
+          .send({ amount: 200, paymentIntentId: otherAuth.body.paymentIntentId, consent: true, shippingAddress: otherAuth.body.shippingAddress }),
       ]);
 
       expect([first.statusCode, second.statusCode].every(status => [200, 409].includes(status))).toBe(true);
@@ -360,10 +364,7 @@ describe('Auction/Bidding System', () => {
         },
       });
 
-      const res = await request(app)
-        .post(`/api/auctions/${auctionId}/bids`)
-        .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ amount: 150 });
+      const res = await bidWithAuthorization(buyerToken, auctionId, 150);
 
       expect(res.statusCode).toBe(200);
       expect(res.body.auction.currentBid).toBe(150);

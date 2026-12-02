@@ -486,6 +486,16 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
     const role = req.orderRole;
     const { reason, evidence } = req.body;
 
+    // A won auction is a binding sale. The winner's card hold is captured when
+    // the gavel falls and the order exists before the buyer can cancel, so
+    // auction orders are never cancellable through the normal lifecycle.
+    if (txn0.auction) {
+      return res.status(400).json({
+        code: 'AUCTION_ORDER_NON_CANCELLABLE',
+        message: 'This order was won at auction and cannot be cancelled. Auction bids and wins are binding.',
+      });
+    }
+
     const cancelState = role === 'buyer' ? orderStates.CANCELLED_BY_BUYER : orderStates.CANCELLED_BY_SELLER;
 
     // Pre-shipment eligible states per role (mirrors the state machine):

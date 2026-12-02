@@ -30,6 +30,7 @@ const { getTracker, mapTrackerStatus, isMockMode } = require('../services/easypo
 const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { syncOutboundTracking } = require('../services/outboundTrackingSync');
 const { retryQueuedLabelRefunds } = require('../services/labelRefunds');
+const { finalizeAuction } = require('../services/auctionSettlement');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 const { reverseBoostFeeOwed, markPayoutRefunded } = require('../routes/orderLifecycle');
 const { auditOrphanNotifications } = require('../utils/notificationAudit');
@@ -1017,6 +1018,44 @@ async function closeAuctions() {
 }
 
 // ──────────────────────────────────────────────
+// JOB 7b: Settle Closed Auctions (Every minute)
+// ──────────────────────────────────────────────
+// Closing is not settling: a closed auction still needs a winner, the locked
+// listing, the winner's order and the automatic card capture. The seller/admin
+// close endpoint does this, but an auction must not stay unpaid just because
+// nobody pressed the button — the bid was binding and the card was authorized
+// before the bid. This job runs the same settlement service as the endpoint.
+async function settleClosedAuctions() {
+  try {
+    const candidates = await Auction.find({
+      status: 'closed',
+      closeFinalized: false,
+      endTime: { $lte: new Date() },
+    }).select('_id').limit(50);
+
+    let settled = 0;
+    for (const candidate of candidates) {
+      try {
+        await finalizeAuction(candidate._id);
+        settled += 1;
+      } catch (error) {
+        // A lease conflict is retried on the next tick; real failures leave
+        // closeFinalized false and are retried too.
+        if (error.status !== 409) {
+          console.error(`[CRON] Auction ${candidate._id} settlement failed:`, error.message);
+        }
+      }
+    }
+    if (settled > 0) {
+      console.log(`[CRON] Settled ${settled} closed auctions`);
+    }
+    return settled;
+  } catch (error) {
+    console.error('[CRON] Error settling closed auctions:', error.message);
+  }
+}
+
+// ──────────────────────────────────────────────
 // JOB 8: Auto-Expire Offers (Every 30 minutes)
 // ──────────────────────────────────────────────
 // Pending/countered offers with expiresAt < now get status = 'expired'
@@ -1505,6 +1544,13 @@ function initCronJobs() {
   cron.schedule('* * * * *', () => {
     closeAuctions();
   });
+
+  // Job 7b: Settle closed auctions every minute — picks the winner, creates the
+  // paid order and captures the authorized card automatically.
+  cron.schedule('* * * * *', () => {
+    settleClosedAuctions();
+  });
+  console.log('[CRON] Auction auto-settlement scheduled (every minute)');
   console.log('[CRON] Auction auto-close scheduled (every minute)');
 
   // Job 8: Auto-expire offers every 30 minutes
@@ -1562,6 +1608,7 @@ module.exports = {
   cleanExpiredTokens,
   activateAuctions,
   closeAuctions,
+  settleClosedAuctions,
   expireOffers,
   expireShopBoosts,
   auditNotificationIntegrity,

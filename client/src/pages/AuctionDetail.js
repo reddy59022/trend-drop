@@ -32,6 +32,10 @@ const AuctionDetail = () => {
   const [stripePromise, setStripePromise] = useState(null);
   const stripePromiseRef = useRef(null);
   const [showBidModal, setShowBidModal] = useState(false);
+  const [bidStep, setBidStep] = useState('consent');
+  const [bidConsent, setBidConsent] = useState(false);
+  const [bidQuote, setBidQuote] = useState(null);
+  const [bidBusy, setBidBusy] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [localStream, setLocalStream] = useState(null);
   const [streamError, setStreamError] = useState(null);
@@ -112,23 +116,103 @@ const AuctionDetail = () => {
   }, []);
 
 
+  const ensureStripe = async () => {
+    if (stripePromiseRef.current) return stripePromiseRef.current;
+    const res = await api.get('/payments/publishable-key');
+    if (!res.data.configured || !String(res.data.publishableKey || '').startsWith('pk_')) {
+      throw new Error('Card payments are not configured');
+    }
+    const promise = loadStripe(res.data.publishableKey);
+    stripePromiseRef.current = promise;
+    setStripePromise(promise);
+    return promise;
+  };
+
   const openAuctionPayment = async () => {
     setShowPayModal(true);
-    if (stripePromiseRef.current) return;
     try {
-      const res = await api.get('/payments/publishable-key');
-      if (res.data.configured && String(res.data.publishableKey || '').startsWith('pk_')) {
-        const promise = loadStripe(res.data.publishableKey);
-        stripePromiseRef.current = promise;
-        setStripePromise(promise);
-      } else {
-        toast.error('Card payments are not configured');
-        setShowPayModal(false);
-      }
+      await ensureStripe();
     } catch (error) {
       console.error('Stripe init error:', error);
       toast.error('Could not start payment');
       setShowPayModal(false);
+    }
+  };
+
+  const openBidModal = () => {
+    setBidStep('consent');
+    setBidConsent(false);
+    setBidQuote(null);
+    setShowBidModal(true);
+  };
+
+  const closeBidModal = () => {
+    setShowBidModal(false);
+    setBidStep('consent');
+    setBidConsent(false);
+    setBidQuote(null);
+  };
+
+  // Step 1 -> 2: quote the full win total and create a card hold for it. The
+  // hold is created only after the bidder has read and accepted the binding
+  // bid terms.
+  const prepareBidAuthorization = async () => {
+    if (!user) { navigate('/login'); return; }
+    const amount = parseFloat(bidAmount);
+    if (!amount || amount < effectiveMinBid) {
+      toast.error(`Minimum bid is ${formatPriceRaw(effectiveMinBid, auction.currency || 'USD')}`);
+      return;
+    }
+    if (!(user?.shippingAddress?.street1 || user?.shippingAddress?.street) || !user?.shippingAddress?.country) {
+      toast.error('Add your delivery address in Settings before bidding.');
+      return;
+    }
+    setBidBusy(true);
+    try {
+      await ensureStripe();
+      const res = await api.post(`/auctions/${id}/bid-intent`, {
+        amount,
+        currency: auction.currency || 'USD',
+        shippingAddress: user.shippingAddress,
+      });
+      setBidQuote(res.data);
+      setBidStep('card');
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || 'Could not authorize this bid');
+    } finally {
+      setBidBusy(false);
+    }
+  };
+
+  // Step 2: confirm the card against the hold, then submit the binding bid with
+  // the authorization id. If the bid loses the race, the server refuses it and
+  // the hold is released; the bidder is asked to try the new minimum.
+  const submitAuthorizedBid = async (paymentMethod) => {
+    if (!bidQuote) return false;
+    try {
+      const stripe = await ensureStripe();
+      const { error, paymentIntent } = await stripe.confirmCardPayment(bidQuote.clientSecret, {
+        payment_method: paymentMethod.id,
+      });
+      if (error) {
+        toast.error(error.message);
+        return false;
+      }
+      const res = await api.post(`/auctions/${id}/bids`, {
+        amount: bidQuote.breakdown.itemAmount,
+        currency: bidQuote.currency,
+        paymentIntentId: paymentIntent.id,
+        consent: true,
+        shippingAddress: bidQuote.shippingAddress,
+      });
+      setAuction(res.data.auction);
+      setBidAmount('');
+      closeBidModal();
+      toast.success('Bid placed. If you win, your authorized card is charged automatically.');
+      return true;
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to place bid');
+      return false;
     }
   };
 
@@ -465,30 +549,6 @@ const AuctionDetail = () => {
   };
 
   // ============ BID PLACEMENT ============
-  const handleBid = async () => {
-    if (!user) {
-      navigate('/login');
-      return;
-    }
-    
-    const amount = parseFloat(bidAmount);
-    if (!amount || amount < effectiveMinBid) {
-      toast.error(`Minimum bid is ${formatPriceRaw(effectiveMinBid, auction.currency || 'USD')}`);
-      return;
-    }
-    
-    try {
-      const res = await api.post(`/auctions/${id}/bids`, { amount });
-      setAuction(res.data.auction);
-      setPendingPayment(res.data.pendingPayment || null);
-      setBidAmount('');
-      setShowBidModal(false);
-      toast.success('Bid placed successfully!');
-    } catch (error) {
-      console.error('Error placing bid:', error);
-      toast.error(error.response?.data?.message || 'Failed to place bid');
-    }
-  };
 
   // ============ STOP STREAM ============
   const handleStopStream = async () => {
@@ -712,10 +772,19 @@ const AuctionDetail = () => {
                 <FaTrophy style={{ color: 'var(--td-primary)' }} />
                 <strong>You won this auction</strong>
               </div>
-              <p>Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)} to complete your order and let the seller ship it.</p>
-              <button className="btn btn-primary" onClick={openAuctionPayment}>
-                Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)}
-              </button>
+              {pendingPayment.paid ? (
+                <p style={{ margin: 0 }}>
+                  <FaCheckCircle style={{ color: 'var(--td-success)', marginRight: 6 }} />
+                  Your authorized card was charged {formatPrice(pendingPayment.amount, pendingPayment.currency)} including shipping. Your order is confirmed and cannot be cancelled.
+                </p>
+              ) : (
+                <>
+                  <p>Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)} to complete your order and let the seller ship it.</p>
+                  <button className="btn btn-primary" onClick={openAuctionPayment}>
+                    Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)}
+                  </button>
+                </>
+              )}
             </div>
           )}
 
@@ -754,7 +823,7 @@ const AuctionDetail = () => {
                   style={{ flex: 1, maxWidth: 200, fontSize: 18 }}
                 />
                 <button 
-                  onClick={() => setShowBidModal(true)}
+                  onClick={openBidModal}
                   className="btn btn-primary"
                   style={{ padding: '14px 28px', fontSize: 16 }}
                   disabled={!bidAmount || parseFloat(bidAmount) < effectiveMinBid}
@@ -845,16 +914,76 @@ const AuctionDetail = () => {
 
       {/* Bid Confirmation Modal */}
       {showBidModal && (
-        <div className="modal-overlay" onClick={() => setShowBidModal(false)}>
-          <div {...dialogProps} className="modal-content glass-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400, padding: 'var(--td-space-xl)', outline: 'none' }}>
-            <h3 id="auction-bid-confirm-title" style={{ marginBottom: 'var(--td-space-md)' }}>Confirm Bid</h3>
-            <p style={{ marginBottom: 'var(--td-space-lg)' }}>
-              Place bid of <strong>{formatPriceRaw(parseFloat(bidAmount), auction.currency || 'USD')}</strong>?
-            </p>
-            <div style={{ display: 'flex', gap: 'var(--td-space-md)', justifyContent: 'flex-end' }}>
-              <button className="btn btn-outline" onClick={() => setShowBidModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={handleBid}>Confirm Bid</button>
-            </div>
+        <div className="modal-overlay" onClick={closeBidModal}>
+          <div {...dialogProps} className="modal-content glass-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460, padding: 'var(--td-space-xl)', outline: 'none' }}>
+            <h3 id="auction-bid-confirm-title" style={{ marginBottom: 'var(--td-space-md)' }}>
+              {bidStep === 'consent' ? 'Before you bid' : 'Authorize your card'}
+            </h3>
+
+            {bidStep === 'consent' ? (
+              <>
+                <p style={{ marginBottom: 12 }}>
+                  You are placing a bid of <strong>{formatPriceRaw(parseFloat(bidAmount) || 0, auction.currency || 'USD')}</strong>.
+                </p>
+                <ul style={{ margin: '0 0 14px 18px', padding: 0, color: 'var(--td-text-secondary)', fontSize: 14, lineHeight: 1.6 }}>
+                  <li><strong>Bids are binding.</strong> You cannot retract or cancel a bid.</li>
+                  <li>Your card is authorized now for the bid plus <strong>shipping</strong> and the buyer-protection fee shown next.</li>
+                  <li>If you win, that card is <strong>charged automatically</strong> when the auction ends and the order is placed for you. A won auction cannot be cancelled.</li>
+                  <li>The seller pays the platform fee; shipping is bought by the platform and added to your total.</li>
+                </ul>
+                <p style={{ fontSize: 13, color: 'var(--td-text-tertiary)', marginBottom: 14 }}>
+                  Delivery address: {user?.shippingAddress?.street1 || user?.shippingAddress?.street}, {user?.shippingAddress?.city} {user?.shippingAddress?.postalCode || user?.shippingAddress?.zip}, {user?.shippingAddress?.country}
+                  {!(user?.shippingAddress?.street1 || user?.shippingAddress?.street) && <> — add one in <Link to="/settings?tab=shipping">Settings</Link> first.</>}
+                </p>
+                <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, marginBottom: 18, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={bidConsent}
+                    onChange={(e) => setBidConsent(e.target.checked)}
+                    style={{ marginTop: 3 }}
+                    aria-label="I understand bids are binding and my card will be charged if I win"
+                  />
+                  <span>I understand this bid is binding, my card will be authorized for the full total, and a won auction is charged automatically and cannot be cancelled.</span>
+                </label>
+                <div style={{ display: 'flex', gap: 'var(--td-space-md)', justifyContent: 'flex-end' }}>
+                  <button className="btn btn-outline" onClick={closeBidModal}>Cancel</button>
+                  <button className="btn btn-primary" onClick={prepareBidAuthorization} disabled={!bidConsent || bidBusy || !(user?.shippingAddress?.street1 || user?.shippingAddress?.street) || !user?.shippingAddress?.country}>
+                    {bidBusy ? 'Preparing…' : 'Continue to card'}
+                  </button>
+                </div>
+              </>
+            ) : bidQuote && (
+              <>
+                <div style={{ background: 'var(--td-surface-2)', borderRadius: 'var(--td-radius-sm)', padding: 12, marginBottom: 14, fontSize: 14 }}>
+                  <div className="flex-between"><span>Bid</span><strong>{formatPrice(bidQuote.breakdown.itemAmount, bidQuote.currency)}</strong></div>
+                  <div className="flex-between"><span>Shipping (label)</span><strong>{formatPrice(bidQuote.breakdown.shippingCost, bidQuote.currency)}</strong></div>
+                  <div className="flex-between"><span>Buyer protection</span><strong>{formatPrice(bidQuote.breakdown.buyerProtectionFee, bidQuote.currency)}</strong></div>
+                  <div className="flex-between" style={{ borderTop: '1px solid var(--td-border)', marginTop: 8, paddingTop: 8 }}>
+                    <span>Authorized total</span><strong>{formatPrice(bidQuote.breakdown.totalPaid, bidQuote.currency)}</strong>
+                  </div>
+                  <p style={{ margin: '8px 0 0', fontSize: 12, color: 'var(--td-text-tertiary)' }}>
+                    Held on your card now, not charged. If you win it is captured automatically.
+                  </p>
+                </div>
+                {stripePromise ? (
+                  <Elements stripe={stripePromise}>
+                    <StripeCheckoutForm
+                      amount={bidQuote.breakdown.totalPaid}
+                      currency={bidQuote.currency}
+                      totalAmount={formatPrice(bidQuote.breakdown.totalPaid, bidQuote.currency)}
+                      buttonText={`Authorize ${formatPrice(bidQuote.breakdown.totalPaid, bidQuote.currency)} & Bid`}
+                      shippingInfo={bidQuote.shippingAddress}
+                      onSuccess={submitAuthorizedBid}
+                      successTitle="Card authorized"
+                      successMessage="Your bid is placed. If you win, this card is charged automatically for the amount shown."
+                    />
+                  </Elements>
+                ) : (
+                  <p role="status">Loading secure payment…</p>
+                )}
+                <button className="btn btn-ghost" style={{ marginTop: 10 }} onClick={() => setBidStep('consent')}>Back</button>
+              </>
+            )}
           </div>
         </div>
       )}

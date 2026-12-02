@@ -46,10 +46,16 @@ const capture = (paymentIntentId, amountToCapture = null) => {
       throw err;
     }
     const capturedAmount = Math.round(amountToCapture);
-    if (stored) stored.amount_captured = capturedAmount;
+    if (stored) {
+      stored.amount_captured = capturedAmount;
+      stored.status = 'succeeded';
+    }
     return { id: paymentIntentId, status: 'succeeded', amount: capturedAmount };
   }
-  if (stored) stored.amount_captured = Number(stored.amount) || 0;
+  if (stored) {
+    stored.amount_captured = Number(stored.amount) || 0;
+    stored.status = 'succeeded';
+  }
   return { id: paymentIntentId, status: 'succeeded' };
 };
 

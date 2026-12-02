@@ -119,7 +119,7 @@ const useCardTheme = () => {
   return contextTheme || domTheme;
 };
 
-const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError, buttonText, items, shippingInfo, validateBeforeSubmit }) => {
+const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError, buttonText, items, shippingInfo, validateBeforeSubmit, successTitle, successMessage }) => {
   const stripe = useStripe();
   const elements = useElements();
   const [processing, setProcessing] = useState(false);
@@ -224,9 +224,9 @@ const StripeCheckoutForm = ({ amount, currency, totalAmount, onSuccess, onError,
         }}>
           <FaCheckCircle size={32} color="var(--td-success)" />
         </div>
-        <h3 style={{ marginBottom: 8 }}>Payment Successful!</h3>
+        <h3 style={{ marginBottom: 8 }}>{successTitle || 'Payment Successful!'}</h3>
         <p style={{ color: 'var(--td-text-secondary)', fontSize: 14 }}>
-          {displayAmount} has been processed.
+          {successMessage || `${displayAmount} has been processed.`}
         </p>
       </div>
     );

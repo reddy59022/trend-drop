@@ -80,6 +80,21 @@ const auctionSchema = new mongoose.Schema({
       uppercase: true,
       trim: true,
     },
+    // The card hold that made this bid binding (see models/AuctionBidAuthorization).
+    paymentIntentId: { type: String, default: '' },
+    authorizationTotal: { type: Number, default: 0 },
+    shippingCost: { type: Number, default: 0 },
+    buyerProtectionFee: { type: Number, default: 0 },
+    shippingAddress: {
+      fullName: { type: String, default: '' },
+      street1: { type: String, default: '' },
+      street2: { type: String, default: '' },
+      city: { type: String, default: '' },
+      state: { type: String, default: '' },
+      postalCode: { type: String, default: '' },
+      country: { type: String, default: '' },
+      phone: { type: String, default: '' },
+    },
     timestamp: {
       type: Date,
       default: Date.now,

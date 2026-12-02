@@ -23,6 +23,7 @@ const Listing = require('../models/Listing');
 const Auction = require('../models/Auction');
 const Offer = require('../models/Offer');
 const { sellerReadyFields } = require('./support/sellerReady');
+const { bidWithAuthorization } = require('./support/auctionAuth');
 
 const SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 const RUN = `auc_offer_cur_${Date.now()}`;
@@ -64,10 +65,7 @@ const createAuction = (body) => request(app)
   .set('Authorization', `Bearer ${sellerToken}`)
   .send(body);
 
-const placeBid = (auctionId, amount) => request(app)
-  .post(`/api/auctions/${auctionId}/bids`)
-  .set('Authorization', `Bearer ${buyerToken}`)
-  .send({ amount });
+const placeBid = (auctionId, amount) => bidWithAuthorization(buyerToken, auctionId, amount);
 
 const times = () => ({
   startTime: new Date(Date.now() - 60 * 1000).toISOString(),

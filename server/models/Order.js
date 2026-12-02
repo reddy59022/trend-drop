@@ -50,7 +50,9 @@ function getAllowedOrderActions(order, role, userId) {
     // A shipment that is fully cancelled no longer blocks cancelling the
     // remaining (other-seller) shipments of the same consolidated order.
     const cancellableShipment = (s) => s.status === 'pending' || s.status === 'ready' || s.status === 'cancelled';
-    if (order.payment && order.payment.status === 'captured' &&
+    // A won auction is a binding sale: the winner's card was charged at close
+    // and cancellation is not offered.
+    if (!order.auction && order.payment && order.payment.status === 'captured' &&
         (order.shipments || []).every(cancellableShipment)) {
       actions.push('cancel_within_window');
     }
@@ -66,6 +68,10 @@ function getAllowedOrderActions(order, role, userId) {
 
 const orderSchema = new mongoose.Schema({
   orderNumber: { type: String, unique: true, sparse: true },
+  // Auction wins are binding: the order is charged automatically when the
+  // gavel falls and the buyer cannot cancel it. Store the link so the order
+  // lifecycle can enforce that instead of inferring it from the items.
+  auction: { type: mongoose.Schema.Types.ObjectId, ref: 'Auction', default: null },
   buyer: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   sellers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   currency: { type: String, default: 'USD' },

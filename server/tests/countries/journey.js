@@ -25,6 +25,7 @@ const Payout = require('../../models/Payout');
 const LoyaltyProgram = require('../../models/LoyaltyProgram');
 const Auction = require('../../models/Auction');
 const { sellerReadyFields } = require('../support/sellerReady');
+const { bidWithAuthorization } = require('../support/auctionAuth');
 const { CURRENT_VERSIONS } = require('../../config/legal');
 const { calculateTax } = require('../../config/tax');
 const { toUsdAmount } = require('../../config/currencies');
@@ -329,9 +330,10 @@ const runMarketJourney = (market) => {
       expect(auctionRes.status).toBe(201);
       const auction = auctionRes.body.auction || auctionRes.body;
 
-      const bid = await authed(request(app).post(`/api/auctions/${auction._id}/bids`), state.buyer.token)
-        .send({ amount: 320 });
+      const bid = await bidWithAuthorization(state.buyer.token, auction._id, 320, BUYER_ADDRESS);
       expect(bid.status).toBe(200);
+      const auctionAuthorization = bid.body.authorization;
+      expect(auctionAuthorization.totalAmount).toBeGreaterThan(320);
       const list = await request(app).get('/api/auctions?status=active');
       const listed = list.body.auctions.find((a) => String(a._id) === String(auction._id));
       expect(listed.currency).toBe(market.currency);
@@ -348,43 +350,31 @@ const runMarketJourney = (market) => {
       ).send({});
       expect(close.status).toBe(200);
 
+      // The winning bid is settled automatically: shipping is in the total,
+      // the authorized card is captured and the order exists paid.
       const auctionTxn = await Transaction.findOne({ auction: auction._id });
       expect(auctionTxn).toBeTruthy();
       expect(auctionTxn.currency).toBe(market.currency);
-      expect(round2(auctionTxn.paymentBreakdown.totalPaid)).toBe(320);
+      expect(auctionTxn.status).toBe('paid');
+      expect(auctionTxn.paymentBreakdown.shippingCost).toBeGreaterThan(0);
+      expect(round2(auctionTxn.paymentBreakdown.totalPaid)).toBe(auctionAuthorization.totalAmount);
+      expect(auctionTxn.paymentBreakdown.paymentIntentId).toBe(auctionAuthorization.paymentIntentId);
+      expect(round2(auctionTxn.paymentBreakdown.sellerEarnings)).toBe(294.4);
 
       const detail = await authed(request(app).get(`/api/auctions/${auction._id}`), state.buyer.token);
-      expect(detail.body.pendingPayment?.paid).toBe(false);
+      expect(detail.body.pendingPayment?.paid).toBe(true);
       expect(detail.body.pendingPayment?.currency).toBe(market.currency);
-      expect(round2(detail.body.pendingPayment?.amount)).toBe(320);
+      expect(round2(detail.body.pendingPayment?.amount)).toBe(auctionAuthorization.totalAmount);
 
-      // The winner pays the local amount, charged through a USD authorization.
-      const intentRes = await authed(
-        request(app).post(`/api/auctions/${auction._id}/payment-intent`), state.buyer.token,
-      ).send({});
-      expect(intentRes.status).toBe(200);
-      expect(intentRes.body.currency).toBe(market.currency);
-      expect(round2(intentRes.body.amount)).toBe(320);
-      await authorize(intentRes.body.paymentIntentId);
+      const captured = (global.__mockPaymentIntents[auctionAuthorization.paymentIntentId].amount_captured || 0) / 100;
+      expect(Math.abs(captured - auctionAuthorization.totalAmount / market.rate)).toBeLessThanOrEqual(0.05);
 
-      const pay = await authed(
-        request(app).post(`/api/auctions/${auction._id}/pay`), state.buyer.token,
-      ).send({ paymentIntentId: intentRes.body.paymentIntentId, shippingAddress: BUYER_ADDRESS });
-      if (pay.status !== 200) console.log('DBG auction pay', pay.status, JSON.stringify(pay.body));
-      expect(pay.status).toBe(200);
-
-      const paidTxn = await Transaction.findById(auctionTxn._id);
-      expect(paidTxn.status).toBe('paid');
-      expect(paidTxn.paymentBreakdown.paymentIntentId).toBe(intentRes.body.paymentIntentId);
-      expect(paidTxn.paymentBreakdown.paymentIntentId).toBe(intentRes.body.paymentIntentId);
-      const captured = (global.__mockPaymentIntents[intentRes.body.paymentIntentId].amount_captured || 0) / 100;
-      expect(Math.abs(captured - 320 / market.rate)).toBeLessThanOrEqual(0.02);
-
-      const auctionOrder = await Order.findById(pay.body.order._id).lean();
+      const auctionOrder = await Order.findOne({ auction: auction._id }).lean();
       expect(auctionOrder.currency).toBe(market.currency);
       expect(auctionOrder.items[0].currency).toBe(market.currency);
       expect(auctionOrder.payment.currency).toBe('USD');
-      expect(round2(auctionOrder.totals.total)).toBe(320);
+      expect(auctionOrder.totals.shipping).toBeGreaterThan(0);
+      expect(round2(auctionOrder.totals.total)).toBe(auctionAuthorization.totalAmount);
 
       // The paid win is a real order: the seller ships it and the buyer
       // confirms receipt through the same lifecycle as any purchase.

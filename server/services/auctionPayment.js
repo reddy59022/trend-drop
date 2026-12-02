@@ -1,0 +1,252 @@
+/**
+ * Settle a won auction: buy the label, capture the bidder's card hold and open
+ * the paid order.
+ *
+ * The winner authorized the full total before bidding (item + shipping +
+ * buyer protection), so settlement captures that exact hold. The seller is
+ * credited the winning bid minus the 8% platform fee; shipping belongs to the
+ * platform, which bought the label.
+ *
+ * Shared by the winner's manual retry endpoint and by automatic settlement at
+ * close, so both paths move the same money and cannot drift.
+ */
+const Transaction = require('../models/Transaction');
+const Order = require('../models/Order');
+const User = require('../models/User');
+const Listing = require('../models/Listing');
+const {
+  capturePaymentIntent,
+  findPaymentIntent,
+  verifyIntentBinding,
+  verifyIntentAmount,
+  releaseAuthorization,
+} = require('../config/payments');
+const { toUsdCents } = require('../config/currencies');
+const { formatMoney } = require('../utils/money');
+const { createShippingLabel, shippingLabelPayload } = require('./easypostService');
+
+const alreadyPaid = async (transaction) => {
+  const order = await Order.findOne({ 'items.transaction': transaction._id });
+  return { alreadyPaid: true, transaction, order };
+};
+
+const collectAuctionPayment = async ({
+  auction,
+  transaction,
+  paymentIntentId,
+  shippingAddress,
+  buyerId,
+}) => {
+  if (!transaction) throw Object.assign(new Error('Winner order is still being prepared.'), { status: 409 });
+  if (transaction.paymentBreakdown?.paymentIntentId || transaction.status !== 'pending') {
+    return alreadyPaid(transaction);
+  }
+  if (!paymentIntentId) {
+    throw Object.assign(new Error('Payment authorization was not found'), { status: 400 });
+  }
+
+  const currency = (transaction.currency || auction.currency || 'USD').toUpperCase();
+  const totalPaid = Number(transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? 0);
+  if (!(totalPaid > 0)) {
+    throw Object.assign(new Error('Auction amount is invalid'), { status: 400 });
+  }
+
+  let intent;
+  try {
+    intent = await findPaymentIntent(paymentIntentId);
+  } catch (intentError) {
+    intent = null;
+  }
+  if (!intent) {
+    throw Object.assign(new Error('Payment authorization was not found'), { status: 400 });
+  }
+  const binding = verifyIntentBinding(intent, {
+    buyerId: buyerId || transaction.buyer,
+    listingIds: [transaction.listing || auction.listing],
+  });
+  if (!binding.ok) throw Object.assign(new Error(binding.reason), { status: 400 });
+  if (intent.metadata?.auctionId && String(intent.metadata.auctionId) !== String(auction._id)) {
+    throw Object.assign(new Error('This payment was authorized for a different auction.'), { status: 400 });
+  }
+  const amountCheck = verifyIntentAmount(intent, toUsdCents(totalPaid, currency));
+  if (!amountCheck.ok) throw Object.assign(new Error(amountCheck.reason), { status: 400 });
+  if (!['requires_capture', 'succeeded'].includes(intent.status)) {
+    throw Object.assign(new Error('Payment has not been completed'), { status: 400 });
+  }
+
+  const seller = await User.findById(transaction.seller);
+  const listing = await Listing.findById(transaction.listing);
+  if (!seller || !listing) {
+    throw Object.assign(new Error('Auction seller or listing is unavailable; payment was not captured.'), { status: 409 });
+  }
+
+  const address = shippingAddress || transaction.shippingAddress || {};
+  const buyer = await User.findById(transaction.buyer).select('name country shippingAddress');
+  const sellerCountry = seller.country || listing.shipsFrom || 'US';
+  const sellerAddress = seller.shippingAddress ? {
+    fullName: seller.shippingAddress.fullName || seller.name,
+    street1: seller.shippingAddress.street1 || seller.shippingAddress.street,
+    city: seller.shippingAddress.city,
+    state: seller.shippingAddress.state,
+    postalCode: seller.shippingAddress.postalCode || seller.shippingAddress.zip,
+    country: seller.shippingAddress.country || sellerCountry,
+  } : { fullName: seller.name, country: sellerCountry };
+
+  let label;
+  try {
+    label = await createShippingLabel({
+      fromAddress: sellerAddress,
+      toAddress: {
+        fullName: address.fullName || buyer?.name || '',
+        street1: address.street1 || address.street || '',
+        street2: address.street2 || '',
+        city: address.city || '',
+        state: address.state || '',
+        postalCode: address.postalCode || address.zip || '',
+        country: address.country || buyer?.country || 'US',
+        phone: address.phone || '',
+      },
+      weightKg: listing.weight || 0.5,
+      reference: `auction:${auction._id}`,
+      declaredValue: totalPaid,
+    });
+  } catch (labelError) {
+    console.error('Auction shipping label failed:', labelError.code || '', labelError.message);
+    try {
+      if (intent.status === 'requires_capture') await releaseAuthorization(paymentIntentId);
+    } catch (releaseError) {
+      console.error('Auction payment release after label failure failed:', releaseError.message);
+    }
+    throw Object.assign(
+      new Error('Shipping label could not be created. Your payment was not captured.'),
+      {
+        status: 502,
+        code: labelError.code || 'SHIPPING_LABEL_FAILED',
+        retryable: labelError.retryable !== false,
+      },
+    );
+  }
+  const labelPayload = shippingLabelPayload(label);
+
+  if (intent.status === 'requires_capture') {
+    await capturePaymentIntent(paymentIntentId);
+  }
+
+  const paid = await Transaction.findOneAndUpdate(
+    { _id: transaction._id, status: 'pending' },
+    {
+      $set: {
+        status: 'paid',
+        'paymentBreakdown.paymentIntentId': paymentIntentId,
+        shippingAddress: {
+          fullName: address.fullName || buyer?.name || '',
+          street1: address.street1 || address.street || '',
+          street2: address.street2 || '',
+          city: address.city || '',
+          state: address.state || '',
+          postalCode: address.postalCode || address.zip || '',
+          country: address.country || buyer?.country || 'US',
+          phone: address.phone || '',
+        },
+        'payout.status': 'pending',
+        'shipping.carrier': labelPayload.carrier,
+        'shipping.trackingNumber': labelPayload.trackingNumber,
+        'shipping.trackingUrl': labelPayload.trackingUrl,
+        'shipping.labelUrl': labelPayload.labelUrl,
+        'shipping.label': labelPayload,
+        'shipping.weight': listing.weight || 0.5,
+      },
+    },
+    { new: true },
+  );
+  if (!paid) {
+    const current = await Transaction.findById(transaction._id);
+    return alreadyPaid(current);
+  }
+
+  const sellerEarnings = Number(paid.paymentBreakdown?.sellerEarnings || 0);
+  if (sellerEarnings > 0) {
+    await User.updateOne(
+      { _id: paid.seller },
+      { $inc: { 'balance.pending': sellerEarnings } },
+    );
+  }
+
+  let order = await Order.findOne({ 'items.transaction': paid._id });
+  if (!order) {
+    order = await Order.create({
+      auction: auction._id,
+      buyer: paid.buyer,
+      sellers: [paid.seller],
+      currency,
+      items: [{
+        listing: listing._id,
+        transaction: paid._id,
+        seller: paid.seller,
+        title: listing.title || '',
+        price: paid.itemPrice,
+        quantity: 1,
+        currency,
+        image: (listing.images && listing.images[0]) || '',
+        condition: listing.condition || '',
+        size: listing.size || '',
+        brand: listing.brand || '',
+      }],
+      shipments: [{
+        seller: paid.seller,
+        items: [paid._id],
+        shippingCost: paid.paymentBreakdown?.shippingCost || 0,
+        currency,
+        labelStatus: 'created',
+        status: 'pending',
+        carrier: labelPayload.carrier || '',
+        trackingNumber: labelPayload.trackingNumber || '',
+        trackingUrl: labelPayload.trackingUrl || '',
+        labelUrl: labelPayload.labelUrl || '',
+      }],
+      totals: {
+        subtotal: paid.paymentBreakdown?.subtotal || paid.itemPrice || 0,
+        shipping: paid.paymentBreakdown?.shippingCost || 0,
+        protectionFees: paid.paymentBreakdown?.buyerProtectionFee || 0,
+        discounts: 0,
+        total: paid.paymentBreakdown?.totalPaid || 0,
+      },
+      payment: {
+        paymentIntentId,
+        status: 'captured',
+        currency: 'USD',
+        totalHeld: paid.paymentBreakdown?.totalPaid || 0,
+      },
+      shippingAddress: paid.shippingAddress,
+    });
+  } else if (order.payment) {
+    order.payment.status = 'captured';
+    order.payment.paymentIntentId = paymentIntentId;
+    await order.save();
+  }
+
+  try {
+    await User.updateOne(
+      { _id: paid.seller },
+      {
+        $push: {
+          notifications: {
+            $each: [{
+              type: 'sale',
+              listing: paid.listing,
+              transaction: paid._id,
+              message: `Your auction winner paid ${formatMoney(totalPaid, currency)}. You'll earn ${formatMoney(sellerEarnings, currency)} after fees.`,
+            }],
+            $position: 0,
+          },
+        },
+      },
+    );
+  } catch (notifyError) {
+    console.error('Auction payment notification failed:', notifyError.message);
+  }
+
+  return { transaction: paid, order };
+};
+
+module.exports = { collectAuctionPayment };

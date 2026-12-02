@@ -2,10 +2,15 @@ const express = require('express');
 const router = express.Router();
 const { auth, optionalAuth } = require('../middleware/auth');
 const Auction = require('../models/Auction');
+const AuctionBidAuthorization = require('../models/AuctionBidAuthorization');
 const Listing = require('../models/Listing');
 const { isValidObjectId, asNumber } = require('../utils/validators');
 const { formatMoney, hasValidPrecision, minorUnit } = require('../utils/money');
 const { currencies, toUsdCents } = require('../config/currencies');
+const { calculatePaymentBreakdown } = require('../config/payments');
+const { validateShipFrom } = require('../utils/shipFromAddress');
+const { finalizeAuction } = require('../services/auctionSettlement');
+const { collectAuctionPayment } = require('../services/auctionPayment');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
@@ -357,50 +362,45 @@ router.get('/:id', optionalAuth, async (req, res) => {
 });
 
 // POST /api/auctions/:id/bids - Place bid on auction
-router.post('/:id/bids', auth, async (req, res) => {
+// POST /api/auctions/:id/bid-intent - Authorize a card for a bid
+//
+// A bid is binding: before the bid is accepted the bidder must hold the full
+// amount they would owe on a win — the bid, the shipping label the platform
+// buys, and buyer protection. This endpoint quotes that total and creates a
+// manual-capture Stripe authorization (USD, like every Stripe intent) for it.
+router.post('/:id/bid-intent', auth, async (req, res) => {
   try {
-    const { amount, currency } = req.body;
-    const auctionId = req.params.id;
-
-    // Coerce + validate up front: a non-numeric payload must never reach the
-    // comparisons below (JS coercion would let '5' outbid 50, then persist NaN).
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid auction id' });
+    }
+    const { amount, currency, shippingAddress } = req.body || {};
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({ message: 'Valid bid amount is required' });
     }
-    
-    const auction = await Auction.findById(auctionId);
-    if (!auction) {
-      return res.status(404).json({ message: 'Auction not found' });
-    }
-    
-    // Prevent self-bidding: seller cannot bid on their own auction
-    if (String(auction.seller) === String(req.user._id)) {
+
+    const auction = await Auction.findById(req.params.id).populate('listing').populate('seller');
+    if (!auction) return res.status(404).json({ message: 'Auction not found' });
+    if (String(auction.seller._id || auction.seller) === String(req.user._id)) {
       return res.status(403).json({ message: 'Sellers cannot bid on their own auctions' });
     }
-    
-    // Check auction is active
     if (auction.status !== 'active') {
       return res.status(400).json({ message: 'Auction is not active' });
     }
-    
-    // Check auction hasn't ended
     if (new Date() > auction.endTime) {
       return res.status(400).json({ message: 'Auction has ended' });
     }
-    
-    // A bid is money in the auction's currency: ¥30000.5 is not a bid, and a
-    // euro bid cannot have fractions of a cent.
+
     const auctionCurrency = (auction.currency || 'USD').toUpperCase();
     if (!hasValidPrecision(numericAmount, auctionCurrency)) {
       return res.status(400).json({
         message: `Bid amount must fit the auction currency (${auctionCurrency})`,
       });
     }
+    if (currency && String(currency).toUpperCase() !== auctionCurrency) {
+      return res.status(400).json({ message: 'Bid currency must match auction currency' });
+    }
 
-    // The step belongs to the auction (¥100, €5, $1), not to a hardcoded 1: a
-    // +1 bump on a ¥30000 lot is not a bid advance. Whole-unit currencies can
-    // never step by less than one unit.
     const increment = Number(auction.minBidIncrement) > 0
       ? Number(auction.minBidIncrement)
       : minorUnit(auctionCurrency);
@@ -410,28 +410,229 @@ router.post('/:id/bids', auth, async (req, res) => {
         message: `Bid must be higher than the current bid of ${formatMoney(auction.currentBid, auctionCurrency)} by at least ${formatMoney(increment, auctionCurrency)} (minimum bid ${formatMoney(minBid, auctionCurrency)})`,
       });
     }
-
-    // Check bid meets reserve price (if there's no current bid above reserve)
     if (auction.currentBid <= auction.reservePrice && numericAmount < auction.reservePrice) {
       return res.status(400).json({
         message: `Bid must meet reserve price of ${formatMoney(auction.reservePrice, auctionCurrency)}`,
       });
     }
-    
-    // Validate currency matches auction currency
+
+    const buyerAddress = shippingAddress || req.user.shippingAddress;
+    const addressCheck = validateShipFrom(buyerAddress, { fallbackCountry: req.user.country || 'US' });
+    if (!addressCheck.ok) {
+      return res.status(400).json({
+        code: 'SHIPPING_ADDRESS_INVALID',
+        message: addressCheck.errors[0]?.message || 'Enter a valid delivery address before bidding.',
+        errors: addressCheck.errors,
+      });
+    }
+    const deliveryAddress = addressCheck.address;
+
+    const listing = auction.listing;
+    const seller = auction.seller;
+    const sellerCountry = listing?.shipsFrom || seller?.country || 'US';
+    const breakdown = calculatePaymentBreakdown(
+      numericAmount,
+      sellerCountry,
+      deliveryAddress.country,
+      listing?.weight || 0.5,
+      1,
+      {
+        platformFeePercent: 8,
+        freeShipping: Boolean(listing?.shipping?.freeShipping),
+      },
+    );
+
+    const totalAmount = Math.round(Number(breakdown.buyer.totalPaid) * 100) / 100;
+    const amountUsd = toUsdCents(totalAmount, auctionCurrency) / 100;
+    if (!(amountUsd > 0)) {
+      return res.status(400).json({ message: 'Bid total is invalid' });
+    }
+
+    const intent = await authorizePaymentIntent(amountUsd, 'USD', {
+      buyerId: String(req.user._id),
+      itemIds: String(listing?._id || auction.listing),
+      auctionId: String(auction._id),
+      paymentKind: 'auction_bid',
+      bidAmount: String(numericAmount),
+      totalPaid: String(totalAmount),
+      bidCurrency: auctionCurrency,
+    });
+
+    const authorization = await AuctionBidAuthorization.create({
+      auction: auction._id,
+      bidder: req.user._id,
+      paymentIntentId: intent.id,
+      bidAmount: numericAmount,
+      shippingCost: breakdown.buyer.shippingCost,
+      buyerProtectionFee: breakdown.buyer.buyerProtectionFee,
+      totalAmount,
+      currency: auctionCurrency,
+      shippingAddress: deliveryAddress,
+    });
+
+    // A higher bid replaces the previous hold; leaving old holds open would
+    // freeze several times the bidder's money.
+    const previous = await AuctionBidAuthorization.find({
+      auction: auction._id,
+      bidder: req.user._id,
+      status: 'authorized',
+      _id: { $ne: authorization._id },
+    });
+    for (const stale of previous) {
+      try {
+        await releaseAuthorization(stale.paymentIntentId);
+      } catch (releaseError) {
+        console.error('Previous bid authorization release failed:', releaseError.message);
+      }
+      stale.status = 'released';
+      stale.releasedAt = new Date();
+      await stale.save();
+    }
+
+    return res.json({
+      paymentIntentId: intent.id,
+      clientSecret: intent.client_secret,
+      status: intent.status,
+      currency: auctionCurrency,
+      amount: totalAmount,
+      amountUsd,
+      breakdown: {
+        itemAmount: numericAmount,
+        shippingCost: breakdown.buyer.shippingCost,
+        buyerProtectionFee: breakdown.buyer.buyerProtectionFee,
+        totalPaid: totalAmount,
+        // Auctions use the flat 8% seller fee the close path charges; the
+        // country commission table's min/max floor would quote a different
+        // fee for very small lots.
+        platformFee: Math.round(numericAmount * 8) / 100,
+        platformFeePercent: 8,
+        sellerEarnings: Math.round((numericAmount - Math.round(numericAmount * 8) / 100) * 100) / 100,
+      },
+      shippingAddress: deliveryAddress,
+      consent: 'Bids are binding. Your card is authorized now for the bid, shipping and buyer protection shown above, and if you win it is charged automatically when the auction ends. You cannot cancel or retract a bid or a won order.',
+    });
+  } catch (error) {
+    console.error('Auction bid authorization error:', error);
+    return res.status(error.status || 500).json({ message: error.status ? error.message : 'Could not authorize this bid' });
+  }
+});
+
+router.post('/:id/bids', auth, async (req, res) => {
+  try {
+    const { amount, currency, paymentIntentId, consent, shippingAddress } = req.body;
+    const auctionId = req.params.id;
+
+    const numericAmount = Number(amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      return res.status(400).json({ message: 'Valid bid amount is required' });
+    }
+
+    const auction = await Auction.findById(auctionId);
+    if (!auction) {
+      return res.status(404).json({ message: 'Auction not found' });
+    }
+
+    if (String(auction.seller) === String(req.user._id)) {
+      return res.status(403).json({ message: 'Sellers cannot bid on their own auctions' });
+    }
+    if (auction.status !== 'active') {
+      return res.status(400).json({ message: 'Auction is not active' });
+    }
+    if (new Date() > auction.endTime) {
+      return res.status(400).json({ message: 'Auction has ended' });
+    }
+
+    const auctionCurrency = (auction.currency || 'USD').toUpperCase();
+    if (!hasValidPrecision(numericAmount, auctionCurrency)) {
+      return res.status(400).json({
+        message: `Bid amount must fit the auction currency (${auctionCurrency})`,
+      });
+    }
     const bidCurrency = currency || auctionCurrency;
-    if (currency && currency !== auctionCurrency) {
+    if (currency && String(currency).toUpperCase() !== auctionCurrency) {
       return res.status(400).json({ message: 'Bid currency must match auction currency' });
     }
-    
-    // Claim the bid atomically. A read-then-save allows two simultaneous bids
-    // to both pass the current-bid check and then overwrite one another,
-    // losing a valid bid and potentially closing an auction below the highest
-    // amount. The currentBid predicate makes the loser retry with fresh state.
+
+    // Amount checks run before the card/consent gates so a stale amount is
+    // answered as a stale amount, never as a consent error.
+    const increment = Number(auction.minBidIncrement) > 0
+      ? Number(auction.minBidIncrement)
+      : minorUnit(auctionCurrency);
+    const minBid = Math.round((auction.currentBid + increment) * 1e6) / 1e6;
+    if (numericAmount < minBid) {
+      return res.status(400).json({
+        code: 'BID_AUTHORIZATION_STALE',
+        message: `Bid must be higher than the current bid of ${formatMoney(auction.currentBid, auctionCurrency)} by at least ${formatMoney(increment, auctionCurrency)} (minimum bid ${formatMoney(minBid, auctionCurrency)})`,
+      });
+    }
+    if (auction.currentBid <= auction.reservePrice && numericAmount < auction.reservePrice) {
+      return res.status(400).json({
+        message: `Bid must meet reserve price of ${formatMoney(auction.reservePrice, auctionCurrency)}`,
+      });
+    }
+
+    if (consent !== true) {
+      return res.status(400).json({
+        code: 'BID_CONSENT_REQUIRED',
+        message: 'Bids are binding. Confirm that you understand the bid and a won auction cannot be cancelled before bidding.',
+      });
+    }
+
+    if (!paymentIntentId) {
+      return res.status(402).json({
+        code: 'BID_AUTHORIZATION_REQUIRED',
+        message: 'Authorize your card for the bid total before bidding.',
+      });
+    }
+
+    const authorization = await AuctionBidAuthorization.findOne({
+      auction: auction._id,
+      bidder: req.user._id,
+      paymentIntentId: String(paymentIntentId),
+      status: 'authorized',
+    });
+    if (!authorization) {
+      return res.status(402).json({
+        code: 'BID_AUTHORIZATION_REQUIRED',
+        message: 'Authorize your card for this bid before bidding. The authorization was not found or has expired.',
+      });
+    }
+    if (Math.abs(Number(authorization.bidAmount) - numericAmount) > 1e-6) {
+      return res.status(409).json({
+        code: 'BID_AUTHORIZATION_MISMATCH',
+        message: 'The card authorization does not match this bid amount. Authorize the new amount before bidding.',
+      });
+    }
+
+    let intent = null;
+    try {
+      intent = await findPaymentIntent(paymentIntentId);
+    } catch (intentError) {
+      intent = null;
+    }
+    if (!intent || !['requires_capture', 'succeeded'].includes(intent.status)) {
+      return res.status(402).json({
+        code: 'BID_AUTHORIZATION_INCOMPLETE',
+        message: 'Confirm the card authorization before placing this bid.',
+      });
+    }
+    if (intent.metadata?.auctionId && String(intent.metadata.auctionId) !== String(auction._id)) {
+      return res.status(400).json({ message: 'This card authorization belongs to another auction.' });
+    }
+    const amountCheck = verifyIntentAmount(intent, toUsdCents(authorization.totalAmount, auctionCurrency));
+    if (!amountCheck.ok) {
+      return res.status(409).json({ code: 'BID_AUTHORIZATION_MISMATCH', message: amountCheck.reason });
+    }
+
     const bid = {
       bidder: req.user._id,
       amount: numericAmount,
       currency: bidCurrency,
+      paymentIntentId: authorization.paymentIntentId,
+      authorizationTotal: authorization.totalAmount,
+      shippingCost: authorization.shippingCost,
+      buyerProtectionFee: authorization.buyerProtectionFee,
+      shippingAddress: authorization.shippingAddress,
       timestamp: new Date(),
     };
     const updatedAuction = await Auction.findOneAndUpdate(
@@ -448,28 +649,62 @@ router.post('/:id/bids', auth, async (req, res) => {
       { new: true, runValidators: true },
     );
     if (!updatedAuction) {
+      // This bid lost the race, so release the hold it created immediately
+      // instead of freezing the bidder's card until the auction ends.
+      try {
+        await releaseAuthorization(authorization.paymentIntentId);
+      } catch (releaseError) {
+        console.error('Superseded bid authorization release failed:', releaseError.message);
+      }
+      authorization.status = 'released';
+      authorization.releasedAt = new Date();
+      await authorization.save();
       return res.status(409).json({ message: 'Auction bid was superseded. Please submit a higher bid.' });
     }
-    
-    // Notify seller of new bid (non-critical: a notification failure must never
-    // prevent a valid bid from being accepted)
+
+    const staleHolds = await AuctionBidAuthorization.find({
+      auction: auction._id,
+      bidder: req.user._id,
+      status: 'authorized',
+      _id: { $ne: authorization._id },
+    });
+    for (const stale of staleHolds) {
+      try {
+        await releaseAuthorization(stale.paymentIntentId);
+      } catch (releaseError) {
+        console.error('Previous bid authorization release failed:', releaseError.message);
+      }
+      stale.status = 'released';
+      stale.releasedAt = new Date();
+      await stale.save();
+    }
+
     try {
       const seller = await User.findById(auction.seller);
       if (seller) {
         seller.notifications.unshift({
           type: 'sale',
           listing: auction.listing,
-          message: `New bid of ${bidCurrency} ${numericAmount} placed on your auction!`,
+          message: `New bid of ${formatMoney(numericAmount, bidCurrency)} placed on your auction!`,
         });
         await seller.save();
       }
     } catch (notifErr) {
       console.error('Failed to notify seller of bid:', notifErr.message);
     }
-    
+
     const populatedAuction = await Auction.findById(updatedAuction._id).populate('bids.bidder', 'name');
-    
-    res.json({ auction: populatedAuction });
+
+    res.json({
+      auction: populatedAuction,
+      authorization: {
+        paymentIntentId: authorization.paymentIntentId,
+        totalAmount: authorization.totalAmount,
+        shippingCost: authorization.shippingCost,
+        buyerProtectionFee: authorization.buyerProtectionFee,
+        currency: auctionCurrency,
+      },
+    });
   } catch (error) {
     console.error('Place bid error:', error);
     res.status(500).json({ message: 'Failed to place bid' });
@@ -624,251 +859,51 @@ router.get('/:id/stream', async (req, res) => {
 });
 
 // POST /api/auctions/:id/close - Close expired auction with order creation (seller/admin only)
+//
+// Winner selection, order creation and the automatic card capture live in
+// services/auctionSettlement.js so the settlement cron runs exactly the same
+// code when nobody presses close.
 router.post('/:id/close', auth, async (req, res) => {
-  let closeToken = null;
-  const releaseCloseLease = async () => {
-    if (!closeToken) return;
-    try {
-      await Auction.updateOne(
-        { _id: req.params.id, 'closeLease.token': closeToken },
-        { $unset: { closeLease: '' } },
-      );
-    } catch (leaseErr) {
-      console.error('Release auction close lease error:', leaseErr.message);
-    }
-  };
-
   try {
-    let auction = await Auction.findById(req.params.id).populate('listing').populate('seller');
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid auction id' });
+    }
+    const auction = await Auction.findById(req.params.id).select('seller');
     if (!auction) {
       return res.status(404).json({ message: 'Auction not found' });
     }
-    
-    // Only seller or admin can close
     const user = await User.findById(req.user._id);
-    if (String(auction.seller._id) !== String(req.user._id) && user.role !== 'admin') {
+    if (String(auction.seller) !== String(req.user._id) && user?.role !== 'admin') {
       return res.status(403).json({ message: 'Only seller or admin can close auction' });
     }
 
-    // Idempotency: an auction can only be closed once — a replay must never
-    // mint a second winner transaction for the same auction. A closed auction
-    // with closeFinalized === false is a previous attempt that failed while
-    // creating the order; that state is recoverable, not final.
-    const isRecovery = auction.status === 'closed' && auction.closeFinalized === false;
-    if (auction.status === 'closed' && !isRecovery) {
-      return res.status(400).json({ message: 'Auction already closed' });
+    const result = await finalizeAuction(req.params.id);
+    if (!result.transaction) {
+      return res.json({
+        auction: result.auction,
+        message: `Auction closed without a winner (${result.noWinnerReason})`,
+      });
     }
-    if (auction.status === 'cancelled') {
-      return res.status(400).json({ message: 'Auction was cancelled and cannot be closed' });
-    }
-    
-    // Check auction has ended
-    if (new Date() <= auction.endTime) {
-      return res.status(400).json({ message: 'Auction has not ended yet' });
-    }
-
-    // Serialize concurrent closes with a short lease. Without it, two requests
-    // could both pick a winner; the loser could overwrite the winner with null
-    // or create a second order.
-    closeToken = require('crypto').randomUUID();
-    const now = new Date();
-    const claimedAuction = await Auction.findOneAndUpdate(
-      {
-        _id: auction._id,
-        status: { $in: ['active', 'scheduled', 'closed'] },
-        endTime: { $lt: now },
-        $and: [
-          { $or: [{ status: { $ne: 'closed' } }, { status: 'closed', closeFinalized: false }] },
-          { $or: [
-            { 'closeLease.token': null },
-            { 'closeLease.token': { $exists: false } },
-            { 'closeLease.expiresAt': { $lt: now } },
-          ] },
-        ],
+    return res.json({
+      auction: result.auction,
+      transaction: {
+        _id: result.transaction._id,
+        amount: result.transaction.itemPrice,
+        platformFee: result.transaction.paymentBreakdown.platformFee,
+        sellerEarnings: result.transaction.paymentBreakdown.sellerEarnings,
+        shippingCost: result.transaction.paymentBreakdown.shippingCost,
+        totalPaid: result.transaction.paymentBreakdown.totalPaid,
+        status: result.transaction.status,
       },
-      { $set: { 'closeLease.token': closeToken, 'closeLease.expiresAt': new Date(Date.now() + 2 * 60 * 1000) } },
-      { new: true },
-    ).populate('listing').populate('seller');
-    if (!claimedAuction) {
-      return res.status(409).json({ message: 'Auction close is already being processed' });
-    }
-    auction = claimedAuction;
-    const isRecoveryClaim = auction.status === 'closed' && auction.closeFinalized === false;
-    
-    // Determine winner. On a recovery pass the winner is already stored, and
-    // the listing is already claimed (sold), so it must not be claimed again.
-    let winner = null;
-    let winningBid = 0;
-    let winningCurrency = auction.currency || 'USD';
-    let noWinnerReason = 'reserve price not met or no bids';
-
-    if (isRecoveryClaim && auction.winner) {
-      winner = auction.winner;
-      winningBid = auction.winningBid;
-      winningCurrency = auction.winningCurrency || auction.currency || 'USD';
-    } else {
-      if (auction.bids.length > 0 && auction.currentBid >= auction.reservePrice) {
-        const highestBid = auction.bids.reduce((max, bid) => bid.amount > max.amount ? bid : max, auction.bids[0]);
-
-        // Claim the item ATOMICALLY before declaring a winner. The listing may
-        // have been sold through the normal catalog while the auction was
-        // running; marking it sold again and creating a second transaction would
-        // charge the winner for an item the seller no longer has. A failed claim
-        // (sold / paused / out of stock) closes the auction with no winner.
-        const claimedListing = await Listing.findOneAndUpdate(
-          {
-            _id: auction.listing._id || auction.listing,
-            sold: { $ne: true },
-            available: { $ne: false },
-            quantity: { $gt: 0 },
-          },
-          { $set: { sold: true, available: false } },
-          { new: true },
-        );
-
-        if (claimedListing) {
-          winner = highestBid.bidder;
-          winningBid = highestBid.amount;
-          winningCurrency = highestBid.currency || auction.currency || 'USD';
-        } else {
-          noWinnerReason = 'the item is no longer available';
-        }
-      }
-
-      auction.winner = winner;
-      auction.winningBid = winningBid;
-      auction.winningCurrency = winningCurrency;
-      auction.status = 'closed';
-      // Only final once the winner's order exists. A failed create leaves this
-      // false so /close can be retried instead of stranding the winner.
-      auction.closeFinalized = !winner;
-
-      if (auction.streamInfo) {
-        auction.streamInfo.isLive = false;
-        auction.streamInfo.endedAt = new Date();
-      }
-
-      await auction.save();
-    }
-    
-    // Create the winner's order (the listing was already claimed above)
-    if (winner) {
-      const listing = await Listing.findById(auction.listing._id || auction.listing).populate('seller');
-      if (!listing) {
-        await releaseCloseLease();
-        return res.status(500).json({ message: 'Auction listing could not be loaded' });
-      }
-
-      // Reuse an order from a previous attempt so a retry is exactly-once.
-      let transaction = await Transaction.findOne({ auction: auction._id });
-      const createdTransaction = !transaction;
-
-      if (!transaction) {
-        // Calculate fees
-        const platformFeePercent = 8; // 8% platform fee
-        const platformFee = Math.round(winningBid * platformFeePercent / 100 * 100) / 100;
-        const sellerEarnings = Math.round((winningBid - platformFee) * 100) / 100;
-
-        // Create transaction record
-        // NOTE: 'pending_payment' is NOT in the Transaction status enum and would
-        // throw a ValidationError — use 'pending' (unpaid order). Required fields
-        // itemPrice/paymentBreakdown.subtotal/totalPaid/sellerEarnings must be set.
-        transaction = await Transaction.create({
-          buyer: winner,
-          seller: listing.seller._id,
-          listing: listing._id,
-          auction: auction._id,
-          quantity: 1,
-          itemPrice: winningBid,
-          currency: winningCurrency,
-          amount: winningBid,
-          platformFee,
-          sellerEarnings,
-          paymentBreakdown: {
-            subtotal: winningBid,
-            shippingCost: 0,
-            buyerProtectionFee: 0,
-            tax: 0,
-            totalPaid: winningBid,
-            platformFee,
-            platformFeePercent,
-            shippingPayout: 0,
-            sellerEarnings,
-          },
-          status: 'pending', // Winner needs to pay
-          paymentIntentId: '',
-          shippingAddress: null, // Will be collected during checkout
-        });
-      }
-
-      const sellerEarnings = transaction.paymentBreakdown.sellerEarnings;
-
-      if (createdTransaction) {
-        // Notify winner
-        const winnerUser = await User.findById(winner);
-        if (winnerUser) {
-          winnerUser.notifications.unshift({
-            type: 'purchase',
-            listing: listing._id,
-            transaction: transaction._id,
-            // The order's own currency is authoritative: a legacy auction that
-            // was created in another currency must not quote two units.
-            message: `Congratulations! You won the auction for "${listing.title}" with a bid of ${formatMoney(winningBid, transaction.currency || winningCurrency)}. Please complete payment.`,
-          });
-          await winnerUser.save();
-        }
-
-        // Notify seller
-        const sellerUser = await User.findById(listing.seller._id);
-        if (sellerUser) {
-          sellerUser.notifications.unshift({
-            type: 'sale',
-            listing: listing._id,
-            transaction: transaction._id,
-            message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, transaction.currency || winningCurrency)}. You'll earn ${formatMoney(sellerEarnings, transaction.currency || winningCurrency)} after fees.`,
-          });
-          await sellerUser.save();
-        }
-      }
-
-      // The order now exists; mark the auction terminal.
-      auction.closeFinalized = true;
-      await auction.save();
-      await releaseCloseLease();
-      
-      // Return auction with transaction info
-      const populatedAuction = await Auction.findById(auction._id)
-        .populate('listing', 'title price currency images')
-        .populate('seller', 'name')
-        .populate('winner', 'name')
-        .populate('bids.bidder', 'name');
-      
-      res.json({ 
-        auction: populatedAuction,
-        transaction: {
-          _id: transaction._id,
-          // Mongoose strict mode strips non-schema top-level fields, so the
-          // authoritative money numbers live in paymentBreakdown / itemPrice.
-          amount: transaction.itemPrice,
-          platformFee: transaction.paymentBreakdown.platformFee,
-          sellerEarnings: transaction.paymentBreakdown.sellerEarnings,
-          status: transaction.status,
-        },
-      });
-    } else {
-      // No winner — reserve not met, no bids, or the item is no longer available
-      await releaseCloseLease();
-      res.json({ 
-        auction,
-        message: `Auction closed without a winner (${noWinnerReason})`,
-      });
-    }
+      paymentError: result.paymentError,
+    });
   } catch (error) {
-    await releaseCloseLease();
+    if (error.status) return res.status(error.status).json({ message: error.message, code: error.code });
     console.error('Close auction error:', error);
-    res.status(500).json({ message: 'Failed to close auction' });
+    return res.status(500).json({ message: 'Failed to close auction' });
   }
 });
+
 
 // POST /api/auctions/:id/payment-intent - Winner authorizes the winning bid
 //
@@ -900,6 +935,40 @@ router.post('/:id/payment-intent', auth, async (req, res) => {
     }
 
     const currency = (transaction.currency || auction.currency || 'USD').toUpperCase();
+
+    // Auctions settled before shipping joined the winner total have a pending
+    // transaction with no shipping and no buyer-protection fee. Re-quote it so
+    // the retry cannot collect only the bid and leave the seller's earnings
+    // below the label the platform is about to buy.
+    if (!transaction.paymentBreakdown?.shippingCost && !transaction.paymentBreakdown?.buyerProtectionFee) {
+      const [listing, buyer, seller] = await Promise.all([
+        Listing.findById(transaction.listing),
+        User.findById(transaction.buyer).select('country shippingAddress'),
+        User.findById(transaction.seller).select('country'),
+      ]);
+      if (listing) {
+        const quote = calculatePaymentBreakdown(
+          Number(transaction.itemPrice),
+          listing.shipsFrom || seller?.country || 'US',
+          buyer?.shippingAddress?.country || buyer?.country || 'US',
+          listing.weight || 0.5,
+          1,
+          { platformFeePercent: 8, freeShipping: Boolean(listing.shipping?.freeShipping) },
+        );
+        transaction.paymentBreakdown = {
+          ...(transaction.paymentBreakdown?.toObject ? transaction.paymentBreakdown.toObject() : transaction.paymentBreakdown || {}),
+          subtotal: transaction.itemPrice,
+          shippingCost: quote.buyer.shippingCost,
+          buyerProtectionFee: quote.buyer.buyerProtectionFee,
+          totalPaid: quote.buyer.totalPaid,
+          platformFee: quote.seller.platformFee,
+          platformFeePercent: 8,
+          sellerEarnings: quote.seller.sellerEarnings,
+        };
+        await transaction.save();
+      }
+    }
+
     const totalPaid = Number(transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? 0);
     if (!(totalPaid > 0)) {
       return res.status(400).json({ message: 'Auction amount is invalid' });
@@ -929,15 +998,16 @@ router.post('/:id/payment-intent', auth, async (req, res) => {
 });
 
 // POST /api/auctions/:id/pay - Capture the winning bid and open the order
+//
+// Automatic settlement at close normally does this. This endpoint is the
+// retry path when the automatic charge failed (expired hold, card declined,
+// carrier outage); it uses the same authorization that made the bid binding.
 router.post('/:id/pay', auth, async (req, res) => {
   try {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid auction id' });
     }
     const { paymentIntentId, shippingAddress } = req.body || {};
-    if (!paymentIntentId) {
-      return res.status(400).json({ message: 'paymentIntentId is required' });
-    }
 
     const auction = await Auction.findById(req.params.id);
     if (!auction) return res.status(404).json({ message: 'Auction not found' });
@@ -957,206 +1027,31 @@ router.post('/:id/pay', auth, async (req, res) => {
       return res.json({ message: 'Auction already paid', transaction, order: existingOrder, alreadyPaid: true });
     }
 
-    const currency = (transaction.currency || auction.currency || 'USD').toUpperCase();
-    const totalPaid = Number(transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? 0);
-
-    let intent;
-    try {
-      intent = await findPaymentIntent(paymentIntentId);
-    } catch (intentError) {
-      intent = null;
-    }
-    if (!intent) {
-      return res.status(400).json({ message: 'Payment authorization was not found' });
-    }
-    const binding = verifyIntentBinding(intent, {
-      buyerId: req.user._id,
-      listingIds: [auction.listing],
-    });
-    if (!binding.ok) return res.status(400).json({ message: binding.reason });
-    const amountCheck = verifyIntentAmount(intent, toUsdCents(totalPaid, currency));
-    if (!amountCheck.ok) return res.status(400).json({ message: amountCheck.reason });
-    if (!['requires_capture', 'succeeded'].includes(intent.status)) {
-      return res.status(400).json({ message: 'Payment has not been completed' });
-    }
-
-    // The buyer's money buys a shippable order, so the platform label is
-    // bought before the card is captured. A label failure releases the hold and
-    // leaves the auction unpaid and retryable instead of charging for an item
-    // the seller cannot dispatch.
-    const seller = await User.findById(transaction.seller);
-    const listing = await Listing.findById(transaction.listing);
-    if (!seller || !listing) {
-      return res.status(409).json({ message: 'Auction seller or listing is unavailable; payment was not captured.' });
-    }
-    const address = shippingAddress || req.user.shippingAddress || {};
-    const sellerCountry = seller.country || listing.shipsFrom || 'US';
-    const sellerAddress = seller.shippingAddress ? {
-      fullName: seller.shippingAddress.fullName || seller.name,
-      street1: seller.shippingAddress.street1 || seller.shippingAddress.street,
-      city: seller.shippingAddress.city,
-      state: seller.shippingAddress.state,
-      postalCode: seller.shippingAddress.postalCode || seller.shippingAddress.zip,
-      country: seller.shippingAddress.country || sellerCountry,
-    } : { fullName: seller.name, country: sellerCountry };
-    let label;
-    try {
-      label = await createShippingLabel({
-        fromAddress: sellerAddress,
-        toAddress: {
-          fullName: address.fullName || req.user.name,
-          street1: address.street1 || address.street || '',
-          street2: address.street2 || '',
-          city: address.city || '',
-          state: address.state || '',
-          postalCode: address.postalCode || address.zip || '',
-          country: address.country || req.user.country || 'US',
-          phone: address.phone || '',
-        },
-        weightKg: listing.weight || 0.5,
-        reference: `auction:${auction._id}`,
-        declaredValue: totalPaid,
-      });
-    } catch (labelError) {
-      console.error('Auction shipping label failed:', labelError.code || '', labelError.message);
-      try {
-        await releaseAuthorization(paymentIntentId);
-      } catch (releaseError) {
-        console.error('Auction payment release after label failure failed:', releaseError.message);
-      }
-      return res.status(502).json({
-        code: labelError.code || 'SHIPPING_LABEL_FAILED',
-        message: 'Shipping label could not be created. Your payment was not captured.',
-        retryable: labelError.retryable !== false,
-      });
-    }
-    const labelPayload = shippingLabelPayload(label);
-
-    // Capture before touching order state: a failed capture must leave the
-    // auction unpaid and retryable, never shipped against no money.
-    await capturePaymentIntent(paymentIntentId);
-
-    const paid = await Transaction.findOneAndUpdate(
-      { _id: transaction._id, status: 'pending' },
-      {
-        $set: {
-          status: 'paid',
-          'paymentBreakdown.paymentIntentId': paymentIntentId,
-          'paymentBreakdown.paymentIntentId': paymentIntentId,
-          shippingAddress: {
-            fullName: address.fullName || req.user.name,
-            street1: address.street1 || address.street || '',
-            street2: address.street2 || '',
-            city: address.city || '',
-            state: address.state || '',
-            postalCode: address.postalCode || address.zip || '',
-            country: address.country || req.user.country || 'US',
-            phone: address.phone || '',
-          },
-          'payout.status': 'pending',
-          'shipping.carrier': labelPayload.carrier,
-          'shipping.trackingNumber': labelPayload.trackingNumber,
-          'shipping.trackingUrl': labelPayload.trackingUrl,
-          'shipping.labelUrl': labelPayload.labelUrl,
-          'shipping.label': labelPayload,
-          'shipping.weight': listing.weight || 0.5,
-        },
-      },
-      { new: true },
+    const winningBid = [...auction.bids].reverse().find(
+      (bid) => String(bid.bidder) === String(auction.winner),
     );
-    if (!paid) {
-      const current = await Transaction.findById(transaction._id);
-      const existingOrder = await Order.findOne({ 'items.transaction': transaction._id });
-      return res.json({ message: 'Auction already paid', transaction: current, order: existingOrder, alreadyPaid: true });
+    const intentId = paymentIntentId || winningBid?.paymentIntentId;
+    if (!intentId) {
+      return res.status(400).json({ message: 'paymentIntentId is required' });
     }
 
-    // Seller pending balance: the same leg completion later releases.
-    const sellerEarnings = Number(paid.paymentBreakdown?.sellerEarnings || 0);
-    if (sellerEarnings > 0) {
-      await User.updateOne(
-        { _id: paid.seller },
-        { $inc: { 'balance.pending': sellerEarnings } },
-      );
-    }
-
-    let order = await Order.findOne({ 'items.transaction': paid._id });
-    if (!order && listing) {
-      order = await Order.create({
-        buyer: paid.buyer,
-        sellers: [paid.seller],
-        currency,
-        items: [{
-          listing: listing._id,
-          transaction: paid._id,
-          seller: paid.seller,
-          title: listing.title || '',
-          price: paid.itemPrice,
-          quantity: 1,
-          currency,
-          image: (listing.images && listing.images[0]) || '',
-          condition: listing.condition || '',
-          size: listing.size || '',
-          brand: listing.brand || '',
-        }],
-        shipments: [{
-          seller: paid.seller,
-          items: [paid._id],
-          shippingCost: paid.paymentBreakdown?.shippingCost || 0,
-          currency,
-          labelStatus: 'created',
-          status: 'pending',
-          carrier: labelPayload.carrier || '',
-          trackingNumber: labelPayload.trackingNumber || '',
-          trackingUrl: labelPayload.trackingUrl || '',
-          labelUrl: labelPayload.labelUrl || '',
-        }],
-        totals: {
-          subtotal: paid.paymentBreakdown?.subtotal || paid.itemPrice || 0,
-          shipping: paid.paymentBreakdown?.shippingCost || 0,
-          protectionFees: paid.paymentBreakdown?.buyerProtectionFee || 0,
-          discounts: 0,
-          total: paid.paymentBreakdown?.totalPaid || 0,
-        },
-        payment: {
-          paymentIntentId,
-          status: 'captured',
-          currency: 'USD',
-          totalHeld: paid.paymentBreakdown?.totalPaid || 0,
-        },
-        shippingAddress: paid.shippingAddress,
-      });
-    } else if (order && order.payment) {
-      order.payment.status = 'captured';
-      order.payment.paymentIntentId = paymentIntentId;
-      await order.save();
-    }
-
-    try {
-      await User.updateOne(
-        { _id: paid.seller },
-        {
-          $push: {
-            notifications: {
-              $each: [{
-                type: 'sale',
-                listing: paid.listing,
-                transaction: paid._id,
-                message: `Your auction winner paid ${formatMoney(totalPaid, currency)}. You'll earn ${formatMoney(sellerEarnings, currency)} after fees.`,
-              }],
-              $position: 0,
-            },
-          },
-        },
-      );
-    } catch (notifyError) {
-      console.error('Auction payment notification failed:', notifyError.message);
-    }
-
-    return res.json({ message: 'Auction paid', transaction: paid, order });
+    const result = await collectAuctionPayment({
+      auction,
+      transaction,
+      paymentIntentId: intentId,
+      shippingAddress: shippingAddress || transaction.shippingAddress,
+      buyerId: req.user._id,
+    });
+    return res.json({ message: 'Auction paid', transaction: result.transaction, order: result.order });
   } catch (error) {
     console.error('Auction payment error:', error);
-    return res.status(500).json({ message: 'Could not complete auction payment' });
+    return res.status(error.status || 500).json({
+      message: error.status ? error.message : 'Could not complete auction payment',
+      code: error.code,
+      retryable: error.retryable,
+    });
   }
 });
+
 
 module.exports = router;
