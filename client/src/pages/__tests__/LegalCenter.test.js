@@ -8,12 +8,22 @@ jest.mock('../../services/api', () => ({
   getLegalDocuments: jest.fn(),
 }));
 
+jest.mock('../../context/ThemeContext', () => ({
+  __esModule: true,
+  useTheme: () => globalThis.__tdTheme,
+  ThemeProvider: ({ children }) => <>{children}</>,
+}));
+
 import { getLegalDocuments } from '../../services/api';
-import { renderPage } from '../../test-utils';
+import { renderPage, resetTestState, setThemeStore } from '../../test-utils';
 import { CONTACT_EMAIL } from '../../utils/contact';
 import LegalCenter from '../LegalCenter';
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  resetTestState();
+  setThemeStore({ country: 'US' });
+});
 
 describe('LegalCenter page', () => {
   test('lists the documents the server publishes, including its titles', async () => {
@@ -36,6 +46,23 @@ describe('LegalCenter page', () => {
     expect(buyerLink).toHaveAttribute('href', '/legal/buyer');
     expect(screen.getByText('2027-02-02.1')).toBeInTheDocument();
     expect(screen.queryByText('Buyer Rules and Returns')).not.toBeInTheDocument();
+  });
+
+  test("asks for the reader's country so a published pack is listed in their language", async () => {
+    setThemeStore({ country: 'DE' });
+    getLegalDocuments.mockResolvedValue({
+      data: {
+        documents: [
+          { type: 'terms', title: 'Nutzungsbedingungen', version: 'DE-2026.1' },
+          { type: 'privacy', title: 'Datenschutzhinweis', version: 'DE-2026.1' },
+        ],
+      },
+    });
+
+    renderPage(<LegalCenter />);
+
+    expect(await screen.findByRole('link', { name: /nutzungsbedingungen/i })).toHaveAttribute('href', '/legal/terms');
+    expect(getLegalDocuments).toHaveBeenCalledWith('DE');
   });
 
   test('keeps a usable list when the documents request fails', async () => {

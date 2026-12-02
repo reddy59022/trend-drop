@@ -13,6 +13,12 @@ const { getRequiredLanguages } = require('../config/jurisdictions');
 // no response at all. Every handler here answers 500 explicitly instead.
 const FAILED = 'Legal documents are temporarily unavailable. Please try again.';
 
+// A published pack document may carry no human title (the admin template
+// stores only `content.sections`), so fall back to the reviewed registry
+// title rather than exposing the raw slug ("terms") as the page heading.
+const documentTitle = (doc, translation) =>
+  translation?.content?.title || doc.content?.title || getDocument(doc.type)?.title || doc.type;
+
 router.get('/documents', async (req, res) => {
   try {
     const country = String(req.query.country || '').toUpperCase() || null;
@@ -20,7 +26,7 @@ router.get('/documents', async (req, res) => {
     const pack = country ? await JurisdictionPolicyPack.findOne({ country, status: 'published' }).lean() : null;
     const baseline = getCountryPolicy(country);
     const countryPolicy = pack ? { status: 'approved', governingLaw: pack.governingLaw, arbitration: pack.disputeResolution, version: pack.version, language, requiredLanguages: pack.requiredLanguages, mandatoryRightsSummary: pack.mandatoryRightsSummary } : baseline;
-    res.json({ documents: pack ? pack.documents.map((doc) => { const translation = doc.translations?.find((item) => item.language === language); return { type: doc.type, version: doc.version, title: doc.type, language, localized: Boolean(translation), content: translation?.content || doc.content }; }) : getPublicDocuments(), versions: pack ? Object.fromEntries(pack.documents.map((doc) => [doc.type, doc.version])) : CURRENT_VERSIONS, country, language, countryPolicy });
+    res.json({ documents: pack ? pack.documents.map((doc) => { const translation = doc.translations?.find((item) => item.language === language); return { type: doc.type, version: doc.version, title: documentTitle(doc, translation), language, localized: Boolean(translation), content: translation?.content || doc.content }; }) : getPublicDocuments(), versions: pack ? Object.fromEntries(pack.documents.map((doc) => [doc.type, doc.version])) : CURRENT_VERSIONS, country, language, countryPolicy });
   } catch (error) {
     console.error('Legal documents failed:', error.message);
     res.status(500).json({ message: FAILED });
@@ -35,7 +41,7 @@ router.get('/documents/:type', async (req, res) => {
     const override = pack?.documents?.find((doc) => doc.type === req.params.type);
     if (override) {
       const translation = override.translations?.find((item) => item.language === language);
-      return res.json({ document: { type: override.type, version: override.version, title: override.type, language, localized: Boolean(translation), content: translation?.content || override.content, entity: require('../config/legal').ENTITY }, countryPolicy: { status: 'approved', version: pack.version, language, requiredLanguages: pack.requiredLanguages, governingLaw: pack.governingLaw, arbitration: pack.disputeResolution } });
+      return res.json({ document: { type: override.type, version: override.version, title: documentTitle(override, translation), language, localized: Boolean(translation), content: translation?.content || override.content, entity: require('../config/legal').ENTITY }, countryPolicy: { status: 'approved', version: pack.version, language, requiredLanguages: pack.requiredLanguages, governingLaw: pack.governingLaw, arbitration: pack.disputeResolution, mandatoryRightsSummary: pack.mandatoryRightsSummary } });
     }
     const document = getDocument(req.params.type);
     if (!document) return res.status(404).json({ message: 'Legal document not found' });

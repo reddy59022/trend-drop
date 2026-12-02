@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getLegalDocuments } from '../services/api';
+import { useTheme } from '../context/ThemeContext';
 import { CONTACT_EMAIL, contactMailto } from '../utils/contact';
 
 // Reviewed baseline list: keeps the page usable if the documents request
@@ -15,18 +16,21 @@ const FALLBACK_DOCUMENTS = [
 ];
 
 export default function LegalCenter() {
+  const { country } = useTheme();
   const [documents, setDocuments] = useState(FALLBACK_DOCUMENTS);
 
   useEffect(() => {
     let active = true;
-    Promise.resolve(getLegalDocuments())
+    // The country selects a published policy pack, so a reader in Germany sees
+    // the counsel-approved German titles instead of the platform baseline.
+    Promise.resolve(getLegalDocuments(country || undefined))
       .then((res) => {
         const list = res?.data?.documents;
         if (active && Array.isArray(list) && list.length > 0) setDocuments(list);
       })
       .catch(() => { /* the baseline list above stays usable */ });
     return () => { active = false; };
-  }, []);
+  }, [country]);
 
   return (
     <div className="page-container" style={{ maxWidth: 900, margin: '0 auto' }}>
