@@ -761,7 +761,7 @@ router.patch('/:id/counter', auth, async (req, res) => {
 router.patch('/:id/buyer-counter', auth, async (req, res) => {
   try {
     const { counterAmount, message } = req.body;
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -793,26 +793,39 @@ router.patch('/:id/buyer-counter', auth, async (req, res) => {
       });
     }
 
-    // Ensure counterHistory is initialized (for existing offers or bulk offers)
-    if (!offer.counterHistory) {
-      offer.counterHistory = [];
+    // Atomic transition: accepting the seller's counter and countering again
+    // are two ways out of 'countered'. Saving the whole document let both land
+    // (two taps), notifying the seller that the counter was accepted while the
+    // offer sat in buyer_countered with a stale acceptedPrice.
+    const buyerCountered = await Offer.findOneAndUpdate(
+      { _id: offer._id, buyer: req.user._id, status: 'countered' },
+      {
+        $set: {
+          status: 'buyer_countered',
+          counterAmount: numericCounter,
+          lastCounterBy: 'buyer',
+          // Reset 24h expiration window on counter
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+        // CRITICAL: full counter-offer history chain
+        $push: {
+          counterHistory: {
+            amount: numericCounter,
+            counteredBy: 'buyer',
+            message: message || '',
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!buyerCountered) {
+      const fresh = await Offer.findById(offer._id).select('status');
+      return res.status(400).json({
+        message: 'Offer is no longer waiting for a buyer counter (current status: '
+          + (fresh ? fresh.status : 'unknown') + ')',
+      });
     }
-    
-    // Update offer
-    offer.status = 'buyer_countered';
-    offer.counterAmount = numericCounter;
-    offer.lastCounterBy = 'buyer';
-    // Reset 24h expiration window on counter
-    offer.expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    
-    // CRITICAL: Push to counter history
-    offer.counterHistory.push({
-      amount: numericCounter,
-      counteredBy: 'buyer',
-      message: message || '',
-    });
-    
-    await offer.save();
+    offer = buyerCountered;
 
     // Notify seller
     const seller = await User.findById(offer.seller);
@@ -842,7 +855,7 @@ router.patch('/:id/buyer-counter', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/accept-counter', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -857,14 +870,31 @@ router.patch('/:id/accept-counter', auth, async (req, res) => {
     // GA-3b: no accepting counters on items that can no longer be purchased.
     if (!(await assertListingPurchasable(offer, res))) return;
 
-    // CRITICAL: Set the accepted price explicitly
-    offer.status = 'accepted';
-    offer.acceptedPrice = offer.counterAmount; // The seller's counter amount
-    offer.acceptedAt = new Date();
-    offer.acceptedBy = 'buyer';
-    // 24-hour window for accepted offers to purchase
-    offer.acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    await offer.save();
+    // Atomic transition (see buyer-counter): accepting and countering again
+    // both start from 'countered', so exactly one may commit.
+    const acceptedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, buyer: req.user._id, status: 'countered' },
+      {
+        $set: {
+          status: 'accepted',
+          // CRITICAL: the seller's counter amount is the price
+          acceptedPrice: offer.counterAmount,
+          acceptedAt: new Date(),
+          acceptedBy: 'buyer',
+          // 24-hour window for accepted offers to purchase
+          acceptedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      },
+      { new: true },
+    );
+    if (!acceptedOffer) {
+      const fresh = await Offer.findById(offer._id).select('status');
+      return res.status(400).json({
+        message: 'The seller has not made a counter to accept (current status: '
+          + (fresh ? fresh.status : 'unknown') + ')',
+      });
+    }
+    offer = acceptedOffer;
 
     // Notify seller
     const seller = await User.findById(offer.seller);
@@ -894,7 +924,7 @@ router.patch('/:id/accept-counter', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/seller-accept-buyer-counter', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -909,14 +939,31 @@ router.patch('/:id/seller-accept-buyer-counter', auth, async (req, res) => {
     // GA-3b: no accepting counters on items that can no longer be purchased.
     if (!(await assertListingPurchasable(offer, res))) return;
 
-    // CRITICAL: Set the accepted price explicitly
-    offer.status = 'accepted';
-    offer.acceptedPrice = offer.counterAmount; // The buyer's counter amount
-    offer.acceptedAt = new Date();
-    offer.acceptedBy = 'seller';
-    // 24-hour window for accepted offers to purchase
-    offer.acceptedUntil = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    await offer.save();
+    // Atomic transition: the seller accepting and the buyer countering again
+    // both start from 'buyer_countered', so exactly one may commit.
+    const acceptedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, seller: req.user._id, status: 'buyer_countered' },
+      {
+        $set: {
+          status: 'accepted',
+          // CRITICAL: the buyer's counter amount is the price
+          acceptedPrice: offer.counterAmount,
+          acceptedAt: new Date(),
+          acceptedBy: 'seller',
+          // 24-hour window for accepted offers to purchase
+          acceptedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      },
+      { new: true },
+    );
+    if (!acceptedOffer) {
+      const fresh = await Offer.findById(offer._id).select('status');
+      return res.status(400).json({
+        message: 'Offer is not in buyer_countered state (current status: '
+          + (fresh ? fresh.status : 'unknown') + ')',
+      });
+    }
+    offer = acceptedOffer;
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -1068,7 +1115,7 @@ router.patch('/:id/decline', auth, async (req, res) => {
 // ============================================================
 router.patch('/:id/complete', auth, async (req, res) => {
   try {
-    const offer = await Offer.findById(req.params.id);
+    let offer = await Offer.findById(req.params.id);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
     }
@@ -1100,11 +1147,20 @@ router.patch('/:id/complete', auth, async (req, res) => {
       }
     }
 
-    offer.status = 'completed';
-    if (transaction) {
-      offer.transaction = transaction._id;
+    const completedOffer = await Offer.findOneAndUpdate(
+      { _id: offer._id, status: 'accepted' },
+      {
+        $set: {
+          status: 'completed',
+          ...(transaction ? { transaction: transaction._id } : {}),
+        },
+      },
+      { new: true },
+    );
+    if (!completedOffer) {
+      return res.status(400).json({ message: 'Only accepted offers can be completed' });
     }
-    await offer.save();
+    offer = completedOffer;
 
     res.json(offer);
   } catch (error) {
