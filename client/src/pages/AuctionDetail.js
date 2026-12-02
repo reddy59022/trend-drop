@@ -10,6 +10,9 @@ import { formatPrice, formatPriceRaw, displayDateTime } from '../utils/helpers';
 import MediaCarousel from '../components/MediaCarousel';
 import CommentSection from '../components/CommentSection';
 import useDialogA11y from '../hooks/useDialogA11y';
+import { Elements } from '@stripe/react-stripe-js';
+import { loadStripe } from '@stripe/stripe-js';
+import StripeCheckoutForm from '../components/StripeCheckoutForm';
 
 // STUN servers for WebRTC - helps establish direct peer connection
 const ICE_SERVERS = [
@@ -24,6 +27,10 @@ const AuctionDetail = () => {
   const [auction, setAuction] = useState(null);
   const [loading, setLoading] = useState(true);
   const [bidAmount, setBidAmount] = useState('');
+  const [pendingPayment, setPendingPayment] = useState(null);
+  const [showPayModal, setShowPayModal] = useState(false);
+  const [stripePromise, setStripePromise] = useState(null);
+  const stripePromiseRef = useRef(null);
   const [showBidModal, setShowBidModal] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [localStream, setLocalStream] = useState(null);
@@ -104,12 +111,59 @@ const AuctionDetail = () => {
     // eslint-disable-next-line
   }, []);
 
+
+  const openAuctionPayment = async () => {
+    setShowPayModal(true);
+    if (stripePromiseRef.current) return;
+    try {
+      const res = await api.get('/payments/publishable-key');
+      if (res.data.configured && String(res.data.publishableKey || '').startsWith('pk_')) {
+        const promise = loadStripe(res.data.publishableKey);
+        stripePromiseRef.current = promise;
+        setStripePromise(promise);
+      } else {
+        toast.error('Card payments are not configured');
+        setShowPayModal(false);
+      }
+    } catch (error) {
+      console.error('Stripe init error:', error);
+      toast.error('Could not start payment');
+      setShowPayModal(false);
+    }
+  };
+
+  const handlePayWin = async (paymentMethod) => {
+    try {
+      const intentRes = await api.post(`/auctions/${auctionIdRef.current}/payment-intent`);
+      const stripe = await stripePromiseRef.current;
+      const { error, paymentIntent } = await stripe.confirmCardPayment(intentRes.data.clientSecret, {
+        payment_method: paymentMethod.id,
+      });
+      if (error) {
+        toast.error(error.message);
+        return false;
+      }
+      await api.post(`/auctions/${auctionIdRef.current}/pay`, {
+        paymentIntentId: paymentIntent.id,
+        shippingAddress: user?.shippingAddress,
+      });
+      toast.success('Auction paid — the seller will ship your item.');
+      setShowPayModal(false);
+      await fetchAuction();
+      return true;
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Payment failed');
+      return false;
+    }
+  };
+
   const fetchAuction = async () => {
     const requestedId = id;
     try {
       const res = await api.get(`/auctions/${requestedId}`);
       if (auctionIdRef.current !== requestedId) return;
       setAuction(res.data.auction);
+      setPendingPayment(res.data.pendingPayment || null);
       setViewerCount(res.data.auction.streamInfo?.viewerCount || 0);
     } catch (error) {
       if (auctionIdRef.current !== requestedId) return;
@@ -426,6 +480,7 @@ const AuctionDetail = () => {
     try {
       const res = await api.post(`/auctions/${id}/bids`, { amount });
       setAuction(res.data.auction);
+      setPendingPayment(res.data.pendingPayment || null);
       setBidAmount('');
       setShowBidModal(false);
       toast.success('Bid placed successfully!');
@@ -649,6 +704,21 @@ const AuctionDetail = () => {
             </div>
           )}
 
+
+          {/* Winning bid payment - the auction winner settles the unpaid win */}
+          {pendingPayment && !pendingPayment.paid && (
+            <div className="auction-winner glass-card" style={{ padding: 'var(--td-space-md)', margin: 'var(--td-space-md) 0', borderLeft: '4px solid var(--td-primary)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <FaTrophy style={{ color: 'var(--td-primary)' }} />
+                <strong>You won this auction</strong>
+              </div>
+              <p>Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)} to complete your order and let the seller ship it.</p>
+              <button className="btn btn-primary" onClick={openAuctionPayment}>
+                Pay {formatPrice(pendingPayment.amount, pendingPayment.currency)}
+              </button>
+            </div>
+          )}
+
           {/* Seller Info */}
           <div className="seller-card glass-card" style={{ padding: 'var(--td-space-md)', marginBottom: 'var(--td-space-md)' }}>
             <Link to={`/profile/${auction.seller?._id}`} className="seller-info" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -785,6 +855,33 @@ const AuctionDetail = () => {
               <button className="btn btn-outline" onClick={() => setShowBidModal(false)}>Cancel</button>
               <button className="btn btn-primary" onClick={handleBid}>Confirm Bid</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {showPayModal && (
+        <div className="modal-overlay" onClick={() => setShowPayModal(false)}>
+          <div className="modal-content glass-card" role="dialog" aria-modal="true" aria-label="Pay for your auction win" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420, padding: 'var(--td-space-xl)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--td-space-md)' }}>
+              <h3 style={{ margin: 0 }}>Pay for your win</h3>
+              <button className="btn btn-ghost" aria-label="Close payment" onClick={() => setShowPayModal(false)}><FaTimes /></button>
+            </div>
+            <p style={{ color: 'var(--td-text-secondary)', marginBottom: 'var(--td-space-md)' }}>
+              {formatPrice(pendingPayment.amount, pendingPayment.currency)} secures your winning bid.
+            </p>
+            {stripePromise ? (
+              <Elements stripe={stripePromise}>
+                <StripeCheckoutForm
+                  amount={pendingPayment.amount}
+                  currency={pendingPayment.currency}
+                  buttonText={`Pay ${formatPrice(pendingPayment.amount, pendingPayment.currency)}`}
+                  shippingInfo={user?.shippingAddress}
+                  onSuccess={handlePayWin}
+                />
+              </Elements>
+            ) : (
+              <p role="status">Loading secure payment…</p>
+            )}
           </div>
         </div>
       )}
