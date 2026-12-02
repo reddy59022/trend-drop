@@ -620,10 +620,11 @@ const Cart = () => {
   });
 
   // Apply bundle discount (visual only - actual discount calculated server-side).
-  // The server computes discounts on raw item prices (item currency), so the
-  // discount is converted into the preferred currency before it is subtracted
-  // from (and displayed next to) the converted totals.
-  const bundleDiscountPreferred = convertAmount(bundleDiscount, cart[0]?.currency || 'USD', currency || 'USD');
+  // Bundle values are authored in USD, and the server reports the currency it
+  // used, so a mixed-currency cart converts the discount from USD rather than
+  // assuming it was expressed in the first line's currency.
+  const bundleDiscountCurrency = bundleDiscounts[0]?.discountCurrency || 'USD';
+  const bundleDiscountPreferred = convertAmount(bundleDiscount, bundleDiscountCurrency, currency || 'USD');
   // Promo amounts are authored in the promo's own currency (USD), whatever the
   // cart is priced in, and the server says which one it used.
   const promoDiscountPreferred = appliedPromo?.discountAmount
@@ -811,11 +812,11 @@ const Cart = () => {
                 </div>
                 {bundleDiscounts.map((d, i) => (
                   <div key={i} style={{ fontSize: 11, color: 'var(--td-text-tertiary)', marginTop: 2 }}>
-                    {d.ruleName}: -{formatPrice(d.discountAmount, cart[0]?.currency || 'USD')}
+                    {d.ruleName}: -{formatPrice(convertAmount(d.discountAmount, d.discountCurrency || 'USD', currency || 'USD'), currency || 'USD')}
                   </div>
                 ))}
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--td-primary)', marginTop: 4 }}>
-                  Total Bundle Savings: -{formatPrice(bundleDiscount, cart[0]?.currency || 'USD')}
+                  Total Bundle Savings: -{formatPrice(bundleDiscountPreferred, currency || 'USD')}
                 </div>
               </div>
             )}

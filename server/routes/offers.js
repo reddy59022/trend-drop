@@ -7,6 +7,7 @@ const Transaction = require('../models/Transaction');
 const { auth } = require('../middleware/auth');
 const pushService = require('../services/pushService');
 const { isValidObjectId } = require('../utils/validators');
+const { toUsdAmount } = require('../config/currencies');
 
 // Keep malformed resource IDs at the API boundary. Without this guard,
 // Mongoose throws a CastError and clients receive an opaque 500 response.
@@ -338,7 +339,10 @@ router.post('/bundle/apply', auth, async (req, res) => {
       // Bundle pricing is a discount decision: use the current listing price,
       // never a client-supplied price that can inflate the seller's discount.
       const quantity = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
-      sellerGroups[sellerId].items.push({ ...item, price: listing.price, category: listing.category, title: listing.title, quantity });
+      sellerGroups[sellerId].items.push({
+        ...item, price: listing.price, currency: listing.currency || 'USD',
+        category: listing.category, title: listing.title, quantity,
+      });
       sellerGroups[sellerId].totalPrice += listing.price * quantity;
       sellerGroups[sellerId].totalQuantity += quantity;
     }
@@ -357,11 +361,23 @@ router.post('/bundle/apply', auth, async (req, res) => {
           eligibleItems = group.items.filter(i => rule.applicableCategories.includes(i.category));
         }
         const eligibleQuantity = eligibleItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
-        const eligibleTotal = eligibleItems.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
+        // Discount values are authored in USD, and one seller can list in more
+        // than one currency, so the base is the USD value of the eligible lines
+        // (a mixed 142 of EUR+USD is $150). The buyer sees the same USD number
+        // the checkout will actually deduct.
+        const eligibleTotal = eligibleItems.reduce(
+          (sum, i) => sum + toUsdAmount((i.price || 0) * (i.quantity || 1), i.currency),
+          0,
+        );
 
         if (eligibleQuantity >= rule.minQuantity) {
           const discountAmount = (eligibleTotal * rule.discountPercent) / 100;
-          discounts.push({ ruleId: rule._id, ruleName: rule.name, sellerId: group.seller, discountPercent: rule.discountPercent, discountAmount, eligibleQuantity, eligibleTotal, description: rule.description });
+          discounts.push({
+            ruleId: rule._id, ruleName: rule.name, sellerId: group.seller,
+            discountPercent: rule.discountPercent, discountAmount,
+            discountCurrency: 'USD', eligibleQuantity, eligibleTotal,
+            description: rule.description,
+          });
         }
       }
     }

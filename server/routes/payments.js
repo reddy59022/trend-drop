@@ -12,7 +12,7 @@ const Offer = require('../models/Offer');
 const Promo = require('../models/Promo');
 const BundleRule = require('../models/BundleRule');
 const Order = require('../models/Order');
-const { toUsdCents, toUsdAmount } = require('../config/currencies');
+const { toUsdCents, toUsdAmount, convertPrice } = require('../config/currencies');
 const { formatMoney } = require('../utils/money');
 const {
   stripe,
@@ -470,7 +470,12 @@ router.post('/create-intent', auth, async (req, res) => {
         }
         const eligibleQuantity = eligibleItems.reduce((sum, d) => sum + d.quantity, 0);
         if (eligibleQuantity >= rule.minQuantity) {
-          const eligibleSubtotal = eligibleItems.reduce((sum, d) => sum + (d.salePrice * d.quantity), 0);
+          // A seller can list in several currencies, so the bundle base is the
+          // USD value of the eligible lines (a mixed 142 of EUR+USD is $150).
+          const eligibleSubtotal = eligibleItems.reduce(
+            (sum, d) => sum + toUsdAmount(d.salePrice * d.quantity, d.listing.currency),
+            0,
+          );
           const discount = eligibleSubtotal * (rule.discountPercent / 100);
           const roundedDiscount = Math.round(discount * 100) / 100;
           bundleDiscountTotal += roundedDiscount;
@@ -498,13 +503,20 @@ router.post('/create-intent', auth, async (req, res) => {
     // Credit and the order must share one currency; a mixed or converted cart
     // keeps the card flow (credit remains available as partial credit).
     const orderCurrency = listingCurrencies.length === 1 ? listingCurrencies[0] : null;
+    // The order total is in the order's currency, but the discounts are USD:
+    // subtracting a USD discount from a EUR total understated the order (and
+    // could wrongly decide the account credit covers it).
+    const discountUsd = promoDiscount + bundleDiscountTotal;
+    const discountInOrderCurrency = orderCurrency === 'USD'
+      ? discountUsd
+      : convertPrice(discountUsd, orderCurrency);
     const accountCurrencyOrderCents = orderCurrency === accountCurrency
       ? Math.max(0, Math.round((itemData.reduce(
         (sum, d) => sum + (d.salePrice * d.quantity)
           + d.breakdown.buyer.shippingCost
           + (d.breakdown.buyer.buyerProtectionFee * d.quantity),
         0,
-      ) - promoDiscount - bundleDiscountTotal) * 100))
+      ) - discountInOrderCurrency) * 100))
       : null;
     const accountBalanceCents = Math.round((Number(req.user.balance?.available) || 0) * 100);
     const creditOnly = Boolean(
@@ -972,19 +984,35 @@ router.post('/confirm-batch', auth, async (req, res) => {
     }
     for (const source of sources) {
       const candidates = source.candidates.length ? source.candidates : orderPlans;
-      const availableCents = candidates.reduce(
-        (sum, p) => sum + Math.max(0, Math.round((p.itemSubtotal - (p.discountAmount || 0)) * 100)),
+      const planCurrency = (p) => p.listing.currency || 'USD';
+      // The discount is a USD amount (promo values, bundle percentages and
+      // thresholds are all authored in the settlement currency), so it is
+      // shared out by each plan's USD value: splitting €92 (=$100) against $50
+      // by the raw numbers 92/50 handed the EUR line 64.8% of the discount
+      // instead of 66.7%. Each share is then expressed in the plan's own
+      // currency, because that is the unit of the subtotal it reduces.
+      const planUsdCents = candidates.map((p) => toUsdCents(p.itemSubtotal, planCurrency(p)));
+      const capacityUsdCents = (p, i) => Math.max(
         0,
+        planUsdCents[i] - toUsdCents(p.discountAmount || 0, planCurrency(p)),
       );
-      let remaining = Math.min(Math.max(0, Math.round(source.amount * 100)), availableCents);
-      const totalCandidateCents = candidates.reduce((sum, p) => sum + Math.round(p.itemSubtotal * 100), 0);
+      const sourceCents = Math.max(0, Math.round(source.amount * 100));
+      const totalUsdCents = planUsdCents.reduce((sum, cents) => sum + cents, 0) || 1;
+      const totalCapacity = candidates.reduce((sum, p, i) => sum + capacityUsdCents(p, i), 0);
+      let remaining = Math.min(sourceCents, totalCapacity);
       candidates.forEach((plan, index) => {
-        const capacity = Math.max(0, Math.round((plan.itemSubtotal - (plan.discountAmount || 0)) * 100));
-        const share = index === candidates.length - 1
+        const capacity = capacityUsdCents(plan, index);
+        // Integer cents keep the split exact; the last eligible line takes the
+        // rounding remainder so the whole discount is always applied.
+        const shareUsdCents = index === candidates.length - 1
           ? Math.min(remaining, capacity)
-          : Math.min(remaining, Math.round(source.amount * 100 * Math.round(plan.itemSubtotal * 100) / Math.max(1, totalCandidateCents)), capacity);
-        plan.discountAmount = Math.round(((plan.discountAmount || 0) + share / 100) * 100) / 100;
-        remaining -= share;
+          : Math.min(remaining, Math.round((sourceCents * planUsdCents[index]) / totalUsdCents), capacity);
+        const shareLocal = Math.min(
+          convertPrice(shareUsdCents / 100, planCurrency(plan)),
+          Math.max(0, plan.itemSubtotal - (plan.discountAmount || 0)),
+        );
+        plan.discountAmount = Math.round(((plan.discountAmount || 0) + Math.round(shareLocal * 100) / 100) * 100) / 100;
+        remaining -= shareUsdCents;
       });
     }
     // LOOP-BREAK FIX: only enforce amount parity when the intent carries a

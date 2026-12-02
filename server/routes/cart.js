@@ -508,9 +508,10 @@ router.post('/checkout', auth, async (req, res) => {
       }
     }
 
+    // Intent metadata carries both discounts in USD (the settlement currency),
+    // so they convert as USD rather than as the first line's currency.
     const metaDiscount = (Number(pi.metadata?.promoDiscount) || 0) + (Number(pi.metadata?.bundleDiscount) || 0);
-    const discountCurrency = plannedLines[0]?.listing.currency || 'USD';
-    const metaDiscountCents = toUsdCents(metaDiscount, discountCurrency);
+    const metaDiscountCents = Math.round(metaDiscount * 100);
     const expectedListCents = Math.max(0, listCents - metaDiscountCents);
     const expectedOfferCents = Math.max(0, offerCents - metaDiscountCents);
 
