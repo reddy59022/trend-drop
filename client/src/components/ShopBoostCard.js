@@ -9,15 +9,21 @@ const ShopBoostCard = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [boostedCount, setBoostedCount] = useState(0);
+  // A failed read used to leave shopBoost null, which painted the card as
+  // "off" with a live Turn On button — telling a seller paying for a boost
+  // that it was inactive. Show the unknown state instead and let them retry.
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => { fetchStatus(); }, []);
 
   const fetchStatus = async () => {
+    setLoading(true);
+    setFailed(false);
     try {
       const res = await api.get('/shop-boost');
       setShopBoost(res.data.shopBoost || { active: false });
       setBoostedCount(res.data.boostedListings || 0);
-    } catch {} finally { setLoading(false); }
+    } catch { setFailed(true); } finally { setLoading(false); }
   };
 
   const toggle = async () => {
@@ -38,6 +44,20 @@ const ShopBoostCard = () => {
   };
 
   if (loading) return <div className="skeleton" style={{ height: 140, borderRadius: 'var(--td-radius-lg)' }} />;
+
+  if (failed) {
+    return (
+      <div className="glass-card" style={{ padding: 'var(--td-space-xl)', marginBottom: 'var(--td-space-lg)', borderRadius: 'var(--td-radius-xl)' }}>
+        <h3 style={{ fontSize: 18, fontWeight: 800, margin: '0 0 6px' }}>Boost Whole Shop</h3>
+        <p style={{ fontSize: 14, color: 'var(--td-text-secondary)', margin: '0 0 16px' }}>
+          Could not load your shop boost. Its current state is unknown, so nothing has been changed.
+        </p>
+        <button type="button" className="btn btn-outline btn-lg" onClick={fetchStatus} style={{ width: '100%', justifyContent: 'center' }}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   const active = shopBoost?.active === true;
   const endDate = shopBoost?.endDate ? new Date(shopBoost.endDate) : null;

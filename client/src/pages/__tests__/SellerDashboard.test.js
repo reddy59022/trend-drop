@@ -25,6 +25,7 @@ import {
   createBundleRule, updateBundleRule, deleteBundleRule, getPromos, createPromo,
   updatePromo, deletePromo, sendOfferToLikers, getBulkOffers,
 } from '../../services/api';
+import { toast } from 'react-toastify';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing } from '../../test-utils';
 
 import SellerDashboard from '../SellerDashboard';
@@ -260,5 +261,17 @@ test('shows Total Sales, Your Earnings and Pending Payout without exposing Commi
     expect(1386.57 + 4445.6).toBeCloseTo(5832.17, 2);
     // And the UI still hides the internal platform cut.
     expect(screen.queryByText('Commission')).not.toBeInTheDocument();
+  });
+
+  test('a failed promo load says so instead of showing an empty promo list', async () => {
+    getPromos.mockRejectedValue(new Error('offline'));
+    renderPage(<SellerDashboard />);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not load your promo codes'));
+  });
+
+  test('a failed bundle-rule load says so instead of showing no rules', async () => {
+    getBundleRules.mockRejectedValue(new Error('offline'));
+    renderPage(<SellerDashboard />);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Could not load your bundle rules'));
   });
 });

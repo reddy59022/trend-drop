@@ -33,4 +33,17 @@ describe('ShopBoostCard', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Turn Off/i }));
     await waitFor(() => expect(api.patch).toHaveBeenCalledWith('/shop-boost/deactivate'));
   });
+
+  test('a failed status read offers a retry instead of a fake off state', async () => {
+    api.get.mockRejectedValueOnce(new Error('offline'));
+    render(<ShopBoostCard />);
+
+    expect(await screen.findByText(/Could not load your shop boost/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Turn On Shop Boost/i })).not.toBeInTheDocument();
+
+    api.get.mockResolvedValueOnce({ data: { shopBoost: { active: true, endDate: new Date(Date.now() + 864e5).toISOString() }, boostedListings: 3 } });
+    fireEvent.click(screen.getByRole('button', { name: /Retry/i }));
+
+    expect(await screen.findByText('Active')).toBeInTheDocument();
+  });
 });

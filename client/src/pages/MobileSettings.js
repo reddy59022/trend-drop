@@ -5,6 +5,7 @@ import { toast } from 'react-toastify';
 import api from '../services/api';
 import { isNative } from '../services/native';
 import { useTheme } from '../context/ThemeContext';
+import { formatPrice } from '../utils/helpers';
 import { FaBell, FaMapMarkerAlt, FaCamera, FaBarcode, FaFingerprint, FaMobileAlt, FaSave } from 'react-icons/fa';
 
 const DEFAULT_PREFERENCES = {
@@ -247,7 +248,7 @@ function MobileSettings() {
             </button>
             {shippingEstimate && (
               <div style={{ marginTop: 'var(--td-space-sm)', padding: 'var(--td-space-sm)', background: 'var(--td-surface-secondary)', borderRadius: 'var(--td-radius-sm)' }}>
-                <strong>Estimated Shipping:</strong> ${shippingEstimate.shippingCost} - {shippingEstimate.estimatedDays} days
+                <strong>Estimated Shipping:</strong> {formatPrice(shippingEstimate.shippingCost, 'USD')} - {shippingEstimate.estimatedDays} days
               </div>
             )}
           </div>

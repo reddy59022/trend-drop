@@ -35,6 +35,7 @@ jest.mock('../../services/api', () => ({
 }));
 
 import api from '../../services/api';
+import { setPreferredCurrency } from '../../utils/helpers';
 import Navbar from '../Navbar';
 
 const baseTheme = (overrides = {}) => ({
@@ -334,5 +335,26 @@ describe('Navbar Shop mega-menu — category navigation', () => {
     const toggle = await screen.findByRole('button', { name: /light mode/i });
     fireEvent.click(toggle);
     expect(globalThis.__tdThemeMock.toggleTheme).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('search suggestion prices', () => {
+  afterEach(() => setPreferredCurrency('USD'));
+
+  test('are converted and formatted in the display currency', async () => {
+    // A $45 listing seen by a euro shopper is €41.40. The suggestion used to
+    // print the raw number behind a hard-coded symbol list, so it read "€45".
+    setPreferredCurrency('EUR');
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('/listings/search')) {
+        return Promise.resolve({ data: { listings: [{ _id: 'l1', title: 'Wool Coat', price: 45, currency: 'USD' }] } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderNavbar({ currency: 'EUR' });
+    fireEvent.change(screen.getByPlaceholderText(/Search brands, items/i), { target: { value: 'wool' } });
+
+    expect(await screen.findByText('€41.40')).toBeInTheDocument();
   });
 });

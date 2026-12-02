@@ -21,6 +21,7 @@ jest.mock('browser-image-compression', () => ({ __esModule: true, default: jest.
 
 import api from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing  } from '../../test-utils';
+import { setPreferredCurrency } from '../../utils/helpers';
 
 import MobileSettings from '../MobileSettings';
 
@@ -68,5 +69,24 @@ describe('MobileSettings page', () => {
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(globalThis.__tdTheme.toggleTheme).toHaveBeenCalled();
+  });
+});
+
+describe('MobileSettings shipping estimate', () => {
+  afterEach(() => setPreferredCurrency('USD'));
+
+  test('is shown in the display currency, not a hard-coded dollar sign', async () => {
+    setPreferredCurrency('EUR');
+    api.get.mockImplementation((url) => {
+      if (String(url).includes('/mobile/shipping-estimate')) {
+        return Promise.resolve({ data: { shippingCost: 3.99, estimatedDays: 5 } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+
+    renderPage(<MobileSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: /Get Shipping Estimate/i }));
+
+    expect(await screen.findByText(/€3\.67/)).toBeInTheDocument();
   });
 });

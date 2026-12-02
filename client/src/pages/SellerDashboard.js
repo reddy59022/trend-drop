@@ -73,11 +73,15 @@ const SellerDashboard = () => {
   };
 
   const fetchBundleRules = async () => {
-    try { const res = await getBundleRules(); setBundleRules(Array.isArray(res.data) ? res.data : []); } catch {}
+    try { const res = await getBundleRules(); setBundleRules(Array.isArray(res.data) ? res.data : []); }
+    catch { toast.error('Could not load your bundle rules'); }
   };
 
   const fetchPromos = async () => {
-    try { const res = await getPromos(); setPromos(Array.isArray(res.data) ? res.data : []); } catch {}
+    try { const res = await getPromos(); setPromos(Array.isArray(res.data) ? res.data : []); }
+    // An empty list on failure reads as "no promo codes yet", inviting the
+    // seller to recreate codes that already exist.
+    catch { toast.error('Could not load your promo codes'); }
   };
 
   const fetchListings = async () => {
@@ -88,7 +92,7 @@ const SellerDashboard = () => {
       // Reflect reality in the bulk toggle: ON when every listing has
       // auto-respond enabled (Feature 4).
       setBulkAutoRespond(rows.length > 0 && rows.every((l) => l.autoRespond?.enabled === true));
-    } catch {}
+    } catch { toast.error('Could not load your listings'); }
   };
 
   // Bundle CRUD

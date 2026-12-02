@@ -438,7 +438,12 @@ router.post('/to-likers', auth, async (req, res) => {
     const User = require('../models/User');
     const likers = await User.find({ _id: { $in: listing.likes || [] } });
     await Promise.all(likers.map(liker => {
-      liker.notifications.unshift({ type: 'offer', from: req.user._id, listing: listing._id, message: `Exclusive offer! ${discountType === 'percentage' ? discountValue + '% off' : '$' + discountValue + ' off'} "${listing.title}" — limited time!` });
+      // The discount is in the listing's own currency; a bare "$" told a euro
+      // shopper the wrong thing about the offer they were being given.
+      const discountLabel = discountType === 'percentage'
+        ? `${numericDiscount}% off`
+        : `${listing.currency || 'USD'} ${numericDiscount} off`;
+      liker.notifications.unshift({ type: 'offer', from: req.user._id, listing: listing._id, message: `Exclusive offer! ${discountLabel} "${listing.title}" — limited time!` });
       return liker.save();
     }));
 

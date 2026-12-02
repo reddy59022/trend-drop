@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useTheme } from '../context/ThemeContext';
 import api from '../services/api';
-import { currencies as CURRENCY_MAP, getCurrencyByCountry } from '../utils/helpers';
+import { currencies as CURRENCY_MAP, formatPrice, getCurrencyByCountry } from '../utils/helpers';
 import { 
   FaSearch, 
   FaBars, 
@@ -438,12 +438,7 @@ const Navbar = () => {
                   <div className="search-suggestion-info">
                     <span className="search-suggestion-title">{item.title}</span>
                     <span className="search-suggestion-price">
-                      {currency === 'USD' ? '$' : 
-                       currency === 'EUR' ? '€' : 
-                       currency === 'GBP' ? '£' : 
-                       currency === 'JPY' ? '¥' : 
-                       currency === 'INR' ? '₹' : '$'}
-                      {item.price}
+                      {formatPrice(item.price, item.currency || 'USD')}
                     </span>
                   </div>
                 </button>
