@@ -237,21 +237,42 @@ describe('Transactions Pagination & Filtering', () => {
       await createTransaction('cancelled');
     });
 
-    test('TS.1 Sold tab defaults to paid+processing', async () => {
+    test('TS.1 Sold tab defaults to every status', async () => {
+      // The tab is a role filter: narrowing status by default hid delivered,
+      // refunded and pending sales. Status only filters when asked for.
       const res = await request(app)
         .get('/api/transactions?type=sold')
         .set('Authorization', `Bearer ${sellerToken}`)
         .expect(200);
-      expect(res.body.transactions.length).toBe(2);
-      res.body.transactions.forEach(t => expect(['paid', 'processing']).toContain(t.status));
+      expect(res.body.transactions.length).toBe(6);
+      const statuses = res.body.transactions.map(t => t.status).sort();
+      expect(statuses).toEqual(['cancelled', 'completed', 'delivered', 'paid', 'processing', 'shipped'].sort());
     });
 
-    test('TS.2 Bought tab defaults to active orders', async () => {
+    test('TS.2 Bought tab defaults to every status', async () => {
       const res = await request(app)
         .get('/api/transactions?type=bought')
         .set('Authorization', `Bearer ${buyerToken}`)
         .expect(200);
-      res.body.transactions.forEach(t => expect(['paid', 'processing', 'shipped', 'in_transit']).toContain(t.status));
+      expect(res.body.transactions.length).toBe(6);
+      const statuses = res.body.transactions.map(t => t.status).sort();
+      expect(statuses).toEqual(['cancelled', 'completed', 'delivered', 'paid', 'processing', 'shipped'].sort());
+    });
+
+    test('TS.2b status=all is identical to omitting the filter', async () => {
+      const cases = [
+        ['sold', sellerToken],
+        ['bought', buyerToken],
+        ['all', sellerToken],
+        ['all', buyerToken],
+      ];
+      for (const [type, token] of cases) {
+        const res = await request(app)
+          .get(`/api/transactions?type=${type}&status=all`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        expect(res.body.transactions.length).toBe(6);
+      }
     });
 
     test('TS.3 All tab shows everything', async () => {

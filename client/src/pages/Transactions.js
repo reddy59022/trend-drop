@@ -5,24 +5,20 @@ import { useAuth } from '../context/AuthContext';
 import { formatPrice, getStatusColor, getStatusLabel, formatDate, defaultListingImage } from '../utils/helpers';
 import { FaTruck, FaCheckCircle, FaClock, FaBox, FaShoppingBag, FaDollarSign, FaExclamationTriangle, FaChevronDown, FaChevronUp, FaChevronLeft, FaChevronRight, FaFilter } from 'react-icons/fa';
 
-// All possible transaction statuses grouped by category for the filter UI
+// All possible transaction statuses grouped by category for the filter UI.
+// Keep this list equal to Transaction.status's enum: a missing status is a
+// status the Sold/Bought tabs can never show.
 const STATUS_GROUPS = [
+  { label: 'Awaiting Payment', statuses: ['pending'] },
   { label: 'Sold & Ready to Ship', statuses: ['paid', 'processing'] },
   { label: 'In Transit', statuses: ['shipped', 'in_transit', 'out_for_delivery'] },
-  { label: 'Delivered', statuses: ['delivered', 'completed', 'buyer_confirmed'] },
+  // Not "Delivered": a group header must not read the same as the status
+  // inside it, or filtering by that status is ambiguous to read and to test.
+  { label: 'Delivered & Completed', statuses: ['delivered', 'completed', 'buyer_confirmed'] },
   { label: 'Cancelled / Refunded', statuses: ['cancelled', 'cancelled_by_buyer', 'cancelled_by_seller', 'auto_cancelled', 'refunded'] },
   { label: 'Returns', statuses: ['returned', 'return_requested', 'return_accepted', 'return_rejected', 'return_in_transit', 'return_delivered'] },
   { label: 'Disputed / Chargeback', statuses: ['disputed', 'dispute_resolved', 'chargeback_open', 'chargeback_won', 'chargeback_lost'] },
 ];
-
-// Default status filters per type tab
-const ALL_STATUSES = STATUS_GROUPS.flatMap(group => group.statuses);
-
-const DEFAULT_STATUSES = {
-  sold: ['paid', 'processing'],           // sold & ready to ship
-  bought: ['paid', 'processing', 'shipped', 'in_transit'], // active orders
-  all: null,                              // no filter (show everything)
-};
 
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
@@ -106,15 +102,13 @@ function Transactions() {
   const [showStatusDropdown, setShowStatusDropdown] = useState(false);
 
   const getStatusFilterString = useCallback(() => {
-    // `[]` is the explicit "All Statuses" choice. It must send every known
-    // status: omitting the parameter makes the server re-apply the type's
-    // default filter, so delivered/refunded sales never appeared there.
-    if (statusFilter !== null) {
-      return (statusFilter.length ? statusFilter : ALL_STATUSES).join(',');
-    }
-    const defaults = DEFAULT_STATUSES[filter];
-    return defaults ? defaults.join(',') : '';
-  }, [statusFilter, filter]);
+    // The tabs filter by role, never by status: a Sold or Bought tab shows
+    // pending through refunded orders until the member narrows it. `[]` is the
+    // explicit "All Statuses" choice and is sent as `all`, so the server's
+    // schema (not a hardcoded list here) decides what "every status" means.
+    if (statusFilter === null) return '';
+    return statusFilter.length ? statusFilter.join(',') : 'all';
+  }, [statusFilter]);
 
   // Sequence guard: rapid filter/page switching fires overlapping requests;
   // a slow stale response must not overwrite fresher data.
@@ -182,7 +176,7 @@ function Transactions() {
     }
   };
 
-  const activeStatuses = statusFilter !== null ? statusFilter : (DEFAULT_STATUSES[filter] || []);
+  const activeStatuses = statusFilter || [];
 
   const getActiveStatusLabel = () => {
     if (activeStatuses.length === 0) return 'All Statuses';
@@ -223,9 +217,6 @@ function Transactions() {
             style={{ display: 'flex', alignItems: 'center', gap: 6 }}
           >
             <FaFilter /> {getActiveStatusLabel()}
-            {activeStatuses.length > 0 && filter !== 'all' && (
-              <span style={{ fontSize: 11, background: 'var(--td-primary)', color: '#fff', borderRadius: 8, padding: '1px 6px' }}>default</span>
-            )}
           </button>
           {showStatusDropdown && (
             <div className="status-dropdown" style={{
@@ -242,7 +233,7 @@ function Transactions() {
                   color: activeStatuses.length === 0 ? 'var(--td-primary-dark)' : 'var(--td-text-primary)',
                 }}
               >
-                ✓ All Statuses
+                {activeStatuses.length === 0 ? '✓ All Statuses' : 'All Statuses'}
               </div>
               {STATUS_GROUPS.map(group => (
                 <div key={group.label}>

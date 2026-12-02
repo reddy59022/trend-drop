@@ -1027,13 +1027,16 @@ router.post('/offer/:offerId', auth, async (req, res) => {
 //   page: page number (default: 1)
 //   limit: items per page (default: 20, max: 100)
 //
-// Default status filters applied when no explicit status is provided:
-//   sold   -> ['paid', 'processing']              (sold & ready to ship)
-//   bought -> ['paid', 'processing', 'shipped', 'in_transit']  (active orders)
-//   all    -> no status filter
+// The tabs are ROLE filters (all / bought / sold); status is a separate,
+// explicit filter. Applying a hidden per-tab status default made delivered,
+// completed, refunded, cancelled, disputed and pending orders invisible on the
+// Sold and Bought tabs, so no tab filters by status unless the caller asks.
+const TRANSACTION_STATUSES = Transaction.schema.path('status').enumValues;
+
 router.get('/', auth, async (req, res) => {
   try {
-    const { type = 'all', status } = req.query;
+    const type = String(req.query.type || 'all').toLowerCase();
+    const status = req.query.status;
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const rawLimit = parseInt(req.query.limit);
     const limit = Math.min(Math.max(1, isNaN(rawLimit) ? 20 : rawLimit), 100);
@@ -1048,21 +1051,18 @@ router.get('/', auth, async (req, res) => {
       query.$or = [{ buyer: req.user._id }, { seller: req.user._id }];
     }
 
-    // Build status filter
-    if (status) {
-      // Explicit status filter from client
-      const statusList = status.split(',').map(s => s.trim()).filter(Boolean);
-      query.status = { $in: statusList };
-    } else {
-      // Apply default status filter based on type
-      if (type === 'sold') {
-        // Default: sold items that are paid/processing (ready to ship)
-        query.status = { $in: ['paid', 'processing'] };
-      } else if (type === 'bought') {
-        // Default: active bought items (in progress)
-        query.status = { $in: ['paid', 'processing', 'shipped', 'in_transit'] };
+    // Build status filter. `status=all` (and any list that contains only
+    // values this model does not know) means "every status": an unknown value
+    // must never produce an empty page, and the tab must never lose a status
+    // the schema gains later.
+    if (status !== undefined && String(status).trim() !== '') {
+      const requested = [...new Set(
+        String(status).split(',').map(s => s.trim()).filter(Boolean),
+      )];
+      const known = requested.filter(s => TRANSACTION_STATUSES.includes(s));
+      if (known.length) {
+        query.status = { $in: known };
       }
-      // type === 'all' -> no status filter (show everything)
     }
 
     // Execute paginated query

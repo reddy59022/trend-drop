@@ -44,12 +44,17 @@ describe('Transactions page', () => {
     const cards = document.querySelectorAll('.glass-card');
     expect(cards.length).toBeGreaterThan(0);
   });
-  test('filter tabs refetch with the selected type and default status', async () => {
+  test('filter tabs refetch with the selected type and no hidden status filter', async () => {
+    // The tabs are role filters. A tab must not narrow status by itself: that
+    // is what hid delivered, refunded and pending orders from Sold/Bought.
     getTransactions.mockResolvedValue({ data: { transactions: [], pagination: emptyPagination } });
     renderPage(<Transactions />);
     await screen.findByText('No orders found');
     fireEvent.click(screen.getByRole('button', { name: /Sold/ }));
-    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'sold', page: 1, limit: 20, status: 'paid,processing' }));
+    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'sold', page: 1, limit: 20 }));
+    await screen.findByText('No orders found');
+    fireEvent.click(screen.getByRole('button', { name: /Bought/ }));
+    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'bought', page: 1, limit: 20 }));
   });
   test('pagination controls appear when there are multiple pages', async () => {
     const txns = Array.from({ length: 20 }, (_, i) => ({ _id: `txn${i}`, status: 'paid', currency: 'USD', buyer: { _id: 'user123' }, seller: { _id: 'seller1' }, listing: { title: `Item ${i}` }, shipping: {}, paymentBreakdown: { subtotal: 40, shippingCost: 5, buyerProtectionFee: 2, totalPaid: 47 } }));
@@ -58,20 +63,47 @@ describe('Transactions page', () => {
     expect(await screen.findByText('1 / 3')).toBeInTheDocument();
     expect(screen.getByText('Next')).toBeInTheDocument();
   });
-  test('All Statuses sends every known status so delivered sales appear', async () => {
+  test.each([
+    ['Sold', 'sold'],
+    ['Bought', 'bought'],
+    ['All', 'all'],
+  ])('All Statuses on the %s tab asks the server for every status', async (label, type) => {
     getTransactions.mockResolvedValue({ data: { transactions: [], pagination: emptyPagination } });
     renderPage(<Transactions />);
     await screen.findByText('No orders found');
-    fireEvent.click(screen.getByRole('button', { name: /Sold/ }));
-    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'sold', page: 1, limit: 20, status: 'paid,processing' }));
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}$`) }));
     await screen.findByText('No orders found');
-    fireEvent.click(screen.getByRole('button', { name: /2 Statuses/i }));
-    fireEvent.click(screen.getByText('✓ All Statuses'));
+    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type, page: 1, limit: 20 }));
+
+    fireEvent.click(screen.getByRole('button', { name: /All Statuses/i }));
+    fireEvent.click(screen.getByText(/✓ All Statuses/));
     await waitFor(() => {
       const last = getTransactions.mock.calls[getTransactions.mock.calls.length - 1][0];
-      expect(last.status).toContain('delivered');
-      expect(last.status).toContain('refunded');
+      // The server owns the status enum; the page must not ship a stale copy.
+      expect(last.status).toBe('all');
     });
+  });
+
+  test('every status can be selected on Sold and Bought, including pending', async () => {
+    getTransactions.mockResolvedValue({ data: { transactions: [], pagination: emptyPagination } });
+    renderPage(<Transactions />);
+    await screen.findByText('No orders found');
+
+    fireEvent.click(screen.getByRole('button', { name: /Sold/ }));
+    await screen.findByText('No orders found');
+    fireEvent.click(screen.getByRole('button', { name: /All Statuses/i }));
+    // pending is a real transaction status and must be reachable in the UI.
+    expect(screen.getByText('Awaiting Payment')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Delivered'));
+    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'sold', page: 1, limit: 20, status: 'delivered' }));
+
+    await screen.findByText('No orders found');
+    fireEvent.click(screen.getByRole('button', { name: /Bought/ }));
+    await screen.findByText('No orders found');
+    fireEvent.click(screen.getByRole('button', { name: /All Statuses/i }));
+    fireEvent.click(screen.getByText('Refunded'));
+    await waitFor(() => expect(getTransactions).toHaveBeenCalledWith({ type: 'bought', page: 1, limit: 20, status: 'refunded' }));
   });
   test('status filter dropdown allows selecting a status', async () => {
     getTransactions.mockResolvedValue({ data: { transactions: [], pagination: emptyPagination } });
