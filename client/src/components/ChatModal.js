@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { FaTimes, FaPaperPlane, FaSpinner, FaStore, FaCheck, FaTimesCircle, FaExchangeAlt, FaClock, FaTag, FaShoppingBag, FaComment } from 'react-icons/fa';
 import { startConversation, getConversationWithUser } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -19,16 +19,62 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
   const pollIntervalRef = useRef(null);
   const { dialogProps } = useDialogA11y({ isOpen, onClose, titleId: 'chat-modal-title' });
 
-  useEffect(() => {
-    if (isOpen && user) {
-      loadConversation();
-      pollIntervalRef.current = setInterval(loadConversation, 3000);
+  // Identity of the thread on screen: this person, about this listing. The
+  // effect below used to depend only on isOpen/user, so swapping the seller or
+  // listing while the modal stayed open kept polling (and showing) the previous
+  // conversation.
+  const listingIdForThread = listing?._id || listing?.id;
+  const sellerIdForThread = seller?._id || seller?.id;
+  const userIdForThread = user?.id || user?._id;
+  const conversationKey = isOpen && userIdForThread && listingIdForThread && sellerIdForThread
+    ? `${sellerIdForThread}:${listingIdForThread}`
+    : null;
+  const conversationKeyRef = useRef(conversationKey);
+  conversationKeyRef.current = conversationKey;
+
+  const loadConversation = useCallback(async () => {
+    const key = conversationKeyRef.current;
+    if (!key || !userIdForThread || !listingIdForThread || !sellerIdForThread) return;
+    try {
+      // Unified thread: ALL past/current/future messages with this person,
+      // across every listing, plus every offer exchanged between us. The
+      // server marks everything as read on load.
+      const res = await getConversationWithUser(sellerIdForThread);
+      // A slow response for the previous chat must never paint over the one on
+      // screen now.
+      if (conversationKeyRef.current !== key) return;
+      const data = res.data || {};
+      setMessages(Array.isArray(data.messages) ? data.messages : []);
+      // Offers come back as an array (one per listing discussed) — surface the
+      // one that belongs to the listing this chat was opened from, falling
+      // back to the newest active offer between the two users.
+      const offers = Array.isArray(data.offers) ? data.offers : [];
+      const currentListingId = listingIdForThread;
+      const currentOffer =
+        offers.find((o) => (o.listing?._id || o.listing) === currentListingId) ||
+        offers.find((o) => ['pending', 'countered', 'buyer_countered'].includes(o.status)) ||
+        offers[0] || null;
+      setOffer(currentOffer);
+    } catch (error) {
+      if (conversationKeyRef.current !== key) return;
+      setMessages([]);
     }
+    if (conversationKeyRef.current === key) setLoading(false);
+  }, [userIdForThread, listingIdForThread, sellerIdForThread]);
+
+  useEffect(() => {
+    if (!conversationKey) return undefined;
+    // Clear the previous thread immediately: while the new fetch is in flight
+    // the modal would otherwise show another seller's messages and offer.
+    setMessages([]);
+    setOffer(null);
+    setLoading(true);
+    loadConversation();
+    pollIntervalRef.current = setInterval(loadConversation, 3000);
     return () => {
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
     };
-    // eslint-disable-next-line
-  }, [isOpen, user]);
+  }, [conversationKey, loadConversation]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -43,31 +89,6 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
     }
   }, [offer]);
 
-  const loadConversation = async () => {
-    if (!user || !listing || !seller) return;
-    try {
-      // Unified thread: ALL past/current/future messages with this person,
-      // across every listing, plus every offer exchanged between us. The
-      // server marks everything as read on load.
-      const res = await getConversationWithUser(seller._id || seller.id);
-      const data = res.data || {};
-      setMessages(Array.isArray(data.messages) ? data.messages : []);
-      // Offers come back as an array (one per listing discussed) — surface the
-      // one that belongs to the listing this chat was opened from, falling
-      // back to the newest active offer between the two users.
-      const offers = Array.isArray(data.offers) ? data.offers : [];
-      const currentListingId = listing._id || listing.id;
-      const currentOffer =
-        offers.find((o) => (o.listing?._id || o.listing) === currentListingId) ||
-        offers.find((o) => ['pending', 'countered', 'buyer_countered'].includes(o.status)) ||
-        offers[0] || null;
-      setOffer(currentOffer);
-    } catch (error) {
-      setMessages([]);
-    }
-    setLoading(false);
-  };
-
   const handleSend = async (e) => {
     e.preventDefault();
     if (!newMessage.trim() || sending) return;
@@ -77,8 +98,8 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
       // find-or-creates the per-listing thread and appends, so every message
       // stays tied to the right item inside the unified per-person view.
       await startConversation({
-        listingId: listing._id,
-        sellerId: seller._id || seller.id,
+        listingId: listingIdForThread,
+        sellerId: sellerIdForThread,
         text: newMessage.trim(),
       });
       setNewMessage('');
