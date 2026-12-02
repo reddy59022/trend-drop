@@ -4,7 +4,10 @@ import api from '../services/api';
 import { FaGavel, FaPlus, FaUser, FaTag, FaEye, FaClock, FaCalendarAlt, FaCheckCircle } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import { useAuth } from '../context/AuthContext';
-import { formatPrice, formatPriceRaw, defaultListingImage, displayDateTime } from '../utils/helpers';
+import {
+  convertAmount, formatPrice, formatPriceRaw, getPreferredCurrency,
+  defaultListingImage, displayDateTime,
+} from '../utils/helpers';
 import './AuctionPage.css';
 
 const AuctionPage = () => {
@@ -14,14 +17,46 @@ const AuctionPage = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('active');
   const [bidAmount, setBidAmount] = useState({});
+  const [sort, setSort] = useState('ending');
+  // Price filters are typed in the member's own currency and converted to USD
+  // for the query, so a euro shopper can enter 50 and get €50 lots back.
+  const [minPrice, setMinPrice] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const preferredCurrency = getPreferredCurrency();
+
+  // Auctions are priced in their listing's currency; before the first bid the
+  // lot's value is the listing's asking price, not a zero.
+  const priceCurrency = (auction) => auction.currency || auction.listing?.currency || 'USD';
+  const effectivePrice = (auction) => {
+    const bid = Number(auction.currentBid) || 0;
+    if (bid > 0) return bid;
+    return Number(auction.listing?.price) || 0;
+  };
+  const bidStep = (auction) => {
+    const increment = Number(auction.minBidIncrement);
+    return Number.isFinite(increment) && increment > 0 ? increment : 1;
+  };
+  const nextBidAmount = (auction) => effectivePrice(auction) + bidStep(auction);
+
+  const toUsdFilter = (raw) => {
+    const value = parseFloat(raw);
+    if (!Number.isFinite(value) || value < 0) return undefined;
+    return Math.round(convertAmount(value, preferredCurrency, 'USD') * 100) / 100;
+  };
 
   // Declared before the effect that uses it (and stable while activeTab is
   // unchanged), so the effect still fires on the same trigger as before.
   const fetchAuctions = useCallback(async () => {
     setLoading(true);
     try {
-      // Fetch all auctions for the current tab
-      const response = await api.get('/auctions', { params: { status: activeTab } });
+      // Fetch all auctions for the current tab, ordered and priced as chosen.
+      const params = { status: activeTab };
+      if (sort !== 'ending') params.sort = sort;
+      const minUsd = toUsdFilter(minPrice);
+      const maxUsd = toUsdFilter(maxPrice);
+      if (minUsd !== undefined) params.minPrice = minUsd;
+      if (maxUsd !== undefined) params.maxPrice = maxUsd;
+      const response = await api.get('/auctions', { params });
       setAuctions(response.data.auctions || []);
     } catch (error) {
       console.error('Error fetching auctions:', error);
@@ -29,11 +64,11 @@ const AuctionPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeTab]);
+  }, [activeTab, sort, minPrice, maxPrice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchAuctions();
-  }, [activeTab, fetchAuctions]);
+  }, [fetchAuctions]);
   
   const isMyAuction = (auction) => {
     return user && String(auction.seller?._id) === String(user._id);
@@ -111,6 +146,54 @@ const AuctionPage = () => {
         </button>
       </div>
 
+      <div
+        className="auction-controls"
+        style={{
+          display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end',
+          marginBottom: 'var(--td-space-lg)',
+        }}
+      >
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+          Sort auctions
+          <select
+            aria-label="Sort auctions"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            className="form-input"
+            style={{ minWidth: 170 }}
+          >
+            <option value="ending">Ending soonest</option>
+            <option value="newest">Newest</option>
+            <option value="price_asc">Price: low to high</option>
+            <option value="price_desc">Price: high to low</option>
+          </select>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+          Min price ({preferredCurrency})
+          <input
+            type="number"
+            min="0"
+            aria-label={`Minimum price in ${preferredCurrency}`}
+            value={minPrice}
+            onChange={(e) => setMinPrice(e.target.value)}
+            className="form-input"
+            style={{ width: 130 }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+          Max price ({preferredCurrency})
+          <input
+            type="number"
+            min="0"
+            aria-label={`Maximum price in ${preferredCurrency}`}
+            value={maxPrice}
+            onChange={(e) => setMaxPrice(e.target.value)}
+            className="form-input"
+            style={{ width: 130 }}
+          />
+        </label>
+      </div>
+
       {loading ? (
         <div className="loading-spinner">Loading auctions...</div>
       ) : (
@@ -139,12 +222,12 @@ const AuctionPage = () => {
                         
                         <div className="auction-pricing">
                           <div className="current-bid">
-                            <span>Current Bid:</span>
-                            <strong>{formatPrice(auction.currentBid, auction.currency || 'USD')}</strong>
+                            <span>{auction.currentBid > 0 ? 'Current Bid:' : 'Starting Bid:'}</span>
+                            <strong>{formatPrice(effectivePrice(auction), priceCurrency(auction))}</strong>
                           </div>
                           <div className="reserve-price">
                             <span>Reserve:</span>
-                            <span>{formatPrice(auction.reservePrice, auction.currency || 'USD')}</span>
+                            <span>{formatPrice(auction.reservePrice, priceCurrency(auction))}</span>
                           </div>
                         </div>
 
@@ -216,12 +299,12 @@ const AuctionPage = () => {
                       
                       <div className="auction-pricing">
                         <div className="current-bid">
-                          <span>Current Bid:</span>
-                          <strong>{formatPrice(auction.currentBid, auction.currency || 'USD')}</strong>
+                          <span>{auction.currentBid > 0 ? 'Current Bid:' : 'Starting Bid:'}</span>
+                          <strong>{formatPrice(effectivePrice(auction), priceCurrency(auction))}</strong>
                         </div>
                         <div className="reserve-price">
                           <span>Reserve:</span>
-                          <span>{formatPrice(auction.reservePrice, auction.currency || 'USD')}</span>
+                          <span>{formatPrice(auction.reservePrice, priceCurrency(auction))}</span>
                         </div>
                       </div>
 
@@ -241,10 +324,10 @@ const AuctionPage = () => {
                         <div className="bid-form">
                           <input
                             type="number"
-                            min={auction.currentBid + 1}
-                            step="1"
+                            min={nextBidAmount(auction)}
+                            step={bidStep(auction)}
                             aria-label={`Bid amount for ${auction.title}`}
-                            placeholder={`Min: ${formatPriceRaw(auction.currentBid + 1, auction.currency || 'USD')}`}
+                            placeholder={`Min: ${formatPriceRaw(nextBidAmount(auction), priceCurrency(auction))}`}
                             value={bidAmount[auction._id] || ''}
                             onChange={(e) => setBidAmount({...bidAmount, [auction._id]: e.target.value})}
                             className="bid-input"

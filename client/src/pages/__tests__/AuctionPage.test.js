@@ -15,6 +15,7 @@ jest.mock('@stripe/react-stripe-js', () => ({ __esModule: true, Elements: ({ chi
 
 import api from '../../services/api';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser, sampleListing } from '../../test-utils';
+import { setPreferredCurrency } from '../../utils/helpers';
 
 import AuctionPage from '../AuctionPage';
 
@@ -29,6 +30,8 @@ const auction = (o = {}) => ({
   endTime: new Date(Date.now() + 864e5).toISOString(),
   ...o,
 });
+
+afterEach(() => { setPreferredCurrency('USD'); });
 
 beforeEach(() => {
   resetTestState(); resetApiMock(api);
@@ -83,5 +86,56 @@ describe('AuctionPage', () => {
     api.get.mockRejectedValue(new Error('boom'));
     renderPage(<AuctionPage />);
     expect(await screen.findByText('Auctions')).toBeInTheDocument();
+  });
+
+  test('sorting by price refetches with the chosen order', async () => {
+    renderPage(<AuctionPage />);
+    await screen.findByText('Vintage Denim Jacket');
+
+    fireEvent.change(screen.getByLabelText('Sort auctions'), { target: { value: 'price_desc' } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/auctions', {
+      params: { status: 'active', sort: 'price_desc' },
+    }));
+  });
+
+  test('price filters are typed in the member currency and sent as USD', async () => {
+    setPreferredCurrency('EUR');
+    renderPage(<AuctionPage />);
+    await screen.findByText('Vintage Denim Jacket');
+
+    fireEvent.change(screen.getByLabelText('Minimum price in EUR'), { target: { value: '100' } });
+    // €100 = $108.70 at the platform rate.
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/auctions', {
+      params: { status: 'active', minPrice: 108.7 },
+    }));
+
+    fireEvent.change(screen.getByLabelText('Maximum price in EUR'), { target: { value: '200' } });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/auctions', {
+      params: { status: 'active', minPrice: 108.7, maxPrice: 217.39 },
+    }));
+  });
+
+  test('an auction with no bids shows the starting price, not a zero bid', async () => {
+    api.get.mockResolvedValue({ data: { auctions: [auction({
+      currentBid: 0, bids: [], currency: 'EUR',
+      listing: sampleListing({ price: 75, currency: 'EUR' }),
+    })] } });
+    renderPage(<AuctionPage />);
+
+    expect(await screen.findByText('Starting Bid:')).toBeInTheDocument();
+    expect(screen.queryByText('Current Bid:')).not.toBeInTheDocument();
+  });
+
+  test('the bid input advances by the auction currency increment', async () => {
+    api.get.mockResolvedValue({ data: { auctions: [auction({
+      currentBid: 30000, currency: 'JPY', minBidIncrement: 100,
+      listing: sampleListing({ price: 30000, currency: 'JPY' }),
+    })] } });
+    renderPage(<AuctionPage />);
+
+    // A yen lot steps by ¥100, not by one yen and never by "+1" of a dollar.
+    const input = await screen.findByLabelText(/Bid amount for/);
+    expect(input).toHaveAttribute('min', '30100');
+    expect(input).toHaveAttribute('step', '100');
   });
 });

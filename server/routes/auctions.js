@@ -168,6 +168,13 @@ router.post('/', auth, async (req, res) => {
 });
 
 // GET /api/auctions - List auctions (optional auth for ?mine=true) with optional filtering
+// GET /api/auctions - List auctions
+//
+// Auctions are denominated in their listing's currency, so price ordering and
+// price filters must compare USD values: rank-by-raw-number put a €50 (=$54)
+// lot above a $60 one and buried a ¥15,000 (=$100) lot. `sort` accepts
+// ending|newest|price_asc|price_desc and `minPrice`/`maxPrice` are USD values;
+// unknown values fall back to the previous end-time order.
 router.get('/', optionalAuth, async (req, res) => {
   try {
     const { status, mine } = req.query;
@@ -182,15 +189,95 @@ router.get('/', optionalAuth, async (req, res) => {
       if (!req.user?._id) return res.status(401).json({ message: 'Not authorized' });
       query.seller = req.user._id;
     }
-    
-    const auctions = await Auction.find(query)
+
+    const SORTS = {
+      ending: { endTime: 1, _id: 1 },
+      newest: { createdAt: -1, _id: 1 },
+      price_asc: { priceUsd: 1, endTime: 1, _id: 1 },
+      price_desc: { priceUsd: -1, endTime: 1, _id: 1 },
+    };
+    const sortKey = String(req.query.sort || 'ending');
+    const sortSpec = SORTS[sortKey] || SORTS.ending;
+
+    const minPriceUsd = asNumber(req.query.minPrice, NaN);
+    const maxPriceUsd = asNumber(req.query.maxPrice, NaN);
+    const priceFilter = {};
+    if (Number.isFinite(minPriceUsd) && minPriceUsd >= 0) priceFilter.$gte = minPriceUsd;
+    if (Number.isFinite(maxPriceUsd) && maxPriceUsd >= 0) priceFilter.$lte = maxPriceUsd;
+
+    // Rates are quoted per USD, so USD value = amount / rate. Unknown codes
+    // fall back to 1 exactly like the rest of the money layer.
+    const rateBranches = Object.entries(currencies).map(([code, meta]) => ({
+      case: { $eq: ['$priceCurrency', code] },
+      then: meta.rate || 1,
+    }));
+
+    const pipeline = [
+      { $match: query },
+      {
+        $lookup: {
+          from: 'listings',
+          localField: 'listing',
+          foreignField: '_id',
+          as: 'listingDoc',
+        },
+      },
+      { $unwind: { path: '$listingDoc', preserveNullAndEmptyArrays: true } },
+      {
+        $addFields: {
+          priceCurrency: {
+            $toUpper: { $ifNull: ['$currency', { $ifNull: ['$listingDoc.currency', 'USD'] }] },
+          },
+          // The highest bid is the price once bidding starts; before that the
+          // listing's asking price is the lot's value.
+          effectivePrice: {
+            $cond: [
+              { $gt: [{ $ifNull: ['$currentBid', 0] }, 0] },
+              '$currentBid',
+              { $ifNull: ['$listingDoc.price', 0] },
+            ],
+          },
+        },
+      },
+      {
+        $addFields: {
+          priceUsd: {
+            $round: [
+              { $divide: ['$effectivePrice', { $switch: { branches: rateBranches, default: 1 } }] },
+              2,
+            ],
+          },
+        },
+      },
+    ];
+    if (Object.keys(priceFilter).length > 0) pipeline.push({ $match: { priceUsd: priceFilter } });
+    pipeline.push(
+      { $sort: sortSpec },
+      { $skip: skip },
+      { $limit: limit },
+      { $project: { _id: 1, priceUsd: 1 } },
+    );
+
+    const ordered = await Auction.aggregate(pipeline);
+    const orderedIds = ordered.map((row) => row._id);
+    const docs = await Auction.find({ _id: { $in: orderedIds } })
       .populate('listing', 'title price currency images')
-      .populate('seller', 'name')
-      .sort({ endTime: 1 })
-      .skip(skip)
-      .limit(limit);
-    
-    res.json({ auctions });
+      .populate('seller', 'name');
+    const byId = new Map(docs.map((doc) => [String(doc._id), doc]));
+
+    const auctions = ordered
+      .map((row) => {
+        const doc = byId.get(String(row._id));
+        if (!doc) return null;
+        return { ...doc.toObject(), priceUsd: row.priceUsd };
+      })
+      .filter(Boolean);
+
+    res.json({
+      auctions,
+      reportingCurrency: 'USD',
+      sort: SORTS[sortKey] ? sortKey : 'ending',
+    });
   } catch (error) {
     console.error('Get auctions error:', error);
     res.status(500).json({ message: 'Failed to fetch auctions' });
