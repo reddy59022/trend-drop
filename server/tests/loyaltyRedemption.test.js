@@ -128,9 +128,12 @@ test('credit is returned in the account currency instead of being assumed USD', 
     .send({ amount: 100 });
 
   expect(res.status).toBe(200);
-  expect(res.body.credit).toBe(1);
+  // 100 points are worth $1, which converts to €0.92 — the account is credited
+  // the USD value in its own currency, not one euro per dollar of points.
+  expect(res.body.creditUsd).toBe(1);
+  expect(res.body.credit).toBe(0.92);
   expect(res.body.currency).toBe('EUR');
   const fresh = await User.findById(member._id).lean();
-  expect(fresh.balance.available).toBe(1);
+  expect(fresh.balance.available).toBe(0.92);
   expect(fresh.balance.currency).toBe('EUR');
 });

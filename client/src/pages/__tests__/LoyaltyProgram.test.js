@@ -91,7 +91,9 @@ describe('LoyaltyProgram page', () => {
 
     renderPage(<LoyaltyProgram />);
 
-    expect(await screen.findByText(/100 points = €1\.00 account credit/i)).toBeInTheDocument();
+    // 100 points are worth $1, which is €0.92 — not €1.00.
+    expect(await screen.findByText(/100 points = €0\.92 account credit/i)).toBeInTheDocument();
+    expect(await screen.findByText(/1 point per €0\.92 of item price/i)).toBeInTheDocument();
     expect(screen.queryByText(/\$1\.00 account credit/i)).not.toBeInTheDocument();
   });
 

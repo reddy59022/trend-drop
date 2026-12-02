@@ -11,6 +11,10 @@ const loyaltySchema = new mongoose.Schema({
     // The sale that granted purchase points. Awards are keyed by transaction
     // so a retried settlement cannot grant the same purchase twice.
     transaction: { type: mongoose.Schema.Types.ObjectId, ref: 'Transaction' },
+    // Cumulative points reversed for that sale after this ledger entry. A
+    // partial refund reverses only its share; this marker makes repeated
+    // refund events idempotent and lets a later, larger refund add the rest.
+    reversedTotal: { type: Number },
     // Correlates a redemption debit with its account-credit credit so a
     // failed credit can restore exactly this ledger entry.
     redemptionId: { type: String },

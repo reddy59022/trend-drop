@@ -662,7 +662,17 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
             await restoreTransactionCredit(transaction, { reason: 'provider_refund' })
               .catch((e) => console.error('Account credit restore failed:', e.message));
           }
-          await reversePurchasePoints(transaction).catch((e) => console.error('Loyalty reversal failed:', e.message));
+          // A partial provider refund gives back only its share of the points;
+          // the charge amount is used as-is only when it is already in the
+          // sale's currency (otherwise the reversal stays whole rather than
+          // guessing an exchange rate).
+          const refundedInChargeCurrency = Number(charge.amount_refunded || 0) / 100;
+          const refundCurrencyMatches = String(charge.currency || transaction.currency || 'USD').toUpperCase()
+            === String(transaction.currency || 'USD').toUpperCase();
+          const loyaltyReversal = fullRefund || !refundCurrencyMatches
+            ? {}
+            : { refundAmount: refundedInChargeCurrency };
+          await reversePurchasePoints(transaction, loyaltyReversal).catch((e) => console.error('Loyalty reversal failed:', e.message));
           if (sellerEarnings > 0) {
             // A provider refund can arrive before OR after escrow release.
             // Reverse only the ledger that actually contains this sale's

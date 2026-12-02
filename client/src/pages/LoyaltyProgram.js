@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaGem, FaHistory, FaGift, FaStar } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import api from '../services/api';
-import { displayDate, formatPriceRaw } from '../utils/helpers';
+import { convertAmount, displayDate, formatPriceRaw } from '../utils/helpers';
 
 const LoyaltyProgram = () => {
   const { user } = useAuth();
@@ -109,7 +109,7 @@ const LoyaltyProgram = () => {
           <div>
             <h4 style={{ marginBottom: 8 }}>How points work</h4>
             <ul style={{ listStyle: 'none', padding: 0 }}>
-              <li>• 1 point per {formatPriceRaw(1, accountCurrency)} of item price</li>
+              <li>• 1 point per {formatPriceRaw(convertAmount(1, 'USD', accountCurrency), accountCurrency)} of item price</li>
               <li>• Awarded after a purchase completes</li>
               <li>• Gold at 5,000 · Platinum at 10,000</li>
             </ul>
@@ -134,7 +134,7 @@ const LoyaltyProgram = () => {
               onChange={(event) => setRedeemAmount(event.target.value)}
             />
             <small style={{ color: 'var(--td-text-secondary)', display: 'block', marginTop: 4 }}>
-              100 points = {formatPriceRaw(1, accountCurrency)} account credit
+              100 points = {formatPriceRaw(convertAmount(1, 'USD', accountCurrency), accountCurrency)} account credit
             </small>
           </div>
           <button

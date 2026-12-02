@@ -44,12 +44,27 @@ router.post('/earn', auth, async (req, res) => {
 const crypto = require('crypto');
 const User = require('../models/User');
 const { tierForPoints } = require('../services/loyaltyAwards');
+const { convertPrice } = require('../config/currencies');
+// A point is worth 1 cent of USD: 1 point per dollar earned, 100 per dollar
+// redeemed. The credit is paid into the member's account currency, so the USD
+// value is converted instead of dropping the same number of units onto a euro
+// (or yen) balance — a €1 credit for $1 of points overpays every non-USD
+// member and mints value the points never earned.
 const POINTS_PER_DOLLAR = 100;
 
 router.post('/redeem', auth, async (req, res) => {
   const amount = Number(req.body?.amount);
   if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) {
     return res.status(400).json({ message: 'Invalid redeem amount' });
+  }
+
+  const accountCurrency = req.user.balance?.currency || 'USD';
+  const creditUsd = Math.round((amount / POINTS_PER_DOLLAR) * 100) / 100;
+  const credit = convertPrice(creditUsd, accountCurrency);
+  if (!Number.isFinite(credit) || credit <= 0) {
+    return res.status(400).json({
+      message: 'Redeem enough points to cover one unit of your account currency',
+    });
   }
 
   const redemptionId = crypto.randomUUID();
@@ -77,7 +92,6 @@ router.post('/redeem', auth, async (req, res) => {
     return res.status(400).json({ message: 'Insufficient points' });
   }
 
-  const credit = Math.round((amount / POINTS_PER_DOLLAR) * 100) / 100;
   try {
     await User.updateOne(
       { _id: req.user._id },
@@ -109,9 +123,10 @@ router.post('/redeem', auth, async (req, res) => {
 
   return res.json({
     credit,
+    creditUsd,
     points: loyalty.points,
     tier,
-    currency: req.user.balance?.currency || 'USD',
+    currency: accountCurrency,
   });
 });
 
