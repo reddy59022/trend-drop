@@ -512,16 +512,35 @@ router.post('/checkout', auth, async (req, res) => {
     // so they convert as USD rather than as the first line's currency.
     const metaDiscount = (Number(pi.metadata?.promoDiscount) || 0) + (Number(pi.metadata?.bundleDiscount) || 0);
     const metaDiscountCents = Math.round(metaDiscount * 100);
-    const expectedListCents = Math.max(0, listCents - metaDiscountCents);
-    const expectedOfferCents = Math.max(0, offerCents - metaDiscountCents);
+
+    // create-intent only subtracts the discount from the HOLD when the whole
+    // cart is priced in USD (a listing-currency discount cannot come off a USD
+    // authorization). Comparing an undiscounted non-USD hold against
+    // discounted expectations made an offer look like a list-price purchase:
+    // a €99 offer against a €100 listing with a $20 promo authorizes €99, which
+    // is above €100 − $20, so the sale was recorded at the list price.
+    const discountInHoldCents = plannedLines.every((l) => (l.listing.currency || 'USD') === 'USD')
+      ? metaDiscountCents
+      : 0;
+    const expectedListCents = Math.max(0, listCents - discountInHoldCents);
+    const expectedOfferCents = Math.max(0, offerCents - discountInHoldCents);
 
     const authorizedCents = Number(pi.amount);
     const authorizedIsReal = Number.isFinite(authorizedCents) && authorizedCents > 0
       && (pi.metadata?.buyerId || pi.metadata?.itemIds);
     let priceBasis = 'list';
-    if (authorizedIsReal && hasOfferBasis
-      && authorizedCents < expectedListCents && authorizedCents >= expectedOfferCents) {
-      priceBasis = 'offer';
+    if (authorizedIsReal && hasOfferBasis) {
+      // An exact match against one of the two totals decides the basis; the
+      // one-cent tolerance absorbs per-currency conversion rounding.
+      const near = (a, b) => Math.abs(a - b) <= 1;
+      const matchesOffer = near(authorizedCents, expectedOfferCents);
+      const matchesList = near(authorizedCents, expectedListCents);
+      if (matchesOffer && !matchesList) {
+        priceBasis = 'offer';
+      } else if (!matchesList && authorizedCents < expectedListCents
+        && authorizedCents >= expectedOfferCents) {
+        priceBasis = 'offer';
+      }
     }
 
     const expectedCents = priceBasis === 'offer' ? expectedOfferCents : expectedListCents;
