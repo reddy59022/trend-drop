@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { isValidObjectId, asNumber, escapeRegex } = require('../utils/validators');
+const { formatMoney } = require('../utils/money');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const Auction = require('../models/Auction');
@@ -857,7 +858,7 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       ])];
 
       if (recipientIds.length > 0) {
-        const message = `Price drop! "${listing.title}" is now $${newPrice} (was $${oldPrice}, ${dropPercent}% off)`;
+        const message = `Price drop! "${listing.title}" is now ${formatMoney(newPrice, listing.currency)} (was ${formatMoney(oldPrice, listing.currency)}, ${dropPercent}% off)`;
         const bulkOps = recipientIds.map(recipientId => ({
           updateOne: {
             filter: { _id: recipientId },

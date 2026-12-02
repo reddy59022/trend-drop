@@ -4,6 +4,7 @@ const { auth, optionalAuth } = require('../middleware/auth');
 const Auction = require('../models/Auction');
 const Listing = require('../models/Listing');
 const { isValidObjectId, asNumber } = require('../utils/validators');
+const { formatMoney } = require('../utils/money');
 const { currencies } = require('../config/currencies');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
@@ -614,7 +615,7 @@ router.post('/:id/close', auth, async (req, res) => {
             type: 'purchase',
             listing: listing._id,
             transaction: transaction._id,
-            message: `Congratulations! You won the auction for "${listing.title}" with a bid of $${winningBid}. Please complete payment.`,
+            message: `Congratulations! You won the auction for "${listing.title}" with a bid of ${formatMoney(winningBid, listing.currency)}. Please complete payment.`,
           });
           await winnerUser.save();
         }
@@ -626,7 +627,7 @@ router.post('/:id/close', auth, async (req, res) => {
             type: 'sale',
             listing: listing._id,
             transaction: transaction._id,
-            message: `Your auction for "${listing.title}" ended! Winner bid $${winningBid}. You'll earn $${sellerEarnings} after fees.`,
+            message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, listing.currency)}. You'll earn ${formatMoney(sellerEarnings, listing.currency)} after fees.`,
           });
           await sellerUser.save();
         }

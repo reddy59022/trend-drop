@@ -8,6 +8,7 @@ const Offer = require('../models/Offer');
 const Order = require('../models/Order');
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
+const { formatMoney } = require('../utils/money');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { calculatePaymentBreakdown, authorizePaymentIntent, findPaymentIntent, verifyIntentBinding, verifyIntentAmount, releaseAuthorization, issueRefund } = require('../config/payments');
 const { toUsdCents } = require('../config/currencies');
@@ -687,7 +688,7 @@ router.post('/', auth, async (req, res) => {
                 from: req.user._id,
                 listing: listing._id,
                 transaction: transaction._id,
-                message: `Your item "${listing.title}" has been purchased for $${finalPrice}! You'll earn $${finalSellerEarnings} after platform fees.`,
+                message: `Your item "${listing.title}" has been purchased for ${formatMoney(finalPrice, listing.currency)}! You'll earn ${formatMoney(finalSellerEarnings, listing.currency)} after platform fees.`,
               })],
               $position: 0,
             },
@@ -963,7 +964,7 @@ router.post('/offer/:offerId', auth, async (req, res) => {
                 from: req.user._id,
                 listing: listing._id,
                 transaction: transaction._id,
-                message: `"${listing.title}" sold via offer for $${finalPrice}! You'll earn $${sellerCredit} after platform fees.`,
+                message: `"${listing.title}" sold via offer for ${formatMoney(finalPrice, listing.currency)}! You'll earn ${formatMoney(sellerCredit, listing.currency)} after platform fees.`,
               })],
               $position: 0,
             },
@@ -986,7 +987,7 @@ router.post('/offer/:offerId', auth, async (req, res) => {
               from: req.user._id,
               listing: listing._id,
               transaction: transaction._id,
-              message: `You purchased "${listing.title}" for $${finalPrice}`,
+              message: `You purchased "${listing.title}" for ${formatMoney(finalPrice, listing.currency)}`,
             })],
             $position: 0,
           },

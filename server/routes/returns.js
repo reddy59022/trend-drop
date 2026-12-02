@@ -9,6 +9,7 @@ const User = require('../models/User');
 const Listing = require('../models/Listing');
 const { orderStates, isValidTransition } = require('../config/orderLifecycle');
 const { isValidObjectId } = require('../utils/validators');
+const { formatMoney } = require('../utils/money');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
@@ -684,7 +685,7 @@ router.put('/:id/receive', auth, async (req, res) => {
     try {
       const buyer = await User.findById(returnRequest.buyer);
       if (buyer) {
-        buyer.notifications.push({ type: 'payout', from: req.user._id, listing: returnRequest.listing, message: `Your return has been processed. Refund of $${buyerRefund.toFixed(2)} will be issued.`, read: false });
+        buyer.notifications.push({ type: 'payout', from: req.user._id, listing: returnRequest.listing, message: `Your return has been processed. Refund of ${formatMoney(buyerRefund.toFixed(2), txn.currency)} will be issued.`, read: false });
         await buyer.save();
       }
     } catch (e) { console.error('Notify buyer refund:', e.message); }
