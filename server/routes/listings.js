@@ -254,6 +254,9 @@ router.get('/user/:userId', optionalAuth, async (req, res) => {
     let sortOption = { createdAt: -1 };
     if (sort === 'price_low') sortOption = { price: 1 };
     else if (sort === 'price_high') sortOption = { price: -1 };
+    // The closet's sort control offers Most Popular; without this mapping the
+    // selection silently returned the newest-first list.
+    else if (sort === 'popular') sortOption = { likesCount: -1, createdAt: -1 };
 
     // This endpoint backs the PUBLIC profile closet, but the seller dashboard
     // also reads it to manage drafts. Everyone else must see exactly what the

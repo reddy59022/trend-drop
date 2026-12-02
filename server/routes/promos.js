@@ -321,22 +321,25 @@ router.post('/:id/use', auth, async (req, res) => {
       });
     }
 
-    if (promo.usageLimit > 0 && promo.usageCount >= promo.usageLimit) {
-      return res.status(400).json({ message: 'Promo code usage limit reached' });
-    }
-
-    // Claim the usage slot atomically. The read-then-save sequence allowed
-    // concurrent checkouts to all observe the same remaining slot and exceed
-    // the seller's campaign budget (discounts funded by the platform).
-    const usageFilter = promo.usageLimit > 0
-      ? { _id: promo._id, usageCount: { $lt: promo.usageLimit } }
-      : { _id: promo._id };
+    // A standalone redemption (no order behind it) is allowed once per
+    // customer, atomically. Unbounded increments let any authenticated caller
+    // holding a promo id loop this endpoint and drain the seller's usageLimit,
+    // locking real buyers out of the campaign; a per-customer record keeps a
+    // legitimate checkout-flow redemption while making the attack bounded.
+    // Order-backed uses never reach here (the alreadyCounted branch above).
+    const usageFilter = { _id: promo._id, usedBy: { $ne: req.user._id } };
+    if (promo.usageLimit > 0) usageFilter.usageCount = { $lt: promo.usageLimit };
     const claimed = await Promo.findOneAndUpdate(
       usageFilter,
-      { $inc: { usageCount: 1 } },
+      { $inc: { usageCount: 1 }, $addToSet: { usedBy: req.user._id } },
       { new: true }
     );
     if (!claimed) {
+      const fresh = await Promo.findById(promo._id).lean();
+      const alreadyRedeemed = (fresh?.usedBy || []).some((id) => String(id) === String(req.user._id));
+      if (alreadyRedeemed) {
+        return res.status(400).json({ message: 'You have already used this promo code' });
+      }
       return res.status(400).json({ message: 'Promo code usage limit reached' });
     }
 

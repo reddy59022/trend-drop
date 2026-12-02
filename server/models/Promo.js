@@ -43,6 +43,13 @@ const promoSchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
+  // Buyers who already took a standalone redemption (POST /promos/:id/use with
+  // no order behind it). Order-backed uses are counted at checkout instead.
+  // This bounds the endpoint so one account cannot drain usageLimit in a loop.
+  usedBy: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+  }],
   // If true, applies to entire platform (admin only)
   isPlatformWide: {
     type: Boolean,
