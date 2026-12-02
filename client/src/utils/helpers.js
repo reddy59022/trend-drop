@@ -201,6 +201,24 @@ export const convertAmount = (amount, fromCurrency, toCurrency) => {
   return Math.round(converted * factor) / factor;
 };
 
+// Convert and TRUNCATE onto the target currency's grid. This mirrors the
+// server's convertPriceFloor and is the only correct way to preview money the
+// platform pays out (loyalty credit): rounding to nearest can display — and
+// pay — more USD than the points are worth, e.g. $0.07 is £0.0553, which
+// rounds to £0.06 but must credit £0.05.
+export const convertAmountFloor = (amount, fromCurrency, toCurrency) => {
+  const value = Number(amount);
+  if (!isFinite(value)) return value;
+  const from = currencies[fromCurrency] || currencies.USD;
+  const to = currencies[toCurrency] || currencies.USD;
+  const converted = (value / from.rate) * to.rate;
+  const decimals = to.decimals != null ? to.decimals : 2;
+  const factor = Math.pow(10, decimals);
+  const scaled = converted * factor;
+  const truncated = scaled >= 0 ? Math.floor(scaled + 1e-9) : Math.ceil(scaled - 1e-9);
+  return truncated / factor;
+};
+
 // Currency formatting — THE standard display path.
 // Formats `amount` (denominated in fromCurrency) in the user's preferred
 // currency, converting via the shared engine. Never throws.

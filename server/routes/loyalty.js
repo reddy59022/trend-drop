@@ -44,12 +44,17 @@ router.post('/earn', auth, async (req, res) => {
 const crypto = require('crypto');
 const User = require('../models/User');
 const { tierForPoints } = require('../services/loyaltyAwards');
-const { convertPrice } = require('../config/currencies');
+const { convertPriceFloor } = require('../config/currencies');
 // A point is worth 1 cent of USD: 1 point per dollar earned, 100 per dollar
 // redeemed. The credit is paid into the member's account currency, so the USD
 // value is converted instead of dropping the same number of units onto a euro
 // (or yen) balance — a €1 credit for $1 of points overpays every non-USD
 // member and mints value the points never earned.
+//
+// The conversion TRUNCATES on the account currency's grid: rounding to nearest
+// paid £0.06 for $0.07 of points (worth $0.076), and repeating a one-point
+// redemption turned that into a 27% upside the points never earned. Truncation
+// can never credit more USD value than the points hold.
 const POINTS_PER_DOLLAR = 100;
 
 router.post('/redeem', auth, async (req, res) => {
@@ -60,7 +65,7 @@ router.post('/redeem', auth, async (req, res) => {
 
   const accountCurrency = req.user.balance?.currency || 'USD';
   const creditUsd = Math.round((amount / POINTS_PER_DOLLAR) * 100) / 100;
-  const credit = convertPrice(creditUsd, accountCurrency);
+  const credit = convertPriceFloor(creditUsd, accountCurrency);
   if (!Number.isFinite(credit) || credit <= 0) {
     return res.status(400).json({
       message: 'Redeem enough points to cover one unit of your account currency',

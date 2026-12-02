@@ -199,4 +199,29 @@ const toUsdCents = (amount, currency) => {
 
 const toUsdAmount = (amount, currency) => toUsdCents(amount, currency) / 100;
 
-module.exports = { currencies, countryCurrencyMap, convertPrice, toUsdCents, toUsdAmount, formatPrice, getCurrencyByCountry, getAllCurrencyCodes };
+// Convert USD to the target currency and TRUNCATE onto its decimal grid.
+//
+// Use this wherever a USD value is paid out as local money (loyalty credit,
+// goodwill credit): rounding to nearest can hand out more USD than was earned.
+// $0.07 is £0.0553 — rounding gives £0.06 ($0.076), and redeeming one point at
+// a time repeats that gain on every transaction; truncation gives £0.05. The
+// tiny epsilon absorbs binary-float representation of exact grid values
+// (0.79 * 100 = 78.99999999999999) without ever rounding up.
+const convertPriceFloor = (usdAmount, targetCurrency) => {
+  const value = Number(usdAmount);
+  if (!Number.isFinite(value)) return 0;
+  const curr = currencies[targetCurrency];
+  if (!curr) return value;
+  const decimals = curr.decimals != null ? curr.decimals : 2;
+  const factor = Math.pow(10, decimals);
+  const scaled = value * curr.rate * factor;
+  // Sign-aware truncation: a negative amount truncates toward zero, never down
+  // into a larger debt.
+  const truncated = scaled >= 0 ? Math.floor(scaled + 1e-9) : Math.ceil(scaled - 1e-9);
+  return truncated / factor;
+};
+
+module.exports = {
+  currencies, countryCurrencyMap, convertPrice, convertPriceFloor,
+  toUsdCents, toUsdAmount, formatPrice, getCurrencyByCountry, getAllCurrencyCodes,
+};

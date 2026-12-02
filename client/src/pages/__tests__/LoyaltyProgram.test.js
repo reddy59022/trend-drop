@@ -97,4 +97,16 @@ describe('LoyaltyProgram page', () => {
     expect(screen.queryByText(/\$1\.00 account credit/i)).not.toBeInTheDocument();
   });
 
+  test('previews the floored payout, so it matches what the server credits', async () => {
+    setAuth(authUser({ currency: 'GBP' }));
+    api.get.mockResolvedValue({ data: { points: 500, tier: 'Silver', pointsHistory: [], currency: 'GBP' } });
+    renderPage(<LoyaltyProgram />);
+
+    // $1 = £0.79 exactly; $0.07 = £0.0553, which the server truncates to
+    // £0.05 rather than promising £0.06.
+    expect(await screen.findByText(/100 points = £0\.79 account credit/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Redeem points as account credit/i), { target: { value: '7' } });
+    expect(await screen.findByText(/7 points = £0\.05 account credit/i)).toBeInTheDocument();
+  });
+
 });

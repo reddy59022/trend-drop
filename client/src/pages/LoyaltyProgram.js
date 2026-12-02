@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaGem, FaHistory, FaGift, FaStar } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import api from '../services/api';
-import { convertAmount, displayDate, formatPriceRaw } from '../utils/helpers';
+import { convertAmount, convertAmountFloor, displayDate, formatPriceRaw } from '../utils/helpers';
 
 const LoyaltyProgram = () => {
   const { user } = useAuth();
@@ -134,7 +134,10 @@ const LoyaltyProgram = () => {
               onChange={(event) => setRedeemAmount(event.target.value)}
             />
             <small style={{ color: 'var(--td-text-secondary)', display: 'block', marginTop: 4 }}>
-              100 points = {formatPriceRaw(convertAmount(1, 'USD', accountCurrency), accountCurrency)} account credit
+              {/* Floored like the server payout: rounding up here would promise
+                  credit (e.g. £0.01 for one point) the server refuses to pay. */}
+              {Math.max(0, Math.floor(Number(redeemAmount) || 0))} points ={' '}
+              {formatPriceRaw(convertAmountFloor(Math.max(0, Math.floor(Number(redeemAmount) || 0)) / 100, 'USD', accountCurrency), accountCurrency)} account credit
             </small>
           </div>
           <button
