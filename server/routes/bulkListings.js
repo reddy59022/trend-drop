@@ -1,4 +1,5 @@
 const express = require('express');
+const { toUsdAmount } = require('../config/currencies');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
@@ -186,7 +187,10 @@ router.post('/bulk-import', auth, requireSellerReady, upload.single('csv'), asyn
           }
           
           const price = parseFloat(row.price);
-          if (isNaN(price) || price < 5) {
+          // The platform floor is USD 5, so a row priced in another currency is
+          // checked against its USD value (¥600 is ~$4, not $600).
+          const rowCurrency = req.user.currency || 'USD';
+          if (isNaN(price) || toUsdAmount(price, rowCurrency) < 5) {
             errors.push(`Invalid price in row: ${row.title}`);
             return;
           }

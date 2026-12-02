@@ -1,4 +1,5 @@
 const LoyaltyProgram = require('../models/LoyaltyProgram');
+const { toUsdAmount } = require('../config/currencies');
 
 const tierForPoints = (points) => {
   if (points >= 10000) return 'Platinum';
@@ -17,10 +18,13 @@ async function awardPurchasePoints(transaction) {
   const buyerId = transaction?.buyer;
   if (!buyerId) return { awarded: false, reason: 'no_buyer' };
 
-  const subtotal = Number(transaction.paymentBreakdown?.subtotal ?? transaction.itemPrice);
-  if (!Number.isFinite(subtotal) || subtotal <= 0) {
+  // Points are one per DOLLAR: the subtotal is stored in the sale's currency,
+  // so a ¥60000 (~$401) purchase must earn 401 points, not 60000.
+  const rawSubtotal = Number(transaction.paymentBreakdown?.subtotal ?? transaction.itemPrice);
+  if (!Number.isFinite(rawSubtotal) || rawSubtotal <= 0) {
     return { awarded: false, reason: 'nothing_to_award' };
   }
+  const subtotal = toUsdAmount(rawSubtotal, transaction.currency || 'USD');
   const points = Math.floor(subtotal);
   if (points <= 0) return { awarded: false, reason: 'nothing_to_award' };
 
