@@ -496,7 +496,11 @@ const AuctionDetail = () => {
   const hoursLeft = Math.max(0, Math.floor(timeLeft / (1000 * 60 * 60)));
   const minutesLeft = Math.max(0, Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60)));
 
-  const minBid = auction.currentBid + 1;
+  // The step is the seller's, in this auction's currency (¥100, €5, $1): a
+  // hardcoded +1 is a real advance on a $10 lot and a rounding error on a
+  // ¥30000 one.
+  const bidIncrement = Number(auction.minBidIncrement) > 0 ? Number(auction.minBidIncrement) : 1;
+  const minBid = Math.round((auction.currentBid + bidIncrement) * 1e6) / 1e6;
   const mustMeetReserve = auction.currentBid <= auction.reservePrice && minBid < auction.reservePrice;
   const effectiveMinBid = mustMeetReserve ? auction.reservePrice : minBid;
   const streamIsLive = auction.streamInfo?.isLive;
@@ -671,7 +675,7 @@ const AuctionDetail = () => {
                 <input
                   type="number"
                   min={effectiveMinBid}
-                  step="1"
+                  step={bidIncrement}
                   aria-label="Your bid amount"
                   placeholder={`Min: ${formatPriceRaw(effectiveMinBid, auction.currency || 'USD')}`}
                   value={bidAmount}

@@ -4,7 +4,7 @@ const { auth, optionalAuth } = require('../middleware/auth');
 const Auction = require('../models/Auction');
 const Listing = require('../models/Listing');
 const { isValidObjectId, asNumber } = require('../utils/validators');
-const { formatMoney } = require('../utils/money');
+const { formatMoney, hasValidPrecision, minorUnit } = require('../utils/money');
 const { currencies } = require('../config/currencies');
 const User = require('../models/User');
 const Transaction = require('../models/Transaction');
@@ -62,17 +62,53 @@ router.post('/', auth, async (req, res) => {
     // A malformed reserve used to reach Mongoose, turning a client error into
     // a 500; a negative reserve would seed a negative currentBid.
     let normalizedReserve = listing.price;
+    let reserveSupplied = false;
     if (reservePrice !== undefined && reservePrice !== null && reservePrice !== '') {
       const parsedReserve = Number(reservePrice);
       if (!Number.isFinite(parsedReserve) || parsedReserve < 0) {
         return res.status(400).json({ message: 'reservePrice must be a non-negative number' });
       }
       normalizedReserve = parsedReserve;
+      reserveSupplied = true;
     }
 
-    const auctionCurrency = (currency || listing.currency || 'USD').toUpperCase();
+    // The bid step is expressed in the auction's currency (¥100, €5, $1).
+    let minBidIncrement = 1;
+    if (req.body.minBidIncrement !== undefined && req.body.minBidIncrement !== null
+      && req.body.minBidIncrement !== '') {
+      const parsedIncrement = Number(req.body.minBidIncrement);
+      if (!Number.isFinite(parsedIncrement) || parsedIncrement <= 0) {
+        return res.status(400).json({ message: 'minBidIncrement must be a positive number' });
+      }
+      minBidIncrement = parsedIncrement;
+    }
+
+    const listingCurrency = (listing.currency || 'USD').toUpperCase();
+    const auctionCurrency = (currency || listingCurrency).toUpperCase();
     if (!Object.prototype.hasOwnProperty.call(currencies, auctionCurrency)) {
       return res.status(400).json({ message: 'Unsupported currency' });
+    }
+    // The starting bid and reserve default to the listing's price, so the
+    // auction must be denominated in the same currency: allowing a second one
+    // silently changed what the same number meant, and the winner's order was
+    // minted in the auction currency while notifications quoted the listing's.
+    if (auctionCurrency !== listingCurrency) {
+      return res.status(400).json({
+        message: 'Auction currency must match the listing currency',
+      });
+    }
+
+    // A reserve and a bid step are money in this currency: ¥2500.5 and €5.005
+    // cannot be bid or paid, so they are rejected at the boundary.
+    if (reserveSupplied && !hasValidPrecision(normalizedReserve, auctionCurrency)) {
+      return res.status(400).json({
+        message: `reservePrice must fit the auction currency (${auctionCurrency})`,
+      });
+    }
+    if (!hasValidPrecision(minBidIncrement, auctionCurrency)) {
+      return res.status(400).json({
+        message: `minBidIncrement must fit the auction currency (${auctionCurrency})`,
+      });
     }
     
     // Only a live, in-stock listing can be auctioned. Without this check a
@@ -99,6 +135,7 @@ router.post('/', auth, async (req, res) => {
         reservePrice: normalizedReserve,
         currency: auctionCurrency,
         currentBid: normalizedReserve,
+        minBidIncrement,
         status: nextStatus,
         bids: [],
         winner: undefined,
@@ -119,6 +156,7 @@ router.post('/', auth, async (req, res) => {
       reservePrice: normalizedReserve,
       currency: auctionCurrency,
       currentBid: normalizedReserve,
+      minBidIncrement,
       status: parsedStart <= new Date() ? 'active' : 'scheduled',
     });
     
@@ -211,20 +249,38 @@ router.post('/:id/bids', auth, async (req, res) => {
       return res.status(400).json({ message: 'Auction has ended' });
     }
     
-    // Check bid is higher than current bid
-    const minBid = auction.currentBid + 1;
+    // A bid is money in the auction's currency: ¥30000.5 is not a bid, and a
+    // euro bid cannot have fractions of a cent.
+    const auctionCurrency = (auction.currency || 'USD').toUpperCase();
+    if (!hasValidPrecision(numericAmount, auctionCurrency)) {
+      return res.status(400).json({
+        message: `Bid amount must fit the auction currency (${auctionCurrency})`,
+      });
+    }
+
+    // The step belongs to the auction (¥100, €5, $1), not to a hardcoded 1: a
+    // +1 bump on a ¥30000 lot is not a bid advance. Whole-unit currencies can
+    // never step by less than one unit.
+    const increment = Number(auction.minBidIncrement) > 0
+      ? Number(auction.minBidIncrement)
+      : minorUnit(auctionCurrency);
+    const minBid = Math.round((auction.currentBid + increment) * 1e6) / 1e6;
     if (numericAmount < minBid) {
-      return res.status(400).json({ message: `Bid must be higher than current bid of ${auction.currentBid}` });
+      return res.status(400).json({
+        message: `Bid must be higher than the current bid of ${formatMoney(auction.currentBid, auctionCurrency)} by at least ${formatMoney(increment, auctionCurrency)} (minimum bid ${formatMoney(minBid, auctionCurrency)})`,
+      });
     }
 
     // Check bid meets reserve price (if there's no current bid above reserve)
     if (auction.currentBid <= auction.reservePrice && numericAmount < auction.reservePrice) {
-      return res.status(400).json({ message: `Bid must meet reserve price of ${auction.reservePrice}` });
+      return res.status(400).json({
+        message: `Bid must meet reserve price of ${formatMoney(auction.reservePrice, auctionCurrency)}`,
+      });
     }
     
     // Validate currency matches auction currency
-    const bidCurrency = currency || auction.currency || 'USD';
-    if (currency && currency !== (auction.currency || 'USD')) {
+    const bidCurrency = currency || auctionCurrency;
+    if (currency && currency !== auctionCurrency) {
       return res.status(400).json({ message: 'Bid currency must match auction currency' });
     }
     
@@ -615,7 +671,9 @@ router.post('/:id/close', auth, async (req, res) => {
             type: 'purchase',
             listing: listing._id,
             transaction: transaction._id,
-            message: `Congratulations! You won the auction for "${listing.title}" with a bid of ${formatMoney(winningBid, listing.currency)}. Please complete payment.`,
+            // The order's own currency is authoritative: a legacy auction that
+            // was created in another currency must not quote two units.
+            message: `Congratulations! You won the auction for "${listing.title}" with a bid of ${formatMoney(winningBid, transaction.currency || winningCurrency)}. Please complete payment.`,
           });
           await winnerUser.save();
         }
@@ -627,7 +685,7 @@ router.post('/:id/close', auth, async (req, res) => {
             type: 'sale',
             listing: listing._id,
             transaction: transaction._id,
-            message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, listing.currency)}. You'll earn ${formatMoney(sellerEarnings, listing.currency)} after fees.`,
+            message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, transaction.currency || winningCurrency)}. You'll earn ${formatMoney(sellerEarnings, transaction.currency || winningCurrency)} after fees.`,
           });
           await sellerUser.save();
         }

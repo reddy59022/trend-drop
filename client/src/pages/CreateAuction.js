@@ -3,22 +3,25 @@ import { useNavigate } from 'react-router-dom';
 import { FaGavel, FaClock, FaDollarSign, FaVideo, FaArrowLeft, FaInfoCircle, FaBroadcastTower, FaPlayCircle, FaStopCircle, FaEye, FaExclamationTriangle, FaImage } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import { currencies } from '../utils/helpers';
 import api from '../services/api';
 import { toast } from 'react-toastify';
 
 const CreateAuction = () => {
   const { user } = useAuth();
-  const { currency } = useTheme();
+  useTheme();
   const navigate = useNavigate();
 
-  // Form state
+  // Form state. The auction is denominated in the chosen LISTING's currency:
+  // the reserve and every bid are that listing's price, so sending the seller's
+  // display currency here made the same number mean a different amount.
   const [formData, setFormData] = useState({
     listingId: '',
     startTime: '',
     endTime: '',
     reservePrice: '',
+    minBidIncrement: '1',
     enableLiveStream: false,
-    currency: currency,
   });
 
   const [errors, setErrors] = useState({});
@@ -198,6 +201,13 @@ const CreateAuction = () => {
     return new Date(date.getTime() - offset).toISOString().slice(0, 16);
   };
 
+  const selectedListing = userListings.find(l => String(l._id) === String(formData.listingId));
+  const listingCurrency = String(selectedListing?.currency || 'USD').toUpperCase();
+  const listingDecimals = currencies[listingCurrency]?.decimals != null
+    ? currencies[listingCurrency].decimals
+    : 2;
+  const priceStep = listingDecimals === 0 ? 1 : 1 / Math.pow(10, listingDecimals);
+
   const handleChange = (e) => {
     const { name, value } = e.target;
     setFormData(prev => ({ ...prev, [name]: value }));
@@ -226,6 +236,11 @@ const CreateAuction = () => {
     if (!formData.reservePrice || parseFloat(formData.reservePrice) <= 0) {
       newErrors.reservePrice = 'Reserve price must be greater than 0';
     }
+
+    const increment = parseFloat(formData.minBidIncrement);
+    if (!Number.isFinite(increment) || increment <= 0) {
+      newErrors.minBidIncrement = 'Bid increment must be greater than 0';
+    }
     
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -243,7 +258,8 @@ const CreateAuction = () => {
         startTime: formData.startTime,
         endTime: formData.endTime,
         reservePrice: parseFloat(formData.reservePrice),
-        currency: formData.currency,
+        currency: selectedListing?.currency ? listingCurrency : undefined,
+        minBidIncrement: parseFloat(formData.minBidIncrement) || 1,
       });
       
       toast.success('Auction created successfully!');
@@ -413,7 +429,7 @@ const CreateAuction = () => {
           <div className="form-group">
             <label htmlFor="reservePrice" className="form-label">Minimum Acceptable Bid (Reserve Price)</label>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontSize: 24, fontWeight: 700, color: 'var(--td-text-primary)' }}>{formData.currency || 'USD'}</span>
+              <span style={{ fontSize: 24, fontWeight: 700, color: 'var(--td-text-primary)' }}>{listingCurrency}</span>
               <input
                 type="number"
                 id="reservePrice"
@@ -421,14 +437,34 @@ const CreateAuction = () => {
                 value={formData.reservePrice}
                 onChange={handleChange}
                 className={`form-input ${errors.reservePrice ? 'error' : ''}`}
-                step="0.01"
-                min="0.01"
-                placeholder="0.00"
+                step={priceStep}
+                min={priceStep}
+                placeholder={listingDecimals === 0 ? '0' : '0.00'}
                 style={{ flex: 1 }}
               />
             </div>
             {errors.reservePrice && <p className="error-message" style={{ color: 'var(--td-error)', fontSize: 12, marginTop: 'var(--td-space-xs)' }}>{errors.reservePrice}</p>}
             <p className="form-hint">The auction will only be successful if bids meet or exceed this price.</p>
+          </div>
+
+          <div className="form-group" style={{ marginTop: 'var(--td-space-md)' }}>
+            <label htmlFor="minBidIncrement" className="form-label">Minimum bid increment</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ fontSize: 20, fontWeight: 700, color: 'var(--td-text-primary)' }}>{listingCurrency}</span>
+              <input
+                type="number"
+                id="minBidIncrement"
+                name="minBidIncrement"
+                value={formData.minBidIncrement}
+                onChange={handleChange}
+                className={`form-input ${errors.minBidIncrement ? 'error' : ''}`}
+                step={priceStep}
+                min={priceStep}
+                style={{ flex: 1 }}
+              />
+            </div>
+            {errors.minBidIncrement && <p className="error-message" style={{ color: 'var(--td-error)', fontSize: 12, marginTop: 'var(--td-space-xs)' }}>{errors.minBidIncrement}</p>}
+            <p className="form-hint">Each new bid must beat the current bid by at least this much, in {listingCurrency}.</p>
           </div>
         </div>
 

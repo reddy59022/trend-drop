@@ -34,6 +34,14 @@ const auctionSchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
+  // Smallest step a new bid must clear, in the auction's currency (¥100 for a
+  // yen lot, €5 for a euro one). A hardcoded +1 made a ¥30000 lot advance by a
+  // single yen while a €10 lot advanced by 10% of its price.
+  minBidIncrement: {
+    type: Number,
+    default: 1,
+    min: 0,
+  },
   status: {
     type: String,
     enum: ['scheduled', 'active', 'closed', 'cancelled'],

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { FaTimes, FaSpinner, FaExchangeAlt, FaArrowUp, FaDollarSign } from 'react-icons/fa';
 import api from '../services/api';
 import { toast } from 'react-toastify';
-import { formatPrice, formatPriceRaw } from '../utils/helpers';
+import { formatPrice, formatPriceRaw, convertAmount, currencies } from '../utils/helpers';
 import useDialogA11y from '../hooks/useDialogA11y';
 
 /**
@@ -10,11 +10,15 @@ import useDialogA11y from '../hooks/useDialogA11y';
  * 
  * Features:
  * - Matches app standard modal design (modal-overlay + modal)
- * - Validation: amount must be > previous amount AND > $50
+ * - Validation: amount must be > previous amount AND at least the USD 50
+ *   policy floor converted into the offer's currency
  * - Inline error display
  * - Loading states
  * - Proper currency formatting
  */
+// Counter-offer policy floor, authored in USD like every platform amount.
+const MIN_COUNTER_USD = 50;
+
 const CounterOfferModal = ({ 
   isOpen, 
   onClose, 
@@ -33,12 +37,21 @@ const CounterOfferModal = ({
     closeOnEscape: !submitting,
   });
 
+  // The $50 floor is a USD platform amount, so it is converted into the offer's
+  // currency; the step is one minor unit of that currency (+€0.01, +¥1).
+  const counterSettings = (o) => {
+    const cur = (o?.currency || 'USD').toUpperCase();
+    const decimals = currencies[cur]?.decimals != null ? currencies[cur].decimals : 2;
+    const step = 1 / Math.pow(10, decimals);
+    const floor = convertAmount(MIN_COUNTER_USD, 'USD', cur);
+    const previous = o?.counterAmount || o?.amount || 0;
+    return { currency: cur, step, floor, previous, min: Math.max(Math.round((previous + step) * 1e6) / 1e6, floor) };
+  };
+
   // Calculate minimum allowed amount when offer changes
   useEffect(() => {
     if (offer) {
-      const previousAmount = offer.counterAmount || offer.amount;
-      // Must be higher than previous amount AND at least $50
-      const minAmount = Math.max(previousAmount + 0.01, 50);
+      const { min: minAmount } = counterSettings(offer);
       // If current value is below minimum, clear it
       if (counterAmount && parseFloat(counterAmount) < minAmount) {
         setCounterAmount('');
@@ -57,9 +70,7 @@ const CounterOfferModal = ({
 
   if (!isOpen || !offer) return null;
 
-  const previousAmount = offer.counterAmount || offer.amount;
-  const currency = offer.currency || 'USD';
-  const minAllowed = Math.max(previousAmount + 0.01, 50);
+  const { currency, step, floor: counterFloor, previous: previousAmount, min: minAllowed } = counterSettings(offer);
 
   const isBuyer = type === 'sent';
   const actionLabel = isBuyer ? 'Counter' : 'Send Counter';
@@ -73,10 +84,8 @@ const CounterOfferModal = ({
     if (num <= previousAmount) {
       return `Must be higher than ${formatPriceRaw(previousAmount, currency)}`;
     }
-    if (num < 50) {
-      // The typed number is submitted in `currency`, so the floor displays
-      // unconverted (input guidance — see utils/helpers formatPriceRaw).
-      return `Counter offer must be at least ${formatPriceRaw(50, currency)}`;
+    if (num < counterFloor) {
+      return `Counter offer must be at least ${formatPriceRaw(counterFloor, currency)}`;
     }
     return '';
   };
@@ -178,7 +187,7 @@ const CounterOfferModal = ({
                   value={counterAmount}
                   onChange={handleAmountChange}
                   min={minAllowed}
-                  step="0.01"
+                  step={step}
                   style={{ paddingLeft: 36, fontSize: 20, fontWeight: 700 }}
                   required
                   disabled={submitting}
@@ -186,7 +195,7 @@ const CounterOfferModal = ({
                 />
               </div>
               <div className="form-hint" style={{ marginTop: 6 }}>
-                Must be higher than {formatPriceRaw(previousAmount, currency)} and at least {formatPriceRaw(50, currency)}
+                Must be higher than {formatPriceRaw(previousAmount, currency)} and at least {formatPriceRaw(minAllowed, currency)}
               </div>
               {error && (
                 <div className="form-error" style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 4 }}>

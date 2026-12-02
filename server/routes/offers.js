@@ -8,6 +8,7 @@ const { auth } = require('../middleware/auth');
 const pushService = require('../services/pushService');
 const { isValidObjectId } = require('../utils/validators');
 const { toUsdAmount } = require('../config/currencies');
+const { hasValidPrecision } = require('../utils/money');
 
 // Keep malformed resource IDs at the API boundary. Without this guard,
 // Mongoose throws a CastError and clients receive an opaque 500 response.
@@ -115,6 +116,13 @@ router.post('/', auth, async (req, res) => {
     const numericAmount = Number(amount);
     if (isNaN(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({ message: 'Invalid offer amount' });
+    }
+    // An offer is money in the listing's currency: ¥8000.5 and €100.999 can
+    // never be charged, so they must not become offers.
+    if (!hasValidPrecision(numericAmount, offerCurrency)) {
+      return res.status(400).json({
+        message: `Offer amount must fit the listing currency (${offerCurrency})`,
+      });
     }
 
     // Anti-manipulation cap: an offer wildly above the asking price is never
@@ -681,6 +689,11 @@ router.patch('/:id/counter', auth, async (req, res) => {
     if (isNaN(numericCounter) || numericCounter <= 0) {
       return res.status(400).json({ message: 'Invalid counter amount' });
     }
+    if (!hasValidPrecision(numericCounter, offer.currency)) {
+      return res.status(400).json({
+        message: `Counter amount must fit the listing currency (${offer.currency || 'USD'})`,
+      });
+    }
 
     // If countering buyer's counter, seller's counter must be higher
     if (offer.status === 'buyer_countered') {
@@ -792,6 +805,11 @@ router.patch('/:id/buyer-counter', auth, async (req, res) => {
     const numericCounter = Number(counterAmount);
     if (isNaN(numericCounter) || numericCounter <= 0) {
       return res.status(400).json({ message: 'Invalid counter amount' });
+    }
+    if (!hasValidPrecision(numericCounter, offer.currency)) {
+      return res.status(400).json({
+        message: `Counter amount must fit the listing currency (${offer.currency || 'USD'})`,
+      });
     }
 
     // Buyer's counter must be:
