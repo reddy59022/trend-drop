@@ -20,8 +20,9 @@ const { reversePurchasePoints } = require('../services/loyaltyAwards');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
-// Parcel scoping: a seller only ever receives their own shipments/return parcels.
-const { scopeOrderShipmentsForViewer } = require('../utils/orderView');
+// Viewer scoping: a seller only ever receives their own line items, shipments
+// and return parcels — never another seller's.
+const { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 
@@ -187,7 +188,8 @@ router.get('/', auth, async (req, res) => {
         ...raw,
         // Embedded transactions follow the same viewer rule as /api/transactions:
         // a seller sees their boost fee + reconciled column, a buyer sees neither.
-        items: (raw.items || []).map((item) => ({
+        // A seller also only receives the lines they fulfilled.
+        items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
           ...item,
           transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
         })),
@@ -236,7 +238,8 @@ router.get('/:id', auth, async (req, res) => {
     const payload = {
       ...raw,
       // Same viewer rule as the transaction endpoints (boost fee is seller-only).
-      items: (raw.items || []).map((item) => ({
+      // A seller also only receives the lines they fulfilled.
+      items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),
@@ -378,7 +381,7 @@ router.post('/:id/ship', auth, async (req, res) => {
       ...raw,
       // Seller-only endpoint, so this payload carries the reconciled earnings
       // column; the raw boost ledger fields are shaped by the same helper.
-      items: (raw.items || []).map((item) => ({
+      items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),

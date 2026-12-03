@@ -385,6 +385,65 @@ describe('Enterprise Order Model & API', () => {
     expect(buyerView.body.order.shipments.map((s) => s.returnTrackingNumber).sort()).toEqual(['RET-A-111', 'RET-B-222']);
   });
 
+  test('ORD.12 - Seller cannot see another seller\'s line items', async () => {
+    const order = await Order.create({
+      buyer: buyer._id,
+      currency: 'USD',
+      items: [
+        { listing: listingA1._id, transaction: txnA1._id, seller: sellerA._id, title: 'A Shirt', price: 40, quantity: 1, currency: 'USD', image: '' },
+        { listing: listingB1._id, transaction: txnB1._id, seller: sellerB._id, title: 'B Sneakers', price: 80, quantity: 1, currency: 'USD', image: '' },
+      ],
+      shipments: [
+        { seller: sellerA._id, items: [txnA1._id], shippingCost: 5, currency: 'USD', labelStatus: 'created', status: 'pending' },
+        { seller: sellerB._id, items: [txnB1._id], shippingCost: 7, currency: 'USD', labelStatus: 'created', status: 'pending' },
+      ],
+      totals: { subtotal: 120, shipping: 12, protectionFees: 6, discounts: 0, total: 138 },
+      payment: { paymentIntentId: 'pi_test', status: 'captured', currency: 'USD', totalHeld: 138 },
+      sellers: [sellerA._id, sellerB._id],
+    });
+
+    const sellerAView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAView.status).toBe(200);
+    expect(sellerAView.body.order.items).toHaveLength(1);
+    expect(String(sellerAView.body.order.items[0].seller)).toBe(String(sellerA._id));
+    expect(sellerAView.body.order.items[0].title).toBe('A Shirt');
+    expect(String(sellerAView.body.order.items[0].transaction._id)).toBe(String(txnA1._id));
+    // Not one byte of seller B's line — listing, transaction or title.
+    const sellerAItems = JSON.stringify(sellerAView.body.order.items);
+    expect(sellerAItems).not.toContain('B Sneakers');
+    expect(sellerAItems).not.toContain(String(listingB1._id));
+    expect(sellerAItems).not.toContain(String(txnB1._id));
+
+    // Seller B: the mirror image.
+    const sellerBView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerBToken}`);
+    expect(sellerBView.status).toBe(200);
+    expect(sellerBView.body.order.items).toHaveLength(1);
+    expect(sellerBView.body.order.items[0].title).toBe('B Sneakers');
+    const sellerBItems = JSON.stringify(sellerBView.body.order.items);
+    expect(sellerBItems).not.toContain('A Shirt');
+    expect(sellerBItems).not.toContain(String(txnA1._id));
+
+    // The list endpoint is the same API and must be scoped the same way.
+    const sellerAList = await request(app)
+      .get('/api/orders')
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAList.status).toBe(200);
+    expect(sellerAList.body.orders[0].items).toHaveLength(1);
+    expect(JSON.stringify(sellerAList.body.orders[0].items)).not.toContain('B Sneakers');
+
+    // The buyer keeps the whole order.
+    const buyerView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerView.status).toBe(200);
+    expect(buyerView.body.order.items).toHaveLength(2);
+    expect(buyerView.body.order.items.map((it) => it.title).sort()).toEqual(['A Shirt', 'B Sneakers']);
+  });
+
   test('ORD.10 - Malformed transaction IDs return 400 from lifecycle endpoints', async () => {
     const res = await request(app)
       .get('/api/orders/not-a-mongo-id/status')

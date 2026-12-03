@@ -11,15 +11,39 @@
 // the guarantee structural instead of a rendering detail: a seller response
 // never contains another seller's parcel at all.
 //
-// The buyer owns the whole order, so buyer responses keep every parcel. That is
-// also why the return status stays identical for buyer and seller: both see the
-// same mirrored fields, the seller only for their own parcels.
+// Same rule for `items`: an item line names the listing, its price and the
+// transaction of the seller who fulfilled it. The buyer owns the whole order,
+// so buyer responses keep every line. That is also why the return status stays
+// identical for buyer and seller: both see the same mirrored fields, the seller
+// only for their own parcels and their own lines.
 
 const ownerIdOf = (value) => {
   if (!value) return '';
   if (typeof value === 'object' && value._id) return String(value._id);
   return String(value);
 };
+
+/**
+ * Line items the viewer is allowed to receive.
+ *
+ * Each order item carries the listing (title, images, price), the seller that
+ * fulfilled it and the embedded transaction of THAT seller's sale. Serving the
+ * whole `items` array told one seller what the other seller on the same order
+ * sold, at what price, and handed over the other seller's transaction document.
+ * Sellers now receive only their own lines; the buyer keeps the whole order.
+ *
+ * @param {object} order  Order document or plain object (populated or raw)
+ * @param {'buyer'|'seller'} role  Viewer role on this order
+ * @param {string|object} userId  Viewer id
+ * @returns {Array} items visible to the viewer
+ */
+function scopeOrderItemsForViewer(order, role, userId) {
+  const items = (order && order.items) || [];
+  if (role !== 'seller') return items;
+  const viewerId = String(userId || '');
+  if (!viewerId) return [];
+  return items.filter((item) => ownerIdOf(item && item.seller) === viewerId);
+}
 
 /**
  * Parcels the viewer is allowed to receive.
@@ -37,4 +61,4 @@ function scopeOrderShipmentsForViewer(order, role, userId) {
   return shipments.filter((shipment) => ownerIdOf(shipment && shipment.seller) === viewerId);
 }
 
-module.exports = { scopeOrderShipmentsForViewer };
+module.exports = { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer };
