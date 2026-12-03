@@ -444,6 +444,62 @@ describe('Enterprise Order Model & API', () => {
     expect(buyerView.body.order.items.map((it) => it.title).sort()).toEqual(['A Shirt', 'B Sneakers']);
   });
 
+  test('ORD.13 - Seller price summary covers only what they sold; buyer keeps the order total', async () => {
+    const order = await Order.create({
+      buyer: buyer._id,
+      currency: 'USD',
+      items: [
+        { listing: listingA1._id, transaction: txnA1._id, seller: sellerA._id, title: 'A Shirt', price: 40, quantity: 1, currency: 'USD', image: '' },
+        { listing: listingB1._id, transaction: txnB1._id, seller: sellerB._id, title: 'B Sneakers', price: 80, quantity: 1, currency: 'USD', image: '' },
+      ],
+      shipments: [
+        { seller: sellerA._id, items: [txnA1._id], shippingCost: 5, currency: 'USD', labelStatus: 'created', status: 'pending' },
+        { seller: sellerB._id, items: [txnB1._id], shippingCost: 7, currency: 'USD', labelStatus: 'created', status: 'pending' },
+      ],
+      totals: { subtotal: 120, shipping: 12, protectionFees: 6, discounts: 12, total: 126 },
+      payment: { paymentIntentId: 'pi_test', status: 'captured', currency: 'USD', totalHeld: 126 },
+      sellers: [sellerA._id, sellerB._id],
+    });
+
+    // Seller A sold the $40 line: their summary must match that line, not the
+    // buyer's $126 checkout. Fees/discounts are allocated by subtotal share.
+    const sellerAView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAView.status).toBe(200);
+    expect(sellerAView.body.order.totals).toEqual(expect.objectContaining({
+      subtotal: 40, shipping: 5, protectionFees: 2, discounts: 4, total: 43,
+    }));
+    expect(sellerAView.body.order.totalAmount).toBe(43);
+
+    const sellerBView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerBToken}`);
+    expect(sellerBView.body.order.totals).toEqual(expect.objectContaining({
+      subtotal: 80, shipping: 7, protectionFees: 4, discounts: 8, total: 83,
+    }));
+    expect(sellerBView.body.order.totalAmount).toBe(83);
+
+    // The two seller summaries add up to exactly what the buyer paid.
+    expect(sellerAView.body.order.totals.total + sellerBView.body.order.totals.total).toBe(126);
+
+    // The list endpoint carries the same scoped summary.
+    const sellerAList = await request(app)
+      .get('/api/orders')
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAList.body.orders[0].totals.total).toBe(43);
+    expect(sellerAList.body.orders[0].totalAmount).toBe(43);
+
+    // Buyer view is unchanged: the whole order.
+    const buyerView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerView.body.order.totals).toEqual(expect.objectContaining({
+      subtotal: 120, shipping: 12, protectionFees: 6, discounts: 12, total: 126,
+    }));
+    expect(buyerView.body.order.totalAmount).toBe(126);
+  });
+
   test('ORD.10 - Malformed transaction IDs return 400 from lifecycle endpoints', async () => {
     const res = await request(app)
       .get('/api/orders/not-a-mongo-id/status')

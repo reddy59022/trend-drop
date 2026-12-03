@@ -61,4 +61,50 @@ function scopeOrderShipmentsForViewer(order, role, userId) {
   return shipments.filter((shipment) => ownerIdOf(shipment && shipment.seller) === viewerId);
 }
 
-module.exports = { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer };
+/**
+ * Price summary the viewer is allowed to receive.
+ *
+ * `totals` is the buyer's checkout: every seller's lines plus the whole order's
+ * shipping, protection and discounts. Once a seller's payload only carries
+ * their own items, showing the order-wide totals left one $40 line sitting
+ * under the buyer's $126 "Total Paid". For a seller the summary is therefore
+ * rebuilt from what they actually sold:
+ *
+ *   subtotal  → their own item lines (price × quantity), the same rows the page lists
+ *   shipping  → the shipping buyer paid on their own parcel(s)
+ *   protection / discounts → the order's amounts allocated by subtotal share
+ *   total     → subtotal + shipping + protection − discounts
+ *
+ * Allocation by subtotal share keeps the seller summaries adding up to exactly
+ * what the buyer paid, and the buyer's own totals are returned untouched.
+ */
+function scopeOrderTotalsForViewer(order, role, userId) {
+  const totals = (order && order.totals) || {};
+  if (role !== 'seller') return totals;
+
+  const viewerId = String(userId || '');
+  const ownItems = scopeOrderItemsForViewer(order, role, viewerId);
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const lineTotal = (item) => round2((Number(item && item.price) || 0) * (Number(item && item.quantity) || 1));
+
+  const ownSubtotal = round2(ownItems.reduce((sum, item) => sum + lineTotal(item), 0));
+  const orderSubtotal = round2(((order && order.items) || []).reduce((sum, item) => sum + lineTotal(item), 0));
+  const share = orderSubtotal > 0 ? ownSubtotal / orderSubtotal : 0;
+
+  const ownShipping = round2(scopeOrderShipmentsForViewer(order, role, viewerId)
+    .reduce((sum, shipment) => sum + (Number(shipment && shipment.shippingCost) || 0), 0));
+
+  const protectionFees = round2((Number(totals.protectionFees) || 0) * share);
+  const discounts = round2((Number(totals.discounts) || 0) * share);
+
+  return {
+    ...totals,
+    subtotal: ownSubtotal,
+    shipping: ownShipping,
+    protectionFees,
+    discounts,
+    total: round2(ownSubtotal + ownShipping + protectionFees - discounts),
+  };
+}
+
+module.exports = { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer, scopeOrderTotalsForViewer };
