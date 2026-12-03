@@ -1,0 +1,33 @@
+/* Styles for SellerStatusPill, loaded wherever the pill is rendered.
+ *
+ * These rules used to live in SellerStatus.css, which only the /seller/status
+ * page imports: on the seller dashboard and the profile the pill therefore
+ * shipped as a bare inline link, 188x17px, under the 24x24 target minimum
+ * (WCAG 2.5.8). Keeping them next to the component makes the pill a 32px
+ * target on every screen that shows it.
+ */
+.seller-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--td-tone-fg, var(--td-text));
+  background: var(--td-tone-bg, var(--td-surface-secondary));
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.seller-status-pill:hover { filter: brightness(0.97); }
+
+.seller-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}

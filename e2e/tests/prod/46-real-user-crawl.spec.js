@@ -510,7 +510,17 @@ test.describe('46 · real-user crawl', () => {
       await sellerPage.getByRole('button', { name: /Next: Pricing/i }).click();
       await sellerPage.locator('#list-price').fill('42.50');
       // photos → details → shipping → pricing → boost, where Publish lives.
+      // The wizard swaps panels in place, so a click that lands while the step
+      // is re-rendering can be dropped; press Next again if the boost panel
+      // (the only one with Publish) did not open, instead of waiting out the
+      // timeout on a button that is not mounted.
       await sellerPage.getByRole('button', { name: /Next: Boost/i }).click();
+      await expect(async () => {
+        if (!(await sellerPage.getByRole('button', { name: /Publish Listing/i }).isVisible())) {
+          await sellerPage.getByRole('button', { name: /Next: Boost/i }).click();
+        }
+        await expect(sellerPage.getByRole('button', { name: /Publish Listing/i })).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 20_000 });
       await sellerPage.getByRole('button', { name: /Publish Listing/i }).click();
 
       await sellerPage.waitForTimeout(3_500);

@@ -62,7 +62,10 @@ const SCREENS_BY_ROUTE = [
   { path: '/settings', label: 'settings', auth: 'jordan' },
   { path: '/transactions', label: 'transactions', auth: 'jordan' },
   { path: '/notifications', label: 'notifications', auth: 'jordan' },
-  { path: '/seller-dashboard', label: 'seller dashboard', auth: 'alex' },
+  // The dashboard mounts its seller-status pill once /api/seller/status answers;
+  // wait for it so the target-size rule measures the pill and not the gap it
+  // leaves behind (the audit used to race it, passing or failing by timing).
+  { path: '/seller-dashboard', label: 'seller dashboard', auth: 'alex', ready: '.seller-status-pill' },
   { path: '/seller/status', label: 'seller status', auth: 'alex' },
   { path: () => `/listing/${state.listingId}`, label: 'listing detail', auth: 'guest' },
 ];
@@ -219,6 +222,7 @@ test.describe('48 · responsive / UX matrix', () => {
         // it is what a person does; a page that never renders one still fails
         // below when the timeout expires.
         await page.waitForSelector('h1', { timeout: 8000 }).catch(() => {});
+        if (route.ready) await page.waitForSelector(route.ready, { timeout: 8000 }).catch(() => {});
         await page.waitForTimeout(250);
 
         // Guard the guard: if dark mode silently failed to apply, every dark

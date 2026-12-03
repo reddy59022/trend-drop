@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaInfoCircle } from 'react-icons/fa';
 import api from '../services/api';
+import './SellerStatusPill.css';
 
 /**
  * Colour-coded seller status, always one tap from the full screen.
