@@ -122,6 +122,7 @@ const buyLabel = () => ({
 });
 
 let seller;
+let seller2;
 let buyer;
 let buyerToken;
 let first;
@@ -132,6 +133,7 @@ beforeAll(async () => {
     await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/trenddrop_test');
   }
   seller = await makeUser('Carrier Seller', 'carrier_seller');
+  seller2 = await makeUser('Carrier Seller Two', 'carrier_seller_two');
   buyer = await makeUser('Carrier Buyer', 'carrier_buyer');
   buyerToken = tokenFor(buyer);
   first = await makeListing(seller, 20, 1);
@@ -146,6 +148,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Payout.deleteMany({ seller: seller._id });
+  await Payout.deleteMany({ seller: seller2._id });
   await Transaction.deleteMany({ buyer: buyer._id });
   await Order.deleteMany({ buyer: buyer._id });
   global.__mockPaymentIntents = {};
@@ -153,6 +156,7 @@ afterEach(async () => {
 
 afterAll(async () => {
   await Payout.deleteMany({ seller: seller._id });
+  await Payout.deleteMany({ seller: seller2._id });
   await Transaction.deleteMany({ buyer: buyer._id });
   await Order.deleteMany({ buyer: buyer._id });
   await Listing.deleteMany({ _id: { $in: listingIds } });
@@ -296,6 +300,91 @@ describe('carrier-rate checkout quotes', () => {
     expect(res.body.quotes[0].currency).toBe('EUR');
     const expected = Math.round((convertPrice(9.5, 'EUR') + 1.0) * 100) / 100;
     expect(res.body.quotes[0].shippingCost).toBeCloseTo(expected, 2);
+  });
+
+  test('two sellers complete one checkout with separate quotes, labels, payouts and shipments', async () => {
+    quoteShippingRate
+      .mockResolvedValueOnce(carrierRate(12.34))
+      .mockResolvedValueOnce(carrierRate(9.5));
+    let labelCall = 0;
+    createShippingLabel.mockImplementation(() => Promise.resolve({
+      ...buyLabel(),
+      trackingNumber: `EZMULTI${labelCall}`,
+      shipmentId: `shp_multiseller_${labelCall}`,
+      rateId: `rate_multiseller_${labelCall}`,
+      trackerId: `trk_multiseller_${labelCall}`,
+      cost: labelCall++ === 0 ? 15 : 8,
+    }));
+
+    const firstSellerItem = await makeListing(seller, 20, 1);
+    const secondSellerItem = await makeListing(seller2, 30, 2);
+    const items = [
+      { listingId: String(firstSellerItem._id), quantity: 1 },
+      { listingId: String(secondSellerItem._id), quantity: 1 },
+    ];
+
+    const intent = await request(app)
+      .post('/api/payments/create-intent')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({ items, shippingAddress: BUYER_ADDRESS, buyerCountry: 'US' });
+
+    expect(intent.status).toBe(200);
+    expect(quoteShippingRate).toHaveBeenCalledTimes(2);
+    expect(intent.body.amount).toBeCloseTo(50 + 12.74 + 10.1 + 2.5, 2);
+    const intentRecord = global.__mockPaymentIntents[intent.body.paymentIntentId];
+    expect(intentRecord.metadata.shippingGroupCount).toBe('2');
+    const authorizedQuotes = [0, 1].map((index) => JSON.parse(intentRecord.metadata[`shippingQuote_${index}`]));
+    expect(authorizedQuotes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: `${seller._id}::US`, source: 'carrier', amount: 12.74 }),
+      expect.objectContaining({ key: `${seller2._id}::US`, source: 'carrier', amount: 10.1 }),
+    ]));
+
+    intentRecord.status = 'requires_capture';
+    const confirmed = await request(app)
+      .post('/api/payments/confirm-batch')
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .send({
+        paymentIntentId: intent.body.paymentIntentId,
+        items,
+        shippingAddress: BUYER_ADDRESS,
+      });
+
+    expect(confirmed.status).toBe(201);
+    expect(createShippingLabel).toHaveBeenCalledTimes(2);
+    expect(confirmed.body.transactions).toHaveLength(2);
+
+    const txns = await Transaction.find({ buyer: buyer._id }).sort({ createdAt: 1 });
+    expect(txns).toHaveLength(2);
+    const bySeller = new Map(txns.map((txn) => [String(txn.seller), txn]));
+    expect(bySeller.get(String(seller._id)).paymentBreakdown.shippingCost).toBeCloseTo(12.74, 2);
+    expect(bySeller.get(String(seller2._id)).paymentBreakdown.shippingCost).toBeCloseTo(10.1, 2);
+    expect(bySeller.get(String(seller._id)).paymentBreakdown.shippingQuoteSource).toBe('carrier');
+    expect(bySeller.get(String(seller2._id)).paymentBreakdown.shippingQuoteSource).toBe('carrier');
+
+    const payouts = await Payout.find({ seller: { $in: [seller._id, seller2._id] } });
+    expect(payouts).toHaveLength(2);
+    expect(new Set(payouts.map((payout) => String(payout.seller))).size).toBe(2);
+
+    const order = await Order.findOne({ buyer: buyer._id });
+    expect(order).toBeTruthy();
+    expect(order.sellers.map(String).sort()).toEqual([String(seller._id), String(seller2._id)].sort());
+    expect(order.shipments).toHaveLength(2);
+    const shipmentsBySeller = new Map(order.shipments.map((shipment) => [String(shipment.seller), shipment]));
+    expect(shipmentsBySeller.get(String(seller._id)).trackingNumber).toBe('EZMULTI0');
+    expect(shipmentsBySeller.get(String(seller2._id)).trackingNumber).toBe('EZMULTI1');
+    expect(shipmentsBySeller.get(String(seller._id)).quotedShippingCost).toBeCloseTo(12.74, 2);
+    expect(shipmentsBySeller.get(String(seller2._id)).quotedShippingCost).toBeCloseTo(10.1, 2);
+    expect(shipmentsBySeller.get(String(seller._id)).postageVariance).toBeCloseTo(2.26, 2);
+    expect(shipmentsBySeller.get(String(seller2._id)).postageVariance).toBeCloseTo(-2.1, 2);
+
+    const [firstStock, secondStock] = await Promise.all([
+      Listing.findById(firstSellerItem._id),
+      Listing.findById(secondSellerItem._id),
+    ]);
+    expect(firstStock.quantity).toBe(0);
+    expect(firstStock.sold).toBe(true);
+    expect(secondStock.quantity).toBe(0);
+    expect(secondStock.sold).toBe(true);
   });
 
   test('shipping-quote endpoint rejects an incomplete delivery address', async () => {
