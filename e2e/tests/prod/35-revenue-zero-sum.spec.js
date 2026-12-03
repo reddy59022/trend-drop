@@ -178,7 +178,9 @@ describeRevenue('35 · customer/seller/platform revenue invariants', () => {
       expect(cents(cancelled.data.refundAmount)).toBe(cents(transaction.paymentBreakdown.totalPaid));
     }
     const restoredSeller = await api.req('get', '/api/users/me', { token: sellerToken });
-    expect(cents(restoredSeller.data.balance.pending - before.data.balance.pending)).toBe(0);
+    // The unwound balance lands within a cent of where it started; rounding a
+    // tiny negative residual gives -0, which is not Object.is-equal to 0.
+    expect(Math.abs(cents(restoredSeller.data.balance.pending - before.data.balance.pending))).toBe(0);
     for (const id of [firstId, secondId]) {
       const restored = await api.req('get', `/api/listings/${id}`);
       expect(restored.status).toBe(200);

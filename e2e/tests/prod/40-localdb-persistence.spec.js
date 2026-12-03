@@ -67,10 +67,18 @@ test.describe('40 · UI actions persist to the database', () => {
   test('S40.1 add-to-bag → item is in the stored cart after a reload', async () => {
     await page.goto(`/listing/${listingId}`);
     await expect(page.getByRole('heading', { name: TITLE })).toBeVisible();
+
+    // The click writes to the cart in the background and then navigates, so
+    // wait for the write itself: a fixed pause loses the race under a loaded
+    // suite and the reload would then abort the in-flight POST.
+    const stored = page.waitForResponse(
+      (res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/cart/items'
+    );
     await page.getByRole('button', { name: /Add to Bag/i }).first().click();
+    const storedResponse = await stored;
+    expect(storedResponse.ok(), `add to bag answered ${storedResponse.status()}`).toBeTruthy();
 
     // A reload proves the line came back from the server, not from React state.
-    await page.waitForTimeout(1200);
     await page.reload();
     await page.goto('/cart');
     await expect(page.getByText(TITLE, { exact: false }).first()).toBeVisible({ timeout: 20_000 });
