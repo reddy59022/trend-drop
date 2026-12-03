@@ -87,6 +87,29 @@ const PromptModal = ({ title, placeholder, onConfirm, onCancel, value, setValue,
   );
 };
 
+// Return parcels use their own vocabulary: a return that is "picked up" is a
+// return in progress, not an outbound shipment. Buyer and seller see the same
+// label because both read the same order parcel.
+const RETURN_STATUS_LABELS = {
+  pending: 'Return Requested',
+  approved: 'Return Approved',
+  shipped: 'Return Picked Up',
+  in_transit: 'Return In Transit',
+  in_transit_local: 'Return In Transit',
+  out_for_delivery: 'Return Out for Delivery',
+  delivered: 'Return Delivered',
+  received: 'Return Received',
+  refunded: 'Return Refunded',
+  completed: 'Return Refunded',
+  denied: 'Return Denied',
+  disputed: 'Return Disputed',
+};
+const returnTone = (status) => {
+  if (['delivered', 'received', 'refunded', 'completed'].includes(status)) return 'success';
+  if (['pending', 'denied', 'disputed'].includes(status)) return 'warning';
+  return 'violet';
+};
+
 const OrderDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -682,6 +705,34 @@ const OrderDetail = () => {
                           <span style={{ color: 'var(--td-text-secondary)' }}>Status</span>
                           <StatusBadge status={s.status} />
                         </div>
+                        {(s.returnStatus || s.returnTrackingNumber) && (
+                          <div style={{ marginTop: 10, padding: 10, background: 'rgba(124,58,237,0.06)', border: '1px solid rgba(124,58,237,0.18)', borderRadius: 'var(--td-radius-sm)' }}>
+                            <div className="flex-between" style={{ marginBottom: 4 }}>
+                              <span style={{ color: 'var(--td-text-secondary)' }}>Return</span>
+                              <span className={`td-status-chip td-tone-${returnTone(s.returnStatus || s.returnTrackingStatus)}`}>
+                                <FaUndo size={12} aria-hidden="true" /> {RETURN_STATUS_LABELS[s.returnStatus || s.returnTrackingStatus] || s.returnStatus || s.returnTrackingStatus}
+                              </span>
+                            </div>
+                            {s.returnTrackingNumber && (
+                              <div className="flex-between" style={{ marginBottom: 4 }}>
+                                <span style={{ color: 'var(--td-text-secondary)' }}>Return tracking #</span>
+                                <span style={{ fontWeight: 600 }}>{s.returnTrackingNumber}</span>
+                              </div>
+                            )}
+                            {s.returnDeliveredAt && (
+                              <div className="flex-between">
+                                <span style={{ color: 'var(--td-text-secondary)' }}>Return delivered</span>
+                                <span style={{ fontWeight: 600 }}>{displayDate(s.returnDeliveredAt)}</span>
+                              </div>
+                            )}
+                            {s.returnTrackingUrl && (
+                              <a href={s.returnTrackingUrl} target="_blank" rel="noopener noreferrer"
+                                 className="btn btn-outline btn-sm" style={{ marginTop: 8 }}>
+                                <FaTruck size={12} /> Track Return
+                              </a>
+                            )}
+                          </div>
+                        )}
                         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                           {s.trackingUrl && (
                             <a href={s.trackingUrl} target="_blank" rel="noopener noreferrer"

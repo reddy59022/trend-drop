@@ -1025,43 +1025,23 @@ router.post('/tracking-event', async (req, res) => {
       }
       const txn = await Transaction.findById(returnRequest.transaction);
       if (!txn) return res.status(404).json({ message: 'Transaction not found' });
-      const currentIndex = statusOrder.findIndex((s) => s.code === (returnRequest.trackingStatus || 'label_created'));
-      const eventTime = timestamp ? new Date(timestamp) : new Date();
-      const append = (code) => {
-        const meta = trackingStatuses.find((s) => s.code === code);
-        returnRequest.trackingHistory.push({
-          status: code,
-          label: meta?.label || code,
-          description: description || meta?.description || '',
-          timestamp: eventTime,
-          location: location || null,
-        });
-      };
-      returnRequest.trackingHistory = returnRequest.trackingHistory || [];
-      if (eventIndex > currentIndex) {
-        for (let i = Math.max(0, currentIndex + 1); i <= eventIndex; i += 1) append(statusOrder[i].code);
-        returnRequest.trackingStatus = status;
-      } else {
-        // Duplicate/out-of-order carrier events are retained for audit, but
-        // never regress the canonical progress state.
-        append(status);
-      }
-      returnRequest.trackingNumber = trackingNumber || returnRequest.trackingNumber || returnRequest.returnTrackingNumber;
-      if (status === 'delivered' && eventIndex >= currentIndex) {
-        returnRequest.status = 'delivered';
-        returnRequest.deliveredAt = eventTime;
-        txn.returnDetails = { ...txn.returnDetails, deliveredAt: eventTime };
-      } else if (eventIndex > currentIndex && status === 'out_for_delivery') {
-        returnRequest.status = 'out_for_delivery';
-      } else if (eventIndex > currentIndex && ['in_transit', 'in_transit_local'].includes(status)) {
-        returnRequest.status = 'in_transit';
-      }
-      await returnRequest.save();
-      if (trackingNumber) txn.returnDetails.trackingNumber = trackingNumber;
-      await txn.save();
-      if (status === 'delivered' && eventIndex >= currentIndex) {
+      // One canonical transition for the Return document, the transaction and
+      // the consolidated order parcel, so the buyer and seller always read the
+      // same return status from the same order document.
+      const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+      await recordReturnTrackingEvent({
+        returnRequest,
+        transaction: txn,
+        status,
+        trackingNumber,
+        timestamp,
+        location,
+        description,
+      });
+      if (returnRequest.status === 'delivered') {
         const { settleDeliveredReturn } = require('../config/cron');
-        await settleDeliveredReturn(txn, returnRequest, eventTime.getTime());
+        const deliveredAt = returnRequest.deliveredAt ? new Date(returnRequest.deliveredAt).getTime() : Date.now();
+        await settleDeliveredReturn(txn, returnRequest, deliveredAt);
       }
       return res.json({ message: `Return tracking event '${status}' recorded`, status, returnId: returnRequest._id, transactionId: txn._id, trackingHistory: returnRequest.trackingHistory });
     }

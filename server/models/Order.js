@@ -32,6 +32,24 @@ const shipmentSchema = new mongoose.Schema({
   shippedAt: { type: Date, default: null },
   deliveredAt: { type: Date, default: null },
   labelUrl: { type: String, default: '' },
+  // Return parcel. The same Order document is served to the buyer and every
+  // seller, so mirroring return tracking here is what keeps their status
+  // identical while an item travels back.
+  returnStatus: { type: String, default: '' },
+  returnTrackingStatus: { type: String, default: '' },
+  returnTrackingNumber: { type: String, default: '' },
+  returnCarrier: { type: String, default: '' },
+  returnTrackingUrl: { type: String, default: '' },
+  returnRequestedAt: { type: Date, default: null },
+  returnShippedAt: { type: Date, default: null },
+  returnDeliveredAt: { type: Date, default: null },
+  returnTrackingHistory: [{
+    status: String,
+    label: String,
+    description: String,
+    timestamp: { type: Date, default: Date.now },
+    location: String,
+  }],
 }, { _id: true });
 
 const orderItemSchema = new mongoose.Schema({

@@ -23,6 +23,7 @@ const { simulateTrackingUpdate } = require('../config/shipping');
 const { getTracker, mapTrackerStatus, isMockMode } = require('./easypostService');
 const { applyOutboundTrackingEvent } = require('./shipmentTracking');
 const { syncOrderShipmentsBatch } = require('./orderShipmentSync');
+const { syncActiveReturnShipments } = require('./returnShipmentSync');
 
 const ELIGIBLE_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -156,6 +157,18 @@ async function syncOutboundTracking({ now = new Date(), limit = DEFAULT_LIMIT, c
   } catch (orderSyncError) {
     summary.ordersFailed = 1;
     console.error('[TRACKING SYNC] order shipment reconciliation failed:', orderSyncError.message);
+  }
+
+  // Return parcels use the same order document as outbound parcels. Reconcile
+  // them too so a return that was approved before this mirror existed reaches
+  // both the buyer's and the seller's order view.
+  try {
+    const returnSync = await syncActiveReturnShipments();
+    summary.returnsUpdated = returnSync.updated;
+    if (returnSync.failed) summary.returnsFailed = returnSync.failed;
+  } catch (returnSyncError) {
+    summary.returnsFailed = 1;
+    console.error('[TRACKING SYNC] return shipment reconciliation failed:', returnSyncError.message);
   }
 
   if (errors.length) summary.errors = errors;

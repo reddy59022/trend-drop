@@ -1058,6 +1058,12 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
 
     await txn.save();
 
+    // Mirror the return request onto the parcel both parties read.
+    {
+      const { syncReturnShipment } = require('../services/returnShipmentSync');
+      await syncReturnShipment({ transaction: txn, returnStatus: 'pending' });
+    }
+
     // Trust & safety: a buyer return request on one of a new seller's first
     // orders puts the closet on admin hold. Never blocks the buyer's request.
     await handleBuyerIssue({
@@ -1112,6 +1118,11 @@ router.post('/:transactionId/accept-return', auth, validateOrderAccess, async (r
 
     await txn.save();
 
+    {
+      const { syncReturnShipment } = require('../services/returnShipmentSync');
+      await syncReturnShipment({ transaction: txn, returnStatus: 'approved' });
+    }
+
     res.json({
       message: 'Return accepted. Buyer has 7 days to ship the item back.',
       transaction: txn,
@@ -1145,6 +1156,9 @@ router.post('/:transactionId/return-shipped', auth, validateOrderAccess, async (
       buyerShippedAt: new Date(),
       buyerTrackingNumber: trackingNumber,
       buyerCarrier: carrier,
+      // `trackingNumber` is the canonical field the carrier cron polls and the
+      // return mirror reads; buyerTrackingNumber stays for legacy callers.
+      trackingNumber: trackingNumber || txn.returnDetails?.trackingNumber,
     };
 
     // Notify seller
@@ -1160,6 +1174,16 @@ router.post('/:transactionId/return-shipped', auth, validateOrderAccess, async (
     }
 
     await txn.save();
+
+    if (txn.returnDetails?.trackingNumber) {
+      const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+      await recordReturnTrackingEvent({
+        transaction: txn,
+        status: 'picked_up',
+        trackingNumber: txn.returnDetails.trackingNumber,
+        description: 'Return parcel handed to the carrier',
+      });
+    }
 
     res.json({
       message: 'Return marked as shipped. Seller will confirm receipt.',
@@ -1357,6 +1381,20 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     }
     txn = claimedReturn;
 
+    // Seller receipt is the delivery event for the return parcel. Record it on
+    // the shared return/order timeline before the refund unwinds the order.
+    const returnForTracking = await Return.findOne({ transaction: txn._id });
+    {
+      const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+      await recordReturnTrackingEvent({
+        returnRequest: returnForTracking,
+        transaction: txn,
+        status: 'delivered',
+        trackingNumber: txn.returnDetails?.trackingNumber,
+        description: 'Return package received by seller',
+      });
+    }
+
     const { condition, inspectionNotes, sellerPackingProof } = req.body;
 
     // Return postage policy: a seller-fault return refunds the buyer in full;
@@ -1454,6 +1492,15 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     txn.returnProcessing = false;
 
     await txn.save();
+
+    // A Returns Center record must settle with the order it belongs to, so the
+    // seller and buyer never see Delivered there but Refunded in the order.
+    if (returnForTracking && returnForTracking.status !== 'refunded') {
+      returnForTracking.status = 'refunded';
+      returnForTracking.refundAmount = refundAmount;
+      returnForTracking.deliveredAt = returnForTracking.deliveredAt || new Date();
+      await returnForTracking.save();
+    }
 
     // Keep the consolidated Enterprise Order in sync after a return refund
     await syncOrderFromTransaction(txn, 'refunded');

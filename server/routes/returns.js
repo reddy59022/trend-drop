@@ -361,11 +361,18 @@ router.put('/:id/approve', auth, async (req, res) => {
       txn.status = orderStates.RETURN_ACCEPTED;
       txn.returnDetails = {
         ...txn.returnDetails,
+        returnId: returnRequest._id,
         approvedAt: new Date(),
         trackingNumber: label.trackingNumber || txn.returnDetails?.trackingNumber,
         trackerId: label.trackerId || txn.returnDetails?.trackerId,
       };
       await txn.save();
+    }
+    // The approved return parcel must already be visible on the order to both
+    // parties, before the buyer hands it to a carrier.
+    if (txn) {
+      const { syncReturnShipment } = require('../services/returnShipmentSync');
+      await syncReturnShipment({ returnRequest, transaction: txn, returnStatus: 'approved' });
     }
     try {
       const buyer = await User.findById(returnRequest.buyer);
@@ -461,20 +468,31 @@ router.put('/:id/ship', auth, async (req, res) => {
     if (returnRequest.status !== 'approved') {
       return res.status(400).json({ message: 'Return must be approved before shipping' });
     }
-    returnRequest.status = 'shipped';
     // A buyer using the prepaid label may not send a tracking number back;
     // the generated carrier number is authoritative and must be propagated
     // to the transaction so the return cron can poll it.
     returnRequest.trackingNumber = req.body.trackingNumber || returnRequest.returnTrackingNumber || '';
-    returnRequest.trackingStatus = 'picked_up';
-    await returnRequest.save();
-    // Sync to Transaction lifecycle
     const txn = await Transaction.findById(returnRequest.transaction);
-    if (txn && isValidTransition(txn.status, orderStates.RETURN_IN_TRANSIT)) {
-      txn.status = orderStates.RETURN_IN_TRANSIT;
-      txn.returnDetails = { ...txn.returnDetails, shippedAt: new Date(), buyerShippedAt: new Date(), trackingNumber: returnRequest.trackingNumber };
+    if (txn) {
+      txn.returnDetails = {
+        ...txn.returnDetails,
+        returnId: returnRequest._id,
+        shippedAt: new Date(),
+        buyerShippedAt: new Date(),
+        trackingNumber: returnRequest.trackingNumber,
+      };
       await txn.save();
     }
+    // One transition for the Return doc, the transaction lifecycle and the
+    // order parcel the buyer and seller both read.
+    const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+    await recordReturnTrackingEvent({
+      returnRequest,
+      transaction: txn,
+      status: 'picked_up',
+      trackingNumber: returnRequest.trackingNumber,
+      description: 'Return parcel handed to the carrier',
+    });
     try {
       const seller = await User.findById(returnRequest.seller);
       if (seller) {
@@ -526,6 +544,18 @@ router.put('/:id/receive', auth, async (req, res) => {
 
     const txn = await Transaction.findById(returnRequest.transaction);
     if (!txn) return res.status(404).json({ message: 'Associated transaction not found' });
+
+    // The seller physically receiving the parcel is the delivery event. Record
+    // it on the shared return/parcel timeline before the refund unwinds the
+    // order, so both parties see the same last scan.
+    const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+    await recordReturnTrackingEvent({
+      returnRequest,
+      transaction: txn,
+      status: 'delivered',
+      trackingNumber: returnRequest.trackingNumber || returnRequest.returnTrackingNumber,
+      description: 'Return package received by seller',
+    });
 
     // ============================================================
     // BUSINESS RULES: "Return shipping cost responsibility varies by

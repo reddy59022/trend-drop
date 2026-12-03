@@ -196,6 +196,21 @@ describe('OrderDetail — immediate cancellation (enterprise)', () => {
     expect(screen.getAllByText('Out for Delivery').length).toBeGreaterThan(0);
   });
 
+  test('return parcel shows the shared return status and tracking number', async () => {
+    await renderConsolidated(consolidatedOrder({
+      status: 'delivered',
+      shipments: [{
+        _id: 's1', seller: 'seller1', items: ['txn789'], status: 'delivered',
+        trackingNumber: 'TRACK-A', carrier: 'USPS', shippingCost: 6.5,
+        returnStatus: 'in_transit', returnTrackingStatus: 'in_transit',
+        returnTrackingNumber: 'RET-123', returnCarrier: 'USPS',
+      }],
+    }));
+
+    expect(await screen.findByText('RET-123')).toBeInTheDocument();
+    expect(screen.getByText('Return In Transit')).toBeInTheDocument();
+  });
+
   test('refunded order shows Refund Summary instead of any action buttons', async () => {
     await renderConsolidated(consolidatedOrder({
       status: 'refunded',

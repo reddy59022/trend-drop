@@ -634,28 +634,19 @@ async function autoProcessReturnTracking(now = Date.now()) {
     }
 
     if (next && next !== current) {
-      const currentIndex = trackingStatuses.findIndex((s) => s.code === current);
-      const nextIndex = trackingStatuses.findIndex((s) => s.code === next);
-      returnRequest.trackingStatus = next;
-      returnRequest.trackingHistory = returnRequest.trackingHistory || [];
-      // A polling interval can skip several carrier events. Backfill every
-      // ordered milestone so return tracking has the same complete timeline
-      // as outbound order tracking instead of jumping label_created → delivered.
-      for (let i = Math.max(0, currentIndex + 1); i <= nextIndex; i += 1) {
-        const milestone = trackingStatuses[i];
-        if (!milestone || milestone.sortOrder < 0) continue;
-        returnRequest.trackingHistory.push({ status: milestone.code, label: milestone.label, description: milestone.description, timestamp: new Date(now), location: 'Carrier polling' });
-      }
-      if (next === 'delivered') {
-        returnRequest.status = 'delivered';
-        returnRequest.deliveredAt = new Date(now);
-        txn.returnDetails = { ...txn.returnDetails, deliveredAt: new Date(now) };
-        await txn.save();
-      } else if (next === 'in_transit' || next === 'out_for_delivery') {
-        returnRequest.status = next;
-      }
-      await returnRequest.save();
-      updated++;
+      // Shared transition: Return doc + transaction + every order parcel. A
+      // polling interval can skip carrier events, so the service backfills the
+      // ordered milestones instead of jumping label_created → delivered.
+      const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+      const result = await recordReturnTrackingEvent({
+        returnRequest,
+        transaction: txn,
+        status: next,
+        trackingNumber: returnRequest.trackingNumber || returnRequest.returnTrackingNumber || txn.returnDetails?.trackingNumber,
+        timestamp: new Date(now),
+        location: 'Carrier polling',
+      });
+      if (result.advanced) updated++;
     }
     if (next === 'delivered' || returnRequest.status === 'delivered') {
       if (await settleDeliveredReturn(txn, returnRequest, now)) settled++;

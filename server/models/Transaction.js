@@ -263,6 +263,16 @@ const transactionSchema = new mongoose.Schema({
     inspectionNotes: String,
     trackingNumber: String,
     trackerId: String,
+    // Return-parcel tracking, mirrored from the Return document and the carrier
+    // webhook so the buyer and seller read one ordered timeline.
+    trackingStatus: String,
+    trackingHistory: [{
+      status: String,
+      label: String,
+      description: String,
+      timestamp: { type: Date, default: Date.now },
+      location: String,
+    }],
     autoRefunded: { type: Boolean, default: false },
     autoRefundedAt: Date,
     refundAmount: Number,
