@@ -21,6 +21,15 @@ const returnSchema = new mongoose.Schema({
     ref: 'Listing',
     required: true,
   },
+  // The consolidated checkout this item belonged to. One order can hold
+  // several sellers' parcels, and each item is returned on its own, so the
+  // order link is what lets support reconcile the basket without assuming one
+  // return equals one whole order.
+  order: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Order',
+    default: null,
+  },
   reason: {
     type: String,
     required: true,
@@ -119,6 +128,13 @@ const returnSchema = new mongoose.Schema({
   // Postage recovered from a seller-responsibility return (return label +
   // consumed outbound label). Audit trail for the platform's shipping P&L.
   postageChargedToSeller: {
+    type: Number,
+    default: 0,
+  },
+  // Buyer-responsibility returns: the buyer pays the return postage, withheld
+  // from their item refund. Recorded so the deduction is auditable instead of
+  // being an unexplained difference in the refund amount.
+  postageChargedToBuyer: {
     type: Number,
     default: 0,
   },

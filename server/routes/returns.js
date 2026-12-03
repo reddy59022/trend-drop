@@ -7,6 +7,17 @@ const Return = require('../models/Return');
 const Transaction = require('../models/Transaction');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
+const Order = require('../models/Order');
+const {
+  RETURN_REASONS,
+  reasonNames,
+  responsibilityFor,
+  evaluateReturnItem,
+  refundFor,
+  returnDeadline,
+  shipmentForTransaction,
+  PLATFORM_WINDOW_DAYS,
+} = require('../services/returnPolicy');
 const { orderStates, isValidTransition } = require('../config/orderLifecycle');
 const { isValidObjectId } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
@@ -19,35 +30,22 @@ const { refundLabelOrQueue } = require('../services/labelRefunds');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 
-// One source of truth for return eligibility. /eligible and POST / used to
-// disagree: an order was offered as returnable but the POST rejected it, and
-// legacy orders without a delivery timestamp bypassed the window entirely.
-const DAY_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_RETURN_WINDOW_DAYS = 3;
-const { EU_EEA_WITHDRAWAL_COUNTRIES } = require('../config/orderLifecycle');
-
-// EU/EEA and UK buyers have a 14-day statutory right of withdrawal from
-// delivery (Directive 2011/83/EU); every other market keeps the platform's
-// 3-day return policy. The old single constant applied the 3-day rule to an
-// Italian or German buyer, which is not a lawful contract term there.
-const returnWindowDaysFor = (transaction) => (
-  EU_EEA_WITHDRAWAL_COUNTRIES.includes(
-    String(transaction?.shippingAddress?.country || '').toUpperCase(),
-  ) ? 14 : DEFAULT_RETURN_WINDOW_DAYS
-);
+// Eligibility, delivery evidence and the window live in services/returnPolicy
+// so the list, the POST and the order-level request gate cannot disagree.
+// Purchases that were cancelled or already unwound never belong in the picker.
+// Only a delivered purchase can be returned; the picker hides the rest, and the
+// request must refuse them with the same buyer-readable reason instead of the
+// state machine's generic wording.
 const RETURN_ELIGIBLE_STATUSES = ['delivered', 'completed', 'buyer_confirmed'];
-const returnDeliveryAt = (transaction) => (
-  transaction?.shipping?.actualDelivery
-  || transaction?.buyerConfirmed?.confirmedAt
-  || transaction?.createdAt
-  || null
-);
-const isReturnWindowClosed = (transaction) => {
-  const deliveredAt = returnDeliveryAt(transaction);
-  if (!deliveredAt) return false;
-  return new Date(new Date(deliveredAt).getTime()
-    + returnWindowDaysFor(transaction) * DAY_MS) < new Date();
-};
+const SKIP_RETURN_STATUSES = [
+  'pending', 'cancelled', 'cancelled_by_buyer', 'cancelled_by_seller',
+  'auto_cancelled', 'refunded', 'chargeback_lost',
+];
+// A return started through the legacy order endpoints has no Return document;
+// it must still stop the item being offered a second time.
+const RETURN_IN_PROGRESS_STATUSES = [
+  'return_requested', 'return_accepted', 'return_in_transit', 'return_delivered',
+];
 
 // Reuse the listing image pipeline (Cloudinary in prod, deterministic mock in test).
 const { uploadListingImages } = (() => {
@@ -87,6 +85,9 @@ router.post('/', auth, (req, res, next) => {
     if (transaction.buyer.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
+    if (!reason || !reasonNames.includes(reason)) {
+      return res.status(400).json({ message: 'Please choose a reason for the return' });
+    }
     const existing = await Return.findOne({ transaction: transactionId });
     if (existing) return res.status(400).json({ message: 'Return already exists for this transaction' });
     if (!RETURN_ELIGIBLE_STATUSES.includes(transaction.status)) {
@@ -96,15 +97,17 @@ router.post('/', auth, (req, res, next) => {
       return res.status(400).json({ message: 'Cannot request return from current order status' });
     }
 
-    // ============================================================
-    // BUSINESS RULES: "Return window: 3 days after delivery
-    // confirmation". /eligible and the batch endpoint already enforce
-    // this — the single-item POST must too, or buyers can return items
-    // delivered long after the window closed.
-    // ============================================================
-    if (isReturnWindowClosed(transaction)) {
+    // Same policy the picker used: delivery evidence (carrier scan, buyer
+    // confirmation or the order's parcel), the destination market's window and
+    // the item's condition. The client is never trusted to pre-screen.
+    const listing = await Listing.findById(transaction.listing);
+    const order = await Order.findOne({ 'items.transaction': transaction._id }).lean();
+    const shipment = shipmentForTransaction(order, transaction);
+    const verdict = evaluateReturnItem({ transaction, listing, shipment, order });
+    if (!verdict.eligible) {
       return res.status(400).json({
-        message: `Return window closed (${returnWindowDaysFor(transaction)} days after delivery)`,
+        message: verdict.reason || 'This item cannot be returned',
+        code: verdict.code,
       });
     }
 
@@ -119,13 +122,14 @@ router.post('/', auth, (req, res, next) => {
     //            shipping. Unknown reasons default to 'seller' so we
     //            never shortchange a buyer on an ambiguous claim.
     // ============================================================
-    const BUYER_RESPONSIBILITY_REASONS = ['Changed mind'];
-    const returnShippingResponsibility = BUYER_RESPONSIBILITY_REASONS.includes(reason) ? 'buyer' : 'seller';
+    const returnShippingResponsibility = responsibilityFor(reason);
     const totalPaid = transaction.paymentBreakdown?.totalPaid || 0;
     const itemPrice = transaction.itemPrice || transaction.paymentBreakdown?.subtotal || 0;
-    const refundAmount = returnShippingResponsibility === 'buyer'
-      ? itemPrice
-      : (totalPaid || itemPrice);
+    // Preview only: a buyer-funded return label is withheld from the refund
+    // once the parcel is back, so no label cost is known at request time.
+    const refundAmount = refundFor({
+      responsibility: returnShippingResponsibility, totalPaid, itemPrice,
+    }).refundAmount;
     // ENTERPRISE STANDARD: buyer must attach 1-5 photos so support/seller can
     // review the item condition BEFORE approval. Fewer than 1 or more than 5
     // is rejected outright.
@@ -136,8 +140,12 @@ router.post('/', auth, (req, res, next) => {
     const imgs = rawImgs.slice(0, 5);
     const returnRequest = await Return.create({
       transaction: transactionId, buyer: req.user._id, seller: transaction.seller,
-      listing: transaction.listing, reason, description: description || '', refundAmount,
+      listing: transaction.listing, order: order?._id || null,
+      reason, description: description || '', refundAmount,
       returnShippingResponsibility,
+      // The deadline the item's own market is entitled to, recorded once so a
+      // later policy change cannot shorten an open return retroactively.
+      returnWindow: verdict.windowEnds,
       images: imgs,
     });
     // Sync to Transaction lifecycle
@@ -170,57 +178,103 @@ router.post('/', auth, (req, res, next) => {
   }
 });
 
-// GET /api/returns/eligible - Transactions eligible for a return request.
-// ENTERPRISE STANDARD eligibility rules:
-//   1. Buyer owns the transaction
-//   2. Status is delivered/completed (the item physically arrived)
-//   3. Still inside the return window (delivered + RETURN_WINDOW_DAYS)
-//   4. No return request already exists for the transaction
+// GET /api/returns/eligible — every purchased item the buyer may return.
+//
+// Enterprise standard: the picker is item-based, not transaction-based. One
+// consolidated checkout can hold several sellers' parcels, so each delivered
+// item is offered on its own (with its seller, delivery evidence and the
+// destination market's window) and every item that cannot be returned says
+// exactly why instead of silently disappearing from the list.
 router.get('/eligible', auth, async (req, res) => {
   try {
-    const txns = await Transaction.find({
-      buyer: req.user._id,
-      status: { $in: RETURN_ELIGIBLE_STATUSES },
-    })
-      .populate('listing', 'title images price')
-      .populate('seller', 'name')
-      .sort({ createdAt: -1 })
-      .lean();
+    const buyerId = req.user._id;
+    const [orders, transactions, existingReturns] = await Promise.all([
+      Order.find({ buyer: buyerId }).sort({ createdAt: -1 }).lean(),
+      Transaction.find({ buyer: buyerId }).sort({ createdAt: -1 }).lean(),
+      Return.find({ buyer: buyerId }).select('transaction status').lean(),
+    ]);
 
-    const existingReturns = await Return.find({ buyer: req.user._id }).select('transaction status').lean();
-    const returnedTxnIds = new Set(existingReturns.map((r) => String(r.transaction)));
+    const transactionsById = new Map(transactions.map((t) => [String(t._id), t]));
+    const returnsByTransaction = new Map(existingReturns.map((r) => [String(r.transaction), r]));
+    const listingIds = [...new Set(transactions.map((t) => String(t.listing || '')).filter(Boolean))];
+    const sellerIds = [...new Set(transactions.map((t) => String(t.seller || '')).filter(Boolean))];
+    const [listings, sellers] = await Promise.all([
+      Listing.find({ _id: { $in: listingIds } }).select('title images price currency condition').lean(),
+      User.find({ _id: { $in: sellerIds } }).select('name').lean(),
+    ]);
+    const listingsById = new Map(listings.map((l) => [String(l._id), l]));
+    const sellersById = new Map(sellers.map((s) => [String(s._id), s]));
 
-    // Delivery date: prefer actualDelivery, fall back to buyerConfirmed.at or
-    // the order's creation date. A transaction delivered before the cutoff is
-    // OUT of window.
     const eligible = [];
     const ineligible = [];
-    for (const t of txns) {
-      if (returnedTxnIds.has(String(t._id))) {
-        ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: 'Return already requested' });
-        continue;
+    const seen = new Set();
+
+    const addItem = ({ transaction, order, shipment }) => {
+      const txn = transaction;
+      if (!txn || seen.has(String(txn._id))) return;
+      seen.add(String(txn._id));
+      if (SKIP_RETURN_STATUSES.includes(txn.status)) return;
+
+      const listing = listingsById.get(String(txn.listing)) || null;
+      const seller = sellersById.get(String(txn.seller)) || null;
+      let existingReturn = returnsByTransaction.get(String(txn._id)) || null;
+      // A return opened through the legacy order endpoints has no Return
+      // document; it still must stop a second request for the same item.
+      if (!existingReturn && RETURN_IN_PROGRESS_STATUSES.includes(txn.status)) {
+        existingReturn = { status: 'pending' };
       }
-      const deliveredAt = returnDeliveryAt(t);
-      const windowDays = returnWindowDaysFor(t);
-      if (isReturnWindowClosed(t)) {
-        ineligible.push({ transactionId: t._id, title: t.listing?.title || 'Item', reason: `Return window closed (${windowDays} days after delivery)` });
-        continue;
-      }
-      eligible.push({
-        transactionId: t._id,
-        title: t.listing?.title || 'Item',
-        image: t.listing?.images?.[0] || null,
-        price: t.itemPrice,
-        currency: t.currency || 'USD',
-        seller: t.seller?.name || '',
-        status: t.status,
-        deliveredAt,
-        returnWindowEnds: deliveredAt ? new Date(new Date(deliveredAt).getTime() + windowDays * DAY_MS) : null,
-        returnWindowDays: windowDays,
-        daysRemaining: deliveredAt ? Math.max(0, windowDays - Math.floor((Date.now() - new Date(deliveredAt).getTime()) / DAY_MS)) : windowDays,
+      const verdict = evaluateReturnItem({
+        transaction: txn, listing, shipment, order, existingReturn,
       });
+      const row = {
+        transactionId: txn._id,
+        orderId: order?._id || null,
+        orderNumber: order?.orderNumber || null,
+        listingId: txn.listing || null,
+        title: listing?.title || 'Item',
+        image: listing?.images?.[0] || null,
+        price: txn.itemPrice ?? listing?.price ?? 0,
+        totalPaid: txn.paymentBreakdown?.totalPaid || 0,
+        currency: txn.currency || listing?.currency || 'USD',
+        quantity: txn.quantity || 1,
+        sellerId: txn.seller || null,
+        seller: seller?.name || '',
+        status: txn.status,
+        deliveryStatus: verdict.deliveryStatus,
+        deliveryBasis: verdict.deliveryBasis,
+        deliveredAt: verdict.deliveredAt,
+        returnWindowDays: verdict.windowDays,
+        returnWindowEnds: verdict.windowEnds,
+        daysRemaining: verdict.daysRemaining,
+        code: verdict.code,
+        reason: verdict.reason,
+      };
+      if (verdict.eligible) eligible.push(row);
+      else ineligible.push(row);
+    };
+
+    // Every item of every consolidated order, so a two-seller basket is two
+    // independent return candidates even when only one parcel has landed.
+    for (const order of orders) {
+      for (const item of order.items || []) {
+        const txn = transactionsById.get(String(item.transaction));
+        if (!txn) continue;
+        addItem({ transaction: txn, order, shipment: shipmentForTransaction(order, txn) });
+      }
     }
-    res.json({ eligible, ineligible, returnWindowDays: DEFAULT_RETURN_WINDOW_DAYS });
+    // Legacy purchases without an Order document still deserve the picker.
+    for (const txn of transactions) addItem({ transaction: txn, order: null, shipment: null });
+
+    const byDelivery = (a, b) => new Date(b.deliveredAt || 0).getTime() - new Date(a.deliveredAt || 0).getTime();
+    eligible.sort(byDelivery);
+    ineligible.sort(byDelivery);
+
+    res.json({
+      eligible,
+      ineligible,
+      returnWindowDays: PLATFORM_WINDOW_DAYS,
+      reasons: RETURN_REASONS,
+    });
   } catch (error) {
     console.error('Get eligible returns error:', error);
     res.status(500).json({ message: 'Failed to fetch eligible returns' });
@@ -356,6 +410,12 @@ router.put('/:id/approve', auth, async (req, res) => {
           console.error('Return postage charge failed:', chargeErr.message);
         }
       }
+    } else if (txn && Number(label.cost) > 0) {
+      // Buyer-responsibility return: the buyer funds the label. It is bought
+      // with platform money here and withheld from the item refund when the
+      // parcel arrives, so record the amount the buyer will carry.
+      returnRequest.postageChargedToBuyer = Math.round(Number(label.cost) * 100) / 100;
+      await returnRequest.save();
     }
     if (txn && isValidTransition(txn.status, orderStates.RETURN_ACCEPTED)) {
       txn.status = orderStates.RETURN_ACCEPTED;
@@ -377,8 +437,11 @@ router.put('/:id/approve', auth, async (req, res) => {
     try {
       const buyer = await User.findById(returnRequest.buyer);
       if (buyer) {
+        const paidByBuyer = Number(returnRequest.postageChargedToBuyer) > 0
+          ? ` Return postage of ${formatMoney(returnRequest.postageChargedToBuyer.toFixed(2), txn?.currency || 'USD')} is deducted from your refund.`
+          : '';
         const labelMsg = returnRequest.returnTrackingNumber
-          ? ` Your prepaid return label is ready in the Returns Center — tracking number ${returnRequest.returnTrackingNumber}.`
+          ? ` Your prepaid return label is ready in the Returns Center — tracking number ${returnRequest.returnTrackingNumber}.${paidByBuyer}`
           : '';
         buyer.notifications.push({ type: 'sale', from: req.user._id, listing: returnRequest.listing, message: `Your return request has been approved.${labelMsg} Please ship the item back.`, read: false });
         await buyer.save();
@@ -569,14 +632,16 @@ router.put('/:id/receive', auth, async (req, res) => {
     //                           the provider refund is PARTIAL.
     // ============================================================
     const responsibility = returnRequest.returnShippingResponsibility || 'seller';
-    const totalPaid = txn.paymentBreakdown?.totalPaid || 0;
+    const totalPaid = txn.paymentBreakdown?.totalPaid || returnRequest.refundAmount || 0;
     const itemPrice = txn.itemPrice || txn.paymentBreakdown?.subtotal || 0;
     const returnLabelCost = Number(returnRequest.labelCost) || 0;
-    // Buyer-responsibility returns: the buyer pays return postage. Withhold it
-    // from the item refund (the prepaid label was bought with platform money).
-    const buyerRefund = responsibility === 'buyer'
-      ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
-      : Math.round((totalPaid || returnRequest.refundAmount) * 100) / 100;
+    // One policy decides both numbers: seller-fault refunds the whole payment,
+    // buyer remorse refunds the item price minus the prepaid return label the
+    // buyer carries. The same helper computes the preview shown at request time.
+    const refund = refundFor({
+      responsibility, totalPaid, itemPrice, labelCost: returnLabelCost,
+    });
+    const buyerRefund = refund.refundAmount;
     const creditRefund = splitCreditRefund(txn, buyerRefund);
     // Reverse EXACTLY what the sale credited (earnings + shipping
     // reimbursement) — sellerSaleTotal detects the row's ledger shape.
@@ -595,7 +660,15 @@ router.put('/:id/receive', auth, async (req, res) => {
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
         const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
+        // One intent can fund several items from different sellers, and a
+        // refund on one of them can leave the intent marked refunded while the
+        // others' money is still captured. Only the returned item's own amount
+        // is refunded, so any remaining cash is refunded even then — settling
+        // as "already refunded" would close the return without paying it.
+        if (pi.status === 'requires_capture') {
+          await releaseAuthorization(paymentIntentId);
+          recordProviderSettlement(returnRequest, 'authorization_released');
+        } else if (creditRefund.cash > 0) {
           // ONE INTENT CAN FUND SEVERAL TRANSACTIONS (batch checkout). Omitting
           // the amount tells Stripe to refund the WHOLE intent, so returning a
           // single item refunded every other item in that cart while only the
@@ -620,13 +693,10 @@ router.put('/:id/receive', auth, async (req, res) => {
           // Stripe can accept the call and still reject the refund. Only a
           // provider-accepted result may settle the return.
           applyProviderRefundResult(returnRequest, refund, paymentIntentId);
-        } else if (pi.status === 'requires_capture') {
-          await releaseAuthorization(paymentIntentId);
-          recordProviderSettlement(returnRequest, 'authorization_released');
-        } else if (pi.status === 'succeeded' && creditRefund.cash <= 0) {
-          recordProviderSettlement(returnRequest, 'account_credit_restored');
         } else if (pi.status === 'refunded') {
           recordProviderSettlement(returnRequest, 'already_refunded');
+        } else if (pi.status === 'succeeded') {
+          recordProviderSettlement(returnRequest, 'account_credit_restored');
         } else {
           recordProviderSettlement(returnRequest, 'nothing_to_refund');
         }

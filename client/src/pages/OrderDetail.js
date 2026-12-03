@@ -422,10 +422,32 @@ const OrderDetail = () => {
     }
   };
 
+  // A return opened in the Returns Center owns the prepaid label, the postage
+  // charge and the refund. Both screens must drive that one return, otherwise a
+  // buyer who marks the parcel shipped here leaves the Return stuck in
+  // 'approved' and the seller can never settle it. Legacy endpoints stay for
+  // returns created before the Returns Center existed.
+  const returnForTransaction = async () => {
+    try {
+      const res = await api.get('/returns');
+      const list = Array.isArray(res.data) ? res.data : (res.data.returns || []);
+      return list.find((entry) => String(
+        entry.transaction?._id || entry.transaction || entry.transactionId || '',
+      ) === String(primaryTransactionId)) || null;
+    } catch (error) {
+      return null;
+    }
+  };
+
   const shipReturn = async () => {
     setActionLoading(`ship-return:${primaryTransactionId}`);
     try {
-      await api.post(`/orders/${primaryTransactionId}/return-shipped`, { trackingNumber: returnTracking.trim() });
+      const linked = await returnForTransaction();
+      if (linked && linked.status === 'approved') {
+        await api.put(`/returns/${linked._id}/ship`, { trackingNumber: returnTracking.trim() });
+      } else {
+        await api.post(`/orders/${primaryTransactionId}/return-shipped`, { trackingNumber: returnTracking.trim() });
+      }
       toast.success('Return marked as shipped');
       await refreshOrder();
     } catch (error) {
@@ -438,7 +460,14 @@ const OrderDetail = () => {
   const refundReturn = async () => {
     setActionLoading(`process-return:${primaryTransactionId}`);
     try {
-      await api.post(`/orders/${primaryTransactionId}/process-return`, { condition: returnCondition });
+      const linked = await returnForTransaction();
+      if (linked && ['shipped', 'delivered', 'in_transit', 'received'].includes(linked.status)) {
+        await api.put(`/returns/${linked._id}/receive`, {
+          inspectionNotes: `Condition on arrival: ${returnCondition}`,
+        });
+      } else {
+        await api.post(`/orders/${primaryTransactionId}/process-return`, { condition: returnCondition });
+      }
       toast.success('Return completed and buyer refunded');
       await refreshOrder();
     } catch (error) {
@@ -1021,7 +1050,10 @@ const OrderDetail = () => {
               (viewOrder.payment?.status !== 'refunded') &&
               (!(order.items && order.items.length) || order.items.length > 0);
             const canConfirm = orderStatus === 'delivered';
-            if (!isBuyer || (!canCancel && !canConfirm)) return null;
+            // Delivered parcels can be returned from the Returns Center, which
+            // is where the prepaid label and the refund live.
+            const canReturn = isBuyer && ['delivered', 'return_requested', 'return_accepted'].includes(orderStatus);
+            if (!isBuyer || (!canCancel && !canConfirm && !canReturn)) return null;
             return (
               <div className="glass-card" style={{ padding: 'var(--td-space-lg)', borderLeft: '3px solid var(--td-success)' }}>
                 <h3 style={{ fontWeight: 700, marginBottom: 'var(--td-space-md)' }}>Order Actions</h3>
@@ -1031,6 +1063,12 @@ const OrderDetail = () => {
                       onClick={() => handleAction('confirm', { transactionId: primaryTransactionId })}
                       disabled={actionLoading === `confirm:${primaryTransactionId}`}>
                       {actionLoading === `confirm:${primaryTransactionId}` ? <FaSpinner className="spinner-sm" /> : <FaCheckCircle size={14} />} I've Received the Item
+                    </button>
+                  )}
+                  {canReturn && (
+                    <button className="btn btn-outline btn-block"
+                      onClick={() => navigate(`/returns?transactionId=${primaryTransactionId}`)}>
+                      <FaUndo size={14} /> Return this Item
                     </button>
                   )}
                   {canSimulateDelivery && (

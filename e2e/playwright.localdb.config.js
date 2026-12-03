@@ -25,6 +25,10 @@ const path = require('path');
 const PORT = 5003;
 const MONGO_URI = process.env.E2E_MONGO_URI || 'mongodb://127.0.0.1:27017';
 
+// Stable per invocation: a restarted worker must reuse the same state file.
+const RUN_ID = process.env.E2E_RUN_ID || `localdb-${Date.now()}`;
+process.env.E2E_RUN_ID = RUN_ID;
+
 module.exports = defineConfig({
   testDir: './tests/prod',
   timeout: 120_000,
@@ -48,7 +52,7 @@ module.exports = defineConfig({
       ...process.env,
       E2E_PORT: String(PORT),
       E2E_MONGO_URI: MONGO_URI,
-      E2E_RUN_ID: process.env.E2E_RUN_ID || `localdb-${Date.now()}`,
+      E2E_RUN_ID: RUN_ID,
     },
   },
 

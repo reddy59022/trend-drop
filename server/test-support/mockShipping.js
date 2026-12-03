@@ -18,6 +18,17 @@ const estimatedDelivery = (rate, now = Date.now()) => {
   return new Date(now + (rate?.deliveryDays || 5) * 24 * 60 * 60 * 1000);
 };
 
+/**
+ * Test postage price. The harness prints zero-cost labels by default so money
+ * assertions elsewhere keep their meaning; a suite that exercises postage
+ * recovery (return labels charged to a seller or a buyer) opts in by setting
+ * MOCK_LABEL_COST_CENTS and restores it afterwards.
+ */
+const mockCost = () => {
+  const cents = Number(process.env.MOCK_LABEL_COST_CENTS);
+  return Number.isFinite(cents) && cents > 0 ? Math.round(cents) / 100 : 0;
+};
+
 const mockLabel = ({ reference, carrier, service } = {}) => {
   const seed = crypto.randomBytes(16).toString('hex');
   const hash = crypto.createHash('sha256').update(`${reference || ''}:${seed}`).digest('hex');
@@ -36,7 +47,7 @@ const mockLabel = ({ reference, carrier, service } = {}) => {
     trackingUrl: `https://www.easypost.com/track?tracking_code=${encodeURIComponent(trackingNumber)}`,
     labelUrl: `https://easypost.test/labels/${shipmentId}.pdf`,
     labelPdfUrl: `https://easypost.test/labels/${shipmentId}.pdf`,
-    cost: 0,
+    cost: mockCost(),
     provider: 'mock',
     shipmentId,
     rateId: `rate_mock_${hash.slice(0, 12)}`,

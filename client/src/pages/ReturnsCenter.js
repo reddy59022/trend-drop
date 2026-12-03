@@ -25,6 +25,8 @@ const ReturnsCenter = () => {
   const [eligible, setEligible] = useState([]);
   const [ineligible, setIneligible] = useState([]);
   const [returnWindowDays, setReturnWindowDays] = useState(3);
+  const [reasons, setReasons] = useState([]);
+  const [eligibleError, setEligibleError] = useState('');
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState('all');
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -37,19 +39,33 @@ const ReturnsCenter = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
+  // Deep link from an order ("Return this item"): open the request form with
+  // that item already chosen, so the buyer lands on the exact purchase.
+  useEffect(() => {
+    const requested = new URLSearchParams(window.location.search).get('transactionId');
+    if (!requested) return;
+    setForm((current) => ({ ...current, transactionId: requested }));
+    setShowCreateForm(true);
+  }, []);
+
   const fetchData = async () => {
     try {
       const [returnsRes, eligibleRes] = await Promise.all([
         api.get('/returns').catch(() => ({ data: [] })),
-        api.get('/returns/eligible').catch(() => ({ data: { eligible: [], ineligible: [], returnWindowDays: 3 } })),
+        api.get('/returns/eligible'),
       ]);
       setReturns(Array.isArray(returnsRes.data) ? returnsRes.data : (returnsRes.data.returns || []));
       const elig = eligibleRes.data || {};
       setEligible(Array.isArray(elig.eligible) ? elig.eligible : []);
       setIneligible(Array.isArray(elig.ineligible) ? elig.ineligible : []);
       setReturnWindowDays(elig.returnWindowDays || 3);
+      setReasons(Array.isArray(elig.reasons) ? elig.reasons : []);
+      setEligibleError('');
     } catch (error) {
       console.error(error);
+      // An empty picker that is really a failed request is why buyers reported
+      // "no order items": say so, keep the retry one click away.
+      setEligibleError(error.response?.data?.message || 'Could not load the items you can return.');
       toast.error('Could not load returns');
     }
     setLoading(false);
@@ -154,6 +170,27 @@ const ReturnsCenter = () => {
 
   const filters = ['all', 'pending', 'approved', 'denied', 'shipped', 'refunded'];
 
+  // Picker data: items are grouped by the consolidated order they came from so
+  // a two-seller basket reads as one purchase with separate, individually
+  // returnable parcels.
+  const reasonMeta = (name) => reasons.find((entry) => entry.reason === name);
+  const groupedEligible = eligible.reduce((groups, item) => {
+    const key = String(item.orderNumber || item.orderId || 'single');
+    if (!groups[key]) {
+      groups[key] = { label: item.orderNumber ? `Order ${item.orderNumber}` : 'Purchase', items: [] };
+    }
+    groups[key].items.push(item);
+    return groups;
+  }, {});
+  const selectedItem = eligible.find((item) => String(item.transactionId) === String(form.transactionId)) || null;
+  const selectedResponsibility = reasonMeta(form.reason)?.responsibility || 'seller';
+  const estimatedRefund = selectedItem
+    ? Number(selectedResponsibility === 'buyer'
+      ? (selectedItem.price || 0)
+      : (selectedItem.totalPaid || selectedItem.price || 0))
+    : 0;
+  const dayLabel = (item) => `${item.daysRemaining} day${item.daysRemaining === 1 ? '' : 's'} left`;
+
   return (
     <div className="page-container" style={{ maxWidth: 960, margin: '0 auto' }}>
       <div className="flex-between" style={{ marginBottom: 'var(--td-space-lg)', flexWrap: 'wrap', gap: 8 }}>
@@ -172,24 +209,69 @@ const ReturnsCenter = () => {
           <form onSubmit={createReturn}>
             <div style={{ marginBottom: 12 }}>
               <label htmlFor="returns-center-select-purchase" style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>Select Purchase</label>
+              {eligibleError && (
+                <div style={{ fontSize: 13, color: 'var(--td-error)', marginBottom: 8, padding: 10, background: 'var(--td-error-light, rgba(220,53,69,0.08))', borderRadius: 'var(--td-radius-sm)' }}>
+                  <span role="alert">
+                    <FaInfoCircle size={12} style={{ marginRight: 6 }} />
+                    {eligibleError}
+                  </span>{' '}
+                  <button type="button" className="btn btn-sm btn-outline" onClick={fetchData}>Retry</button>
+                </div>
+              )}
               <select id="returns-center-select-purchase" className="form-input" value={form.transactionId} onChange={e => setForm({ ...form, transactionId: e.target.value })}>
-                <option value="">Choose a transaction...</option>
-                {eligible.map(t => (
-                  <option key={String(t.transactionId)} value={String(t.transactionId)}>
-                    {t.title} — {formatPrice(t.price, t.currency)} ({t.daysRemaining} day{t.daysRemaining === 1 ? '' : 's'} left)
-                  </option>
+                <option value="">Choose an item...</option>
+                {Object.entries(groupedEligible).map(([key, group]) => (
+                  <optgroup key={key} label={group.label}>
+                    {group.items.map((t) => (
+                      <option key={String(t.transactionId)} value={String(t.transactionId)}>
+                        {t.title} — {t.seller ? `${t.seller} — ` : ''}{formatPrice(t.price, t.currency)} ({dayLabel(t)})
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
-              {eligible.length === 0 && (
+
+              {/* The chosen item, in full: who sold it, when it arrived and how
+                  long the buyer still has. A bare title in a dropdown was not
+                  enough to tell two parcels of the same order apart. */}
+              {selectedItem && (
+                <div data-testid="return-item-detail" style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginTop: 10, padding: 12, border: '1px solid var(--td-border)', borderRadius: 'var(--td-radius-sm)', background: 'var(--td-surface)' }}>
+                  {selectedItem.image && (
+                    <img src={selectedItem.image} alt="" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 'var(--td-radius-sm)' }} />
+                  )}
+                  <div style={{ fontSize: 13, lineHeight: 1.55 }}>
+                    <div style={{ fontWeight: 600 }}>{selectedItem.title}</div>
+                    <div style={{ color: 'var(--td-text-secondary)' }}>
+                      Seller: {selectedItem.seller || 'Seller'}
+                      {selectedItem.orderNumber ? ` · Order ${selectedItem.orderNumber}` : ''}
+                    </div>
+                    <div style={{ color: 'var(--td-text-secondary)' }}>
+                      Delivered {selectedItem.deliveredAt ? new Date(selectedItem.deliveredAt).toLocaleDateString() : '—'}
+                      {' · '}Return by {selectedItem.returnWindowEnds ? new Date(selectedItem.returnWindowEnds).toLocaleDateString() : '—'}
+                      {' · '}{dayLabel(selectedItem)}
+                    </div>
+                    <div style={{ color: 'var(--td-text-secondary)' }}>
+                      {selectedResponsibility === 'buyer'
+                        ? `You pay return shipping (deducted from the refund). Item price ${formatPrice(selectedItem.price, selectedItem.currency)} is refunded.`
+                        : `The seller pays return shipping. You are refunded in full: ${formatPrice(estimatedRefund, selectedItem.currency)}.`}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {eligible.length === 0 && !eligibleError && (
                 <div style={{ fontSize: 13, color: 'var(--td-warning)', marginTop: 6, padding: 10, background: 'var(--td-warning-light, rgba(255,193,7,0.08))', borderRadius: 'var(--td-radius-sm)' }}>
                   <FaInfoCircle size={12} style={{ marginRight: 6 }} />
                   None of your items are eligible for return. Items can be returned within {returnWindowDays} days of delivery, if no return has already been requested.
                 </div>
               )}
               {ineligible.length > 0 && (
-                <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 6 }}>
-                  {ineligible.slice(0, 3).map((x) => (
-                    <div key={String(x.transactionId)} style={{ marginBottom: 2 }}>• {x.title}: {x.reason}</div>
+                <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 8 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>Not returnable right now</div>
+                  {ineligible.map((x) => (
+                    <div key={String(x.transactionId)} style={{ marginBottom: 2 }}>
+                      • {x.title}{x.seller ? ` (${x.seller})` : ''}: {x.reason}
+                    </div>
                   ))}
                 </div>
               )}
@@ -200,6 +282,13 @@ const ReturnsCenter = () => {
                 <option value="">Select a reason...</option>
                 {RETURN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
               </select>
+              {selectedItem && form.reason && (
+                <div data-testid="return-responsibility" style={{ fontSize: 12, color: 'var(--td-text-secondary)', marginTop: 6 }}>
+                  {estimatedRefund >= Number(selectedItem.totalPaid || selectedItem.price || 0)
+                    ? `This reason is the seller's responsibility: prepaid return label, and a full refund of ${formatPrice(estimatedRefund, selectedItem.currency)} once the seller receives the item.`
+                    : `This reason is a change of mind: the return label is deducted and ${formatPrice(estimatedRefund, selectedItem.currency)} (the item price) is refunded once the seller receives the item.`}
+                </div>
+              )}
             </div>
             <div style={{ marginBottom: 12 }}>
               <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>

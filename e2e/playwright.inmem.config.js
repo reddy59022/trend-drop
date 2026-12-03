@@ -15,6 +15,13 @@ const path = require('path');
 
 const PORT = 5001;
 
+// One run id for the whole invocation. Workers compute it once at load time, so
+// a worker that Playwright restarts mid-suite used to invent a new id, write a
+// fresh state file, and make every later spec that reads cross-spec ids (user
+// ids, seeded listings) fail as though the suite had just started.
+const RUN_ID = process.env.E2E_RUN_ID || `inmem-${Date.now()}`;
+process.env.E2E_RUN_ID = RUN_ID;
+
 module.exports = defineConfig({
   testDir: './tests/prod',
   timeout: 120_000,
@@ -38,7 +45,7 @@ module.exports = defineConfig({
     env: {
       ...process.env,
       E2E_PORT: String(PORT),
-      E2E_RUN_ID: process.env.E2E_RUN_ID || `inmem-${Date.now()}`,
+      E2E_RUN_ID: RUN_ID,
     },
   },
 

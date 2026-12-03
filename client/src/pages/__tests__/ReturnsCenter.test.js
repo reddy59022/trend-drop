@@ -118,3 +118,112 @@ describe('ReturnsCenter - return card interaction', () => {
     await waitFor(() => expect(screen.getByText(/1ZRETURN/i)).toBeInTheDocument());
   });
 });
+
+describe('ReturnsCenter - multi-seller picker', () => {
+  const payload = {
+    eligible: [
+      {
+        transactionId: 'txnA', orderId: 'o1', orderNumber: 'TD-1001', title: 'Leather Jacket',
+        seller: 'Seller A', price: 40, totalPaid: 48.04, currency: 'USD', daysRemaining: 2,
+        deliveredAt: '2026-12-01T10:00:00.000Z', returnWindowEnds: '2026-12-04T10:00:00.000Z', code: 'eligible',
+      },
+      {
+        transactionId: 'txnB', orderId: 'o1', orderNumber: 'TD-1001', title: 'Silk Scarf',
+        seller: 'Seller B', price: 60, totalPaid: 69.44, currency: 'USD', daysRemaining: 1,
+        deliveredAt: '2026-11-30T10:00:00.000Z', returnWindowEnds: '2026-12-03T10:00:00.000Z', code: 'eligible',
+      },
+    ],
+    ineligible: [{
+      transactionId: 'txnD', title: 'Linen Shirt', seller: 'Seller D',
+      reason: 'Delivery has not been confirmed yet', code: 'not_delivered',
+    }],
+    returnWindowDays: 3,
+    reasons: [
+      { reason: 'Item not as described', responsibility: 'seller' },
+      { reason: 'Changed mind', responsibility: 'buyer' },
+    ],
+  };
+
+  const mockEligible = (data = payload) => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') return Promise.resolve({ data: [] });
+      if (url === '/returns/eligible') return Promise.resolve({ data });
+      return Promise.resolve({ data: {} });
+    });
+  };
+
+  const openForm = async () => {
+    renderPage(<ReturnsCenter />);
+    fireEvent.click(await screen.findByRole('button', { name: /New Return Request/i }));
+    return screen.getAllByRole('combobox');
+  };
+
+  test('lists every item of one order separately, grouped by that order', async () => {
+    mockEligible();
+    const comboboxes = await openForm();
+    await waitFor(() => expect(comboboxes[0].querySelector('option[value="txnA"]')).toBeTruthy());
+    expect(comboboxes[0].querySelector('option[value="txnB"]')).toBeTruthy();
+    const groups = Array.from(comboboxes[0].querySelectorAll('optgroup')).map((g) => g.getAttribute('label'));
+    expect(groups).toContain('Order TD-1001');
+    expect(screen.getAllByText(/Seller A/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Seller B/).length).toBeGreaterThan(0);
+  });
+
+  test('shows delivery, window and seller for the chosen item', async () => {
+    mockEligible();
+    const comboboxes = await openForm();
+    fireEvent.change(comboboxes[0], { target: { value: 'txnB' } });
+    const detail = await screen.findByTestId('return-item-detail');
+    expect(detail).toHaveTextContent('Silk Scarf');
+    expect(detail).toHaveTextContent('Seller: Seller B');
+    expect(detail).toHaveTextContent(/Delivered/);
+    expect(detail).toHaveTextContent(/Return by/);
+    expect(detail).toHaveTextContent(/1 day left/);
+  });
+
+  test('seller-fault and change-of-mind reasons state who pays and what is refunded', async () => {
+    mockEligible();
+    const comboboxes = await openForm();
+    fireEvent.change(comboboxes[0], { target: { value: 'txnA' } });
+    fireEvent.change(comboboxes[1], { target: { value: 'Item not as described' } });
+    expect(await screen.findByTestId('return-responsibility')).toHaveTextContent(/seller's responsibility/i);
+    expect(screen.getByTestId('return-responsibility')).toHaveTextContent(/full refund/i);
+
+    fireEvent.change(comboboxes[1], { target: { value: 'Changed mind' } });
+    expect(await screen.findByTestId('return-responsibility')).toHaveTextContent(/change of mind/i);
+    expect(screen.getByTestId('return-responsibility')).toHaveTextContent(/deducted/i);
+  });
+
+  test('explains why an item cannot be returned instead of hiding it', async () => {
+    mockEligible();
+    await openForm();
+    expect(await screen.findByText(/Delivery has not been confirmed yet/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Linen Shirt/).length).toBeGreaterThan(0);
+  });
+
+  test('a failed eligibility request is reported with a retry, not an empty picker', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') return Promise.resolve({ data: [] });
+      if (url === '/returns/eligible') return Promise.reject({ response: { data: { message: 'Returns are temporarily unavailable' } } });
+      return Promise.resolve({ data: {} });
+    });
+    await openForm();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Returns are temporarily unavailable');
+    expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+    expect(screen.queryByText(/None of your items are eligible/i)).toBeNull();
+  });
+
+  test('a transactionId deep link opens the form on that item', async () => {
+    window.history.pushState({}, '', '/returns?transactionId=txnB');
+    try {
+      mockEligible();
+      renderPage(<ReturnsCenter />);
+      const detail = await screen.findByTestId('return-item-detail');
+      expect(detail).toHaveTextContent('Silk Scarf');
+      expect(screen.getByText(/Select Purchase/i)).toBeInTheDocument();
+    } finally {
+      window.history.pushState({}, '', '/');
+    }
+  });
+});
