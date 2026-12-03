@@ -145,6 +145,7 @@ async function main() {
   const Return = require('./models/Return');
   const Wishlist = require('./models/Wishlist');
   const PushDevice = require('./models/PushDevice');
+  const AuctionAccessRequest = require('./models/AuctionAccessRequest');
 
   // Seed users — backdated createdAt so the 14-day new-seller payout hold is bypassed
   const [buyer, seller, seller2, admin] = await User.create([
@@ -323,6 +324,36 @@ async function main() {
 
   console.log(`[e2eServer] Seeded users: buyer=${buyer.email}, seller=${seller.email}, seller2=${seller2.email}`);
   console.log(`[e2eServer] Seeded 3 listings`);
+
+  // --- Auction access ---
+  // POST /api/auctions is gated on an admin-approved access request. The seeded
+  // sellers are established demo accounts, so they start approved; the review
+  // fields are filled in because the admin console and the seller's access
+  // endpoint both read the decision, not just the status.
+  await AuctionAccessRequest.create([
+    {
+      seller: seller._id,
+      status: 'approved',
+      active: true,
+      completedOrders: 30,
+      issueOrders: 0,
+      appliedAt: thirtyDaysAgo,
+      reviewedAt: thirtyDaysAgo,
+      reviewedBy: admin._id,
+      decisionNote: 'Seeded established seller',
+    },
+    {
+      seller: seller2._id,
+      status: 'approved',
+      active: true,
+      completedOrders: 30,
+      issueOrders: 0,
+      appliedAt: thirtyDaysAgo,
+      reviewedAt: thirtyDaysAgo,
+      reviewedBy: admin._id,
+      decisionNote: 'Seeded established seller',
+    },
+  ]);
 
   // --- Seller badges ---
   await SellerBadge.create({

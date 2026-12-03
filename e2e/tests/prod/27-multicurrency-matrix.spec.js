@@ -15,13 +15,16 @@ const SHIPPING = {
   postalCode: '78701', country: 'US', phone: '+15555550300',
 };
 
-// Currencies to test individually
+// Currencies to test individually, with a price of roughly USD 100 in each.
+// The listing floor is evaluated in USD, so a literal 100 is $100 for USD but
+// about $0.65 for JPY and every JPY listing was refused as "Minimum listing
+// price is USD 5.00".
 const CURRENCIES = [
-  { code: 'USD', symbol: '$', country: 'US' },
-  { code: 'GBP', symbol: '£', country: 'GB' },
-  { code: 'EUR', symbol: '€', country: 'DE' },
-  { code: 'JPY', symbol: 'JPY', country: 'JP' },
-  { code: 'CAD', symbol: 'C$', country: 'CA' },
+  { code: 'USD', symbol: '$', country: 'US', price: 100 },
+  { code: 'GBP', symbol: '£', country: 'GB', price: 80 },
+  { code: 'EUR', symbol: '€', country: 'DE', price: 90 },
+  { code: 'JPY', symbol: 'JPY', country: 'JP', price: 15000 },
+  { code: 'CAD', symbol: 'C$', country: 'CA', price: 135 },
 ];
 
 test.describe('27 · Multicurrency matrix (individual tests per currency)', () => {
@@ -44,14 +47,14 @@ test.describe('27 · Multicurrency matrix (individual tests per currency)', () =
         body: {
           title: `S27 ${RUN_ID} ${c.code}`,
           description: `E2E listing in ${c.code}`,
-          price: 100, category: 'Men', brand: 'E2E', size: 'M',
+          price: c.price, category: 'Men', brand: 'E2E', size: 'M',
           condition: 'New with tags', color: 'Black', quantity: 5,
           shipsFrom: 'US', currency: c.code, domesticShipping: 'true',
         },
       });
       expect(r.status, `${c.code} listing: ${JSON.stringify(r.data)}`).toBe(201);
       const l = r.data.listing || r.data;
-      state.listings[`S27_${c.code}`] = { id: l._id, currency: c.code, price: 100 };
+      state.listings[`S27_${c.code}`] = { id: l._id, currency: c.code, price: c.price };
     }
     saveState(state);
   });

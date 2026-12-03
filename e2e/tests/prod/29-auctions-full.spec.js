@@ -67,9 +67,24 @@ test.describe('29 · Auctions full journey (bid -> close -> winner purchase)', (
   test('S29.3 buyer places a valid bid', async () => {
     const id = auctionId || (state.auctions && state.auctions.S29 && state.auctions.S29.id);
     expect(id, 'auctionId must be set').toBeTruthy();
-    const r = await api.req('post', `/api/auctions/${id}/bids`, {
+    // A bid is backed by a card hold for the bid total: the intent endpoint
+    // authorizes the card and returns the intent id the bid must reference,
+    // and bids are binding so the acknowledgement is required too.
+    const intent = await api.req('post', `/api/auctions/${id}/bid-intent`, {
       token: buyerToken,
       body: { amount: 45 }, // above reserve price of 40
+    });
+    expect(intent.status, JSON.stringify(intent.data)).toBe(200);
+    // The hold only counts once the card authorization is confirmed
+    // (requires_capture); an unconfirmed intent is refused as incomplete.
+    const confirmed = await api.req('post', '/api/payments/test-confirm', {
+      token: buyerToken,
+      body: { paymentIntentId: intent.data.paymentIntentId },
+    });
+    expect(confirmed.status).toBe(200);
+    const r = await api.req('post', `/api/auctions/${id}/bids`, {
+      token: buyerToken,
+      body: { amount: 45, consent: true, paymentIntentId: intent.data.paymentIntentId },
     });
     expect(r.status, JSON.stringify(r.data)).toBe(200);
   });
@@ -79,7 +94,7 @@ test.describe('29 · Auctions full journey (bid -> close -> winner purchase)', (
     expect(id, 'auctionId must be set').toBeTruthy();
     const r = await api.req('post', `/api/auctions/${id}/bids`, {
       token: buyerToken,
-      body: { amount: 40 }, // below current bid of 45
+      body: { amount: 40, consent: true }, // below current bid of 45
     });
     expect([400, 403, 409]).toContain(r.status);
   });
@@ -94,17 +109,19 @@ test.describe('29 · Auctions full journey (bid -> close -> winner purchase)', (
     const auction = r.data.auction || r.data;
     expect(auction.status).toBe('closed');
     expect(auction.winner).toBeTruthy();
-    // Enterprise standard: close creates a PENDING transaction for the winner
-    // (8% platform fee applied server-side).
+    // Close captures the winning bid's card hold, so the order it creates is
+    // already paid (8% platform fee applied server-side); a captured card that
+    // fails would come back with a paymentError and a pending order instead.
     expect(r.data.transaction).toBeTruthy();
-    expect(r.data.transaction.status).toBe('pending');
+    expect(r.data.paymentError).toBeFalsy();
+    expect(r.data.transaction.status).toBe('paid');
     expect(r.data.transaction.platformFee).toBeCloseTo(45 * 0.08, 2); // 8% of 45
     state.txns = state.txns || {};
-    state.txns.S29 = { id: String(r.data.transaction._id), status: 'pending' };
+    state.txns.S29 = { id: String(r.data.transaction._id), status: 'paid' };
     saveState(state);
   });
 
-  test('S29.6 winner has a pending order awaiting payment (created at close)', async () => {
+  test('S29.6 winner has the paid order created at close', async () => {
     const txnId = state.txns && state.txns.S29 && state.txns.S29.id;
     expect(txnId, 'winner transaction id must be set').toBeTruthy();
     const r = await api.req('get', '/api/transactions', { token: buyerToken });

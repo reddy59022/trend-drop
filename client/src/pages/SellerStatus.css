@@ -158,7 +158,10 @@
   align-self: flex-start;
   font-size: 13px;
   font-weight: 700;
-  color: var(--td-primary);
+  /* A link is text, not a fill: --td-primary (#6C3BFF) is 3.49:1 on the dark
+     surface, while the link token carries the lighter dark tint the design
+     system already re-points for readable brand-coloured text. */
+  color: var(--td-text-link);
   text-decoration: none;
   min-height: 32px;
   display: inline-flex;

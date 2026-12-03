@@ -27,7 +27,14 @@ test.describe('20 - Advanced features (production)', () => {
   });
 
   test('fraud: settings + check endpoint', async () => {
-    var set = await api.req('get', '/api/fraud/settings');
+    // The risk thresholds are admin-only (they are the model's trigger points),
+    // so a seller must be refused and the admin console reads them.
+    var anonymous = await api.req('get', '/api/fraud/settings');
+    expect(anonymous.status).toBe(401);
+    var asSeller = await api.req('get', '/api/fraud/settings', { token: jordanToken });
+    expect(asSeller.status).toBe(403);
+    var adminToken = await api.login('admin');
+    var set = await api.req('get', '/api/fraud/settings', { token: adminToken });
     expect(set.status).toBe(200);
     var check = await api.req('post', '/api/fraud/check', {
       token: jordanToken,

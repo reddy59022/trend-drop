@@ -153,7 +153,11 @@ test.describe('45 · shipping labels and returns through the browser', () => {
   test('S45.3 label card stays available to the seller', async () => {
     await sellerPage.goto(`/orders/${orderId}`);
     await expect(sellerPage.getByRole('heading', { name: 'Shipping Label' })).toBeVisible({ timeout: 20_000 });
-    await expect(sellerPage.getByRole('button', { name: /Download label/i })).toBeVisible({ timeout: 20_000 });
+    // An order carries one download control per label it has (outbound and,
+    // once a return is in flight, the return label), so the card has to offer
+    // at least one; asserting a single match failed as soon as there were two.
+    await expect(sellerPage.getByRole('button', { name: /Download label/i }).first())
+      .toBeVisible({ timeout: 20_000 });
   });
 
   test('S45.4 return accepted: buyer marks it shipped from the order page', async () => {
