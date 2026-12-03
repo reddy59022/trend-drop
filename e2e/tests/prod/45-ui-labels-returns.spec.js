@@ -183,8 +183,11 @@ test.describe('45 · shipping labels and returns through the browser', () => {
     await buyerPage.goto(`/orders/${orderId}`);
     await buyerPage.getByLabel('Return tracking number').fill(`S45-RET-${RUN_ID}`);
 
+    // The order page drives the recorded return (the same one the Returns
+    // Center shows), so the buyer's "Mark return shipped" is a PUT on that
+    // return rather than the legacy per-transaction endpoint.
     const shipBack = buyerPage.waitForResponse(
-      (r) => r.url().includes(`/api/orders/${txnId}/return-shipped`) && r.request().method() === 'POST',
+      (r) => r.url().includes('/api/returns/') && r.url().endsWith('/ship') && r.request().method() === 'PUT',
       { timeout: 20_000 },
     );
     await buyerPage.getByRole('button', { name: /Mark return shipped/i }).click();
@@ -200,7 +203,7 @@ test.describe('45 · shipping labels and returns through the browser', () => {
     await sellerPage.getByLabel('Returned item condition').selectOption('Good');
 
     const processResponse = sellerPage.waitForResponse(
-      (r) => r.url().includes(`/api/orders/${txnId}/process-return`) && r.request().method() === 'POST',
+      (r) => r.url().includes('/api/returns/') && r.url().endsWith('/receive') && r.request().method() === 'PUT',
       { timeout: 20_000 },
     );
     await sellerPage.getByRole('button', { name: /Refund buyer/i }).click();

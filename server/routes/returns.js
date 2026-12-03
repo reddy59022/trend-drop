@@ -26,7 +26,7 @@ const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
-const { refundLabelOrQueue } = require('../services/labelRefunds');
+const { approveReturn } = require('../services/returnApproval');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 
@@ -333,145 +333,26 @@ router.get('/:id', auth, async (req, res) => {
 
 // PUT /api/returns/:id/approve - Seller approves return request
 router.put('/:id/approve', auth, async (req, res) => {
-  let returnRequest;
-  let generatedLabel = null;
-  let labelSaved = false;
   try {
-    if (!isValidObjectId(req.params.id)) {
-      return res.status(400).json({ message: 'Invalid return ID' });
-    }
-    returnRequest = await Return.findById(req.params.id);
-    if (!returnRequest) return res.status(404).json({ message: 'Return not found' });
-    if (returnRequest.seller.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-    // Atomic approval claim: two seller clicks must never buy two EasyPost
-    // labels. The claim moves pending → approved before postage is bought; a
-    // label failure or a later save failure reverts it to pending.
-    const claimedForLabel = await Return.findOneAndUpdate(
-      { _id: returnRequest._id, seller: req.user._id, status: 'pending' },
-      { $set: { status: 'approved' } },
-      { new: true },
-    );
-    if (!claimedForLabel) {
-      return res.status(400).json({ message: 'Return is not in pending status' });
-    }
-    returnRequest = claimedForLabel;
-    // ENTERPRISE STANDARD: a return is approved only after TrendDrop has
-    // purchased the EasyPost return label. Approving without postage leaves
-    // the buyer unable to ship and the platform without a shipment record.
-    let label;
-    try {
-      const { generateReturnLabel } = require('../services/returnLabelService');
-      label = await generateReturnLabel(returnRequest);
-      generatedLabel = label;
-    } catch (labelErr) {
-      await Return.updateOne(
-        { _id: returnRequest._id, status: 'approved' },
-        { $set: { status: 'pending' } },
-      ).catch(() => {});
-      console.error('Return label generation failed:', labelErr.code || labelErr.message, labelErr.message);
-      return res.status(502).json({
-        code: labelErr.code || 'SHIPPING_LABEL_FAILED',
-        message: 'Return label could not be created. The return is still pending; please retry.',
-        retryable: labelErr.retryable !== false,
-      });
-    }
-    returnRequest.status = 'approved';
-    returnRequest.returnLabel = label.labelUrl || '';
-    returnRequest.returnTrackingNumber = label.trackingNumber || '';
-    returnRequest.trackerId = label.trackerId || '';
-    returnRequest.labelCarrier = label.label || '';
-    returnRequest.labelCost = label.cost || 0;
-    returnRequest.labelGeneratedAt = new Date();
-    await returnRequest.save();
-    labelSaved = true;
-    // Postage recovery: on a seller-responsibility return the seller bears the
-    // return label and the outbound label the platform already bought. The
-    // charge is recorded on the return even if the seller has to go negative;
-    // otherwise a seller-fault return would silently cost the platform both
-    // carrier labels.
-    let postageCharged = 0;
-    const txn = await Transaction.findById(returnRequest.transaction);
-    if (txn && (returnRequest.returnShippingResponsibility || 'seller') !== 'buyer') {
-      // Free-shipping labels were already funded by the seller at checkout;
-      // only an outbound label the buyer paid for is refunded-and-recharged.
-      // Only the platform-funded portion of the outbound label is recoverable;
-      // a free-shipping sale already charged the seller for it.
-      const outboundPostage = Math.max(0,
-        (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
-      postageCharged = Math.round(((Number(label.cost) || 0) + outboundPostage) * 100) / 100;
-      if (postageCharged > 0) {
-        try {
-          await chargeSellerPostage(returnRequest.seller, postageCharged);
-          returnRequest.postageChargedToSeller = postageCharged;
-          await returnRequest.save();
-        } catch (chargeErr) {
-          console.error('Return postage charge failed:', chargeErr.message);
-        }
-      }
-    } else if (txn && Number(label.cost) > 0) {
-      // Buyer-responsibility return: the buyer funds the label. It is bought
-      // with platform money here and withheld from the item refund when the
-      // parcel arrives, so record the amount the buyer will carry.
-      returnRequest.postageChargedToBuyer = Math.round(Number(label.cost) * 100) / 100;
-      await returnRequest.save();
-    }
-    if (txn && isValidTransition(txn.status, orderStates.RETURN_ACCEPTED)) {
-      txn.status = orderStates.RETURN_ACCEPTED;
-      txn.returnDetails = {
-        ...txn.returnDetails,
-        returnId: returnRequest._id,
-        approvedAt: new Date(),
-        trackingNumber: label.trackingNumber || txn.returnDetails?.trackingNumber,
-        trackerId: label.trackerId || txn.returnDetails?.trackerId,
-      };
-      await txn.save();
-    }
-    // The approved return parcel must already be visible on the order to both
-    // parties, before the buyer hands it to a carrier.
-    if (txn) {
-      const { syncReturnShipment } = require('../services/returnShipmentSync');
-      await syncReturnShipment({ returnRequest, transaction: txn, returnStatus: 'approved' });
-    }
-    try {
-      const buyer = await User.findById(returnRequest.buyer);
-      if (buyer) {
-        const paidByBuyer = Number(returnRequest.postageChargedToBuyer) > 0
-          ? ` Return postage of ${formatMoney(returnRequest.postageChargedToBuyer.toFixed(2), txn?.currency || 'USD')} is deducted from your refund.`
-          : '';
-        const labelMsg = returnRequest.returnTrackingNumber
-          ? ` Your prepaid return label is ready in the Returns Center — tracking number ${returnRequest.returnTrackingNumber}.${paidByBuyer}`
-          : '';
-        buyer.notifications.push({ type: 'sale', from: req.user._id, listing: returnRequest.listing, message: `Your return request has been approved.${labelMsg} Please ship the item back.`, read: false });
-        await buyer.save();
-      }
-    } catch (e) { console.error('Notify buyer approve:', e.message); }
+    // The label purchase, postage charge and buyer notice live in
+    // services/returnApproval so the order-level accept endpoint runs exactly
+    // the same settlement.
+    const { returnRequest } = await approveReturn({
+      returnId: req.params.id,
+      sellerId: req.user._id,
+    });
     // PRIVACY: the seller triggered the approval, so strip the buyer-only
     // label URL from the seller's response (tracking number stays visible).
     const approvedObj = returnRequest.toObject ? returnRequest.toObject() : returnRequest;
     approvedObj.returnLabel = undefined;
     res.json(approvedObj);
   } catch (error) {
-    // If the label was bought but its record never persisted, refund it before
-    // reverting the claim; otherwise a retry buys a second label at platform
-    // expense.
-    if (generatedLabel && !labelSaved && generatedLabel.shipmentId) {
-      // Durable queue: a failed immediate refund is retried by cron instead of
-      // becoming silent platform postage loss on a return that never persisted.
-      await refundLabelOrQueue(generatedLabel.shipmentId, { reason: 'orphaned_return_label' });
-    }
-    // A claimed approval whose label was never recorded must be retryable; do
-    // not leave the return stuck in approved without postage.
-    if (returnRequest?._id) {
-      try {
-        await Return.updateOne(
-          { _id: returnRequest._id, status: 'approved', returnTrackingNumber: { $in: ['', null] } },
-          { $set: { status: 'pending' } },
-        );
-      } catch (restoreError) {
-        console.error('Return approval claim rollback failed:', restoreError.message);
-      }
+    if (error.status) {
+      return res.status(error.status).json({
+        code: error.code,
+        message: error.message,
+        retryable: error.retryable,
+      });
     }
     console.error('Approve return error:', error);
     res.status(500).json({ message: 'Failed to approve return' });
@@ -544,6 +425,13 @@ router.put('/:id/ship', auth, async (req, res) => {
         buyerShippedAt: new Date(),
         trackingNumber: returnRequest.trackingNumber,
       };
+      await txn.save();
+    }
+    // The buyer handing the parcel to the carrier is the shipping event for
+    // the item too: without this the order page still showed "return accepted"
+    // and a seller could never confirm receipt from there.
+    if (txn && isValidTransition(txn.status, orderStates.RETURN_IN_TRANSIT)) {
+      txn.status = orderStates.RETURN_IN_TRANSIT;
       await txn.save();
     }
     // One transition for the Return doc, the transaction lifecycle and the

@@ -17,6 +17,17 @@ const restoreListingInventory = require('../utils/restoreListingInventory');
 const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { reversePurchasePoints } = require('../services/loyaltyAwards');
+// The per-transaction return endpoints use the same policy and approval service
+// as the Returns Center; one window, one label purchase, one settlement.
+const {
+  reasonNames,
+  evaluateReturnItem,
+  responsibilityFor,
+  refundFor,
+  returnDeadline,
+  shipmentForTransaction,
+} = require('../services/returnPolicy');
+const { approveReturn } = require('../services/returnApproval');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
@@ -396,6 +407,20 @@ router.post('/:id/ship', auth, async (req, res) => {
 });
 
 // Middleware: Validate order access and state machine transition
+/** A legacy free-text reason mapped onto the policy's reason set. */
+const policyReasonFor = (reason) => {
+  const text = String(reason || '').trim();
+  const exact = reasonNames.find((name) => name.toLowerCase() === text.toLowerCase());
+  if (exact) return exact;
+  const lowered = text.toLowerCase();
+  if (/not as|descri|different from/.test(lowered)) return 'Item not as described';
+  if (/damag|defect|broken|fault/.test(lowered)) return 'Defective';
+  if (/wrong item|received other/.test(lowered)) return 'Wrong item received';
+  if (/late|delay/.test(lowered)) return 'Late delivery';
+  if (/mind|change|no longer/.test(lowered)) return 'Changed mind';
+  return 'Other';
+};
+
 const validateOrderAccess = async (req, res, next) => {
   try {
     const transactionId = req.params.transactionId || req.body.transactionId;
@@ -1018,39 +1043,67 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
       return res.status(403).json({ message: 'Only buyer can request return' });
     }
 
+    const { reason, condition, evidence } = req.body;
+    const listing = await Listing.findById(txn.listing);
+    const order = await Order.findOne({ 'items.transaction': txn._id }).lean();
+    const existingReturn = await Return.findOne({ transaction: txn._id });
+    if (existingReturn) {
+      return res.status(400).json({
+        message: 'A return already exists for this item',
+        code: 'already_requested',
+      });
+    }
+
+    // The same policy the picker and POST /api/returns use: delivery evidence
+    // (never the purchase date), the destination market's window — 3 days on
+    // the platform, 14 for EU/EEA/UK withdrawal — and the condition rules.
+    const verdict = evaluateReturnItem({
+      transaction: txn,
+      listing,
+      order,
+      shipment: shipmentForTransaction(order, txn),
+    });
+    if (!verdict.eligible) {
+      return res.status(400).json({ message: verdict.reason, code: verdict.code });
+    }
     if (!isValidTransition(txn.status, orderStates.RETURN_REQUESTED)) {
       return res.status(400).json({ message: `Cannot request return from '${txn.status}'` });
     }
 
-    // Check return window
-    const deliveredAt = txn.shipping?.actualDelivery || txn.updatedAt;
-    // EU/EEA and UK buyers keep a 14-day statutory withdrawal window.
-    const returnWindow = returnWindowFor(txn.shippingAddress?.country);
-    const returnWindowDays = Math.round(returnWindow / (24 * 60 * 60 * 1000));
-    const returnDeadline = new Date(deliveredAt).getTime() + returnWindow;
-    if (Date.now() > returnDeadline) {
-      return res.status(400).json({
-        message: `Return window has expired (${returnWindowDays} days from delivery).`,
-        returnDeadline: new Date(returnDeadline).toISOString(),
-      });
-    }
-
-    const { reason, condition, evidence } = req.body;
-
-    // Check return eligibility based on item condition
-    const listing = await Listing.findById(txn.listing);
-    const conditionRule = returnEligibility.conditions[listing?.condition];
-    if (conditionRule && !conditionRule.returnable) {
-      return res.status(400).json({ message: conditionRule.reason });
-    }
+    // Record the request as a first-class return so it carries the same audit
+    // trail, label and settlement as one opened in the Returns Center.
+    const policyReason = policyReasonFor(reason);
+    const deadline = returnDeadline({ transaction: txn, order });
+    const returnShippingResponsibility = responsibilityFor(policyReason);
+    const totalPaid = txn.paymentBreakdown?.totalPaid || 0;
+    const itemPrice = txn.itemPrice || txn.paymentBreakdown?.subtotal || 0;
+    const evidenceUrls = (Array.isArray(evidence) ? evidence : [])
+      .filter((url) => typeof url === 'string' && url.trim())
+      .slice(0, 5);
+    const returnRequest = await Return.create({
+      transaction: txn._id,
+      buyer: req.user._id,
+      seller: txn.seller,
+      listing: txn.listing,
+      order: order?._id || null,
+      reason: policyReason,
+      // The buyer's own words are kept for support; only the classification
+      // decides who pays and what is refunded.
+      description: req.body.description || (policyReason !== reason ? reason : ''),
+      images: evidenceUrls,
+      refundAmount: refundFor({ responsibility: returnShippingResponsibility, totalPaid, itemPrice }).refundAmount,
+      returnShippingResponsibility,
+      returnWindow: deadline,
+    });
 
     txn.status = orderStates.RETURN_REQUESTED;
     txn.returnDetails = {
       requestedAt: new Date(),
-      deadline: new Date(returnDeadline),
+      deadline,
       reason,
       condition,
       buyerPackingProof: evidence || [],
+      returnId: returnRequest._id,
     };
 
     // Notify seller
@@ -1086,6 +1139,7 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
     res.json({
       message: 'Return requested. Seller has 3 days to respond.',
       transaction: txn,
+      returnRequest,
       sellerDeadline: new Date(Date.now() + timeWindows.SELLER_RESPOND_RETURN).toISOString(),
     });
   } catch (error) {
@@ -1107,6 +1161,34 @@ router.post('/:transactionId/accept-return', auth, validateOrderAccess, async (r
       return res.status(400).json({ message: 'Cannot accept return in current status' });
     }
 
+    // A return recorded by this endpoint (or the Returns Center) is approved
+    // through the one service that buys the prepaid label, charges the party
+    // the policy holds responsible and tells the buyer. Accepting without
+    // postage would leave the buyer unable to ship.
+    const recordedReturn = await Return.findOne({ transaction: txn._id });
+    if (recordedReturn) {
+      try {
+        await approveReturn({ returnId: recordedReturn._id, sellerId: req.user._id });
+      } catch (approveError) {
+        if (approveError.status) {
+          return res.status(approveError.status).json({
+            code: approveError.code,
+            message: approveError.message,
+            retryable: approveError.retryable,
+          });
+        }
+        throw approveError;
+      }
+      const updated = await Transaction.findById(txn._id);
+      return res.json({
+        message: 'Return accepted. A prepaid return label is ready for the buyer.',
+        transaction: updated,
+        shipDeadline: new Date(Date.now() + timeWindows.RETURN_SHIP_WINDOW).toISOString(),
+      });
+    }
+
+    // Legacy transactions whose request predates the Return record keep the
+    // original notification-only acceptance.
     txn.status = orderStates.RETURN_ACCEPTED;
     txn.returnDetails = {
       ...txn.returnDetails,
@@ -1183,6 +1265,15 @@ router.post('/:transactionId/return-shipped', auth, validateOrderAccess, async (
     }
 
     await txn.save();
+
+    // Keep the recorded return (if this item has one) in step, so the Returns
+    // Center shows the same parcel the order page does.
+    const linkedReturn = await Return.findOne({ transaction: txn._id });
+    if (linkedReturn && linkedReturn.status === 'approved') {
+      linkedReturn.status = 'shipped';
+      linkedReturn.trackingNumber = trackingNumber || linkedReturn.returnTrackingNumber || '';
+      try { await linkedReturn.save(); } catch (linkErr) { console.error('Sync return ship:', linkErr.message); }
+    }
 
     if (txn.returnDetails?.trackingNumber) {
       const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
@@ -1668,6 +1759,15 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
 
     // Keep the consolidated Enterprise Order in sync after a processed return
     await syncOrderFromTransaction(txn, 'refunded');
+
+    // The recorded return must not stay 'shipped' now the money is back, or the
+    // Returns Center keeps asking the seller to settle a settled return.
+    if (returnDoc && returnDoc.status !== 'refunded') {
+      await Return.updateOne(
+        { _id: returnDoc._id },
+        { $set: { status: 'refunded', refundAmount, providerRefunded: Boolean(stripeRefundResult) } },
+      );
+    }
 
     res.json({
       message: 'Return processed. Full refund issued to buyer via original payment method.',
