@@ -164,4 +164,45 @@ function scopeOrderTotalsForViewer(order, role, userId) {
   };
 }
 
-module.exports = { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer, scopeOrderTotalsForViewer };
+/**
+ * Payment state the viewer is allowed to receive.
+ *
+ * `payment.totalHeld` is what the buyer's card was captured for: the WHOLE
+ * order. A seller fulfilled part of that order, so they receive the amount held
+ * for their own lines — the same figure as their scoped totals — instead of the
+ * checkout total, which would disclose the other sellers' amounts. The
+ * provider's payment-intent reference belongs to the buyer and never reaches a
+ * seller payload.
+ */
+function scopeOrderPaymentForViewer(order, role, userId, scopedTotals) {
+  const payment = (order && order.payment) || {};
+  if (role !== 'seller') return payment;
+
+  const { paymentIntentId, ...rest } = payment;
+  const totals = scopedTotals || scopeOrderTotalsForViewer(order, role, userId);
+  return {
+    ...rest,
+    totalHeld: typeof totals.total === 'number' ? totals.total : 0,
+  };
+}
+
+/**
+ * Cancellation audit trail the viewer is allowed to receive.
+ *
+ * `order.cancellation.refundAmount` accumulates every refund on the order, so a
+ * seller would read the other sellers' refunded amounts from it. The seller's
+ * own refund is visible on their transaction and their parcel; the order-wide
+ * audit stays a buyer fact.
+ */
+function scopeOrderCancellationForViewer(order, role) {
+  if (role === 'seller') return undefined;
+  return order && order.cancellation;
+}
+
+module.exports = {
+  scopeOrderItemsForViewer,
+  scopeOrderShipmentsForViewer,
+  scopeOrderTotalsForViewer,
+  scopeOrderPaymentForViewer,
+  scopeOrderCancellationForViewer,
+};

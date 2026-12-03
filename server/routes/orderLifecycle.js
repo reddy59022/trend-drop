@@ -22,7 +22,13 @@ const { isValidObjectId } = require('../utils/validators');
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
 // Viewer scoping: a seller only ever receives their own line items, shipments
 // and return parcels — never another seller's.
-const { scopeOrderItemsForViewer, scopeOrderShipmentsForViewer, scopeOrderTotalsForViewer } = require('../utils/orderView');
+const {
+  scopeOrderItemsForViewer,
+  scopeOrderShipmentsForViewer,
+  scopeOrderTotalsForViewer,
+  scopeOrderPaymentForViewer,
+  scopeOrderCancellationForViewer,
+} = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 
@@ -199,6 +205,10 @@ router.get('/', auth, async (req, res) => {
         // shipment or its return-parcel tracking.
         shipments: scopeOrderShipmentsForViewer(raw, role, userId),
         totals,
+        // Held amount + provider reference are the buyer's; the seller sees
+        // only what was held for their own lines.
+        payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
+        cancellation: scopeOrderCancellationForViewer(raw, role),
         totalAmount: typeof totals.total === 'number' ? totals.total : 0,
         role,
         allowedActions: Order.getAllowedOrderActions(o, role, userId),
@@ -252,10 +262,13 @@ router.get('/:id', auth, async (req, res) => {
       // shipment or its return-parcel tracking.
       shipments: scopeOrderShipmentsForViewer(raw, role, userId),
       totals,
+      // Held amount + provider reference are the buyer's; the seller sees
+      // only what was held for their own lines.
+      payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
+      cancellation: scopeOrderCancellationForViewer(raw, role),
       totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
-      payment: raw.payment || {},
     };
 
     res.json({ order: payload });
@@ -396,6 +409,8 @@ router.post('/:id/ship', auth, async (req, res) => {
       // Keep the same parcel scoping as GET /api/orders/:id.
       shipments: scopeOrderShipmentsForViewer(raw, role, userId),
       totals,
+      payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
+      cancellation: scopeOrderCancellationForViewer(raw, role),
       totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
