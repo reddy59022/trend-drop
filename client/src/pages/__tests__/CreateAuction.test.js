@@ -28,8 +28,18 @@ beforeEach(() => { resetTestState(); resetApiMock(api); setAuth(authUser()); set
 
 describe('CreateAuction page', () => {
 
-  const stubAll = () => {
+  // The page gates the whole form on GET /auctions/access (an admin approves
+  // auction creation), so every form assertion below needs an approved seller:
+  // with the empty response this stub used to return, the page only offered
+  // "Not eligible yet" and no listing was ever rendered.
+  const approvedAccess = () => Promise.resolve({
+    data: { access: { canCreateAuction: true, status: 'approved', requiredOrders: 0, maxIssueOrders: 0 } },
+  });
 
+  const stubAll = () => {
+    api.get.mockImplementation((url) => (String(url).includes('/auctions/access')
+      ? approvedAccess()
+      : Promise.resolve({ data: {} })));
   };
 
   test('renders without crashing', async () => {
@@ -48,11 +58,16 @@ describe('CreateAuction page', () => {
     // An auction's reserve and bids are the listing's price in the listing's
     // currency; sending the seller's display currency created an auction whose
     // numbers meant something else.
-    api.get.mockImplementation((url) => (String(url).includes('/listings/my')
-      ? Promise.resolve({ data: { listings: [
-        { _id: 'listing-jpy', title: 'Yen Kimono', currency: 'JPY', price: 30000, images: [], category: 'Women' },
-      ] } })
-      : Promise.resolve({ data: {} })));
+    api.get.mockImplementation((url) => {
+      const path = String(url);
+      if (path.includes('/auctions/access')) return approvedAccess();
+      if (path.includes('/listings/my')) {
+        return Promise.resolve({ data: { listings: [
+          { _id: 'listing-jpy', title: 'Yen Kimono', currency: 'JPY', price: 30000, images: [], category: 'Women' },
+        ] } });
+      }
+      return Promise.resolve({ data: {} });
+    });
     api.post.mockResolvedValue({ data: { auction: { _id: 'auction1' } } });
 
     renderPage(<CreateAuction />);
