@@ -22,14 +22,9 @@ const { isValidObjectId } = require('../utils/validators');
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
 // Viewer scoping: a seller only ever receives their own line items, shipments
 // and return parcels — never another seller's.
-const {
-  scopeOrderItemsForViewer,
-  scopeOrderShipmentsForViewer,
-  scopeOrderTotalsForViewer,
-  scopeOrderPaymentForViewer,
-  scopeOrderCancellationForViewer,
-  scopeOrderBuyerForViewer,
-} = require('../utils/orderView');
+// One shared set of viewer-scoped order fields, so every seller-reachable order
+// payload (list, detail, ship) scopes exactly the same things.
+const { orderFieldsForViewer } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 
@@ -190,29 +185,19 @@ router.get('/', auth, async (req, res) => {
       const isBuyer = o.buyer._id.toString() === userId;
       const role = isBuyer ? 'buyer' : 'seller';
       const raw = o.toObject();
-      // A seller's price summary covers only what they sold.
-      const totals = scopeOrderTotalsForViewer(raw, role, userId);
+      // Every viewer-scoped field in one place: lines, parcels, totals, payment,
+      // refund audit, buyer identity, seller membership, address, confirmation.
+      const scoped = orderFieldsForViewer(raw, role, userId);
       // G5 FIX: materialize the totalAmount virtual so the API never returns NaN
       return {
         ...raw,
+        ...scoped,
         // Embedded transactions follow the same viewer rule as /api/transactions:
         // a seller sees their boost fee + reconciled column, a buyer sees neither.
-        // A seller also only receives the lines they fulfilled.
-        items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
+        items: scoped.items.map((item) => ({
           ...item,
           transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
         })),
-        // A seller sees only their own parcel(s) — never another seller's
-        // shipment or its return-parcel tracking.
-        shipments: scopeOrderShipmentsForViewer(raw, role, userId),
-        totals,
-        // Held amount + provider reference are the buyer's; the seller sees
-        // only what was held for their own lines.
-        payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
-        cancellation: scopeOrderCancellationForViewer(raw, role),
-        // A seller gets the buyer's name and shipping address, not their email.
-        buyer: scopeOrderBuyerForViewer(raw, role),
-        totalAmount: typeof totals.total === 'number' ? totals.total : 0,
         role,
         allowedActions: Order.getAllowedOrderActions(o, role, userId),
       };
@@ -251,27 +236,15 @@ router.get('/:id', auth, async (req, res) => {
 
     const role = isBuyer ? 'buyer' : 'seller';
     const raw = order.toObject();
-    // A seller's price summary covers only what they sold.
-    const totals = scopeOrderTotalsForViewer(raw, role, userId);
+    const scoped = orderFieldsForViewer(raw, role, userId);
     const payload = {
       ...raw,
+      ...scoped,
       // Same viewer rule as the transaction endpoints (boost fee is seller-only).
-      // A seller also only receives the lines they fulfilled.
-      items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
+      items: scoped.items.map((item) => ({
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),
-      // A seller sees only their own parcel(s) — never another seller's
-      // shipment or its return-parcel tracking.
-      shipments: scopeOrderShipmentsForViewer(raw, role, userId),
-      totals,
-      // Held amount + provider reference are the buyer's; the seller sees
-      // only what was held for their own lines.
-      payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
-      cancellation: scopeOrderCancellationForViewer(raw, role),
-      // A seller gets the buyer's name and shipping address, not their email.
-      buyer: scopeOrderBuyerForViewer(raw, role),
-      totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
     };
@@ -401,23 +374,16 @@ router.post('/:id/ship', auth, async (req, res) => {
     const userId = req.user._id.toString();
     const role = order.buyer.toString() === userId ? 'buyer' : 'seller';
     const raw = order.toObject();
-    // A seller's price summary covers only what they sold.
-    const totals = scopeOrderTotalsForViewer(raw, role, userId);
+    const scoped = orderFieldsForViewer(raw, role, userId);
     const payload = {
       ...raw,
+      ...scoped,
       // Seller-only endpoint, so this payload carries the reconciled earnings
       // column; the raw boost ledger fields are shaped by the same helper.
-      items: scopeOrderItemsForViewer(raw, role, userId).map((item) => ({
+      items: scoped.items.map((item) => ({
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),
-      // Keep the same parcel scoping as GET /api/orders/:id.
-      shipments: scopeOrderShipmentsForViewer(raw, role, userId),
-      totals,
-      payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
-      cancellation: scopeOrderCancellationForViewer(raw, role),
-      buyer: scopeOrderBuyerForViewer(raw, role),
-      totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
     };

@@ -510,10 +510,14 @@ describe('SELLER TYPE B — Enterprise Multi-Seller Order', () => {
     const r2 = await request(app).get(`/api/orders/${enterpriseOrderId}`).set('Authorization', `Bearer ${seller2Token}`);
     expect(r1.status).toBe(200);
     expect(r2.status).toBe(200);
-    // Both sellers are members of the order (not 403)
-    expect(r1.body.order.sellers.length).toBe(2);
-    expect(r2.body.order.sellers.length).toBe(2);
-    // ...but the parcel payload is scoped to the viewer.
+    // Both sellers are recognised as members (not 403)...
+    expect(r1.body.order.role).toBe('seller');
+    expect(r2.body.order.role).toBe('seller');
+    // ...but the roster is scoped too: a seller sees their own membership entry,
+    // never the other sellers' names or ids.
+    expect(r1.body.order.sellers.map((s) => String(s._id))).toEqual([jid({ _id: sellerId })]);
+    expect(r2.body.order.sellers.map((s) => String(s._id))).toEqual([jid({ _id: seller2Id })]);
+    // The parcel payload is scoped to the viewer.
     expect(r1.body.order.shipments).toHaveLength(1);
     expect(r2.body.order.shipments).toHaveLength(1);
     expect(String(r1.body.order.shipments[0].seller)).toBe(jid({ _id: sellerId }));

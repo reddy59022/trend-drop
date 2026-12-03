@@ -202,17 +202,87 @@ function scopeOrderCancellationForViewer(order, role) {
 /**
  * Buyer identity the viewer is allowed to receive.
  *
- * A seller needs the buyer's NAME (who the parcel is going to) and the shipping
- * address on the order, but nothing in the seller product reads the buyer's
- * email address — no screen, no label, no payout flow. It is therefore stripped
- * from seller payloads instead of being handed to every seller who took part in
- * a multi-seller checkout. The buyer's own view keeps it.
+ * A seller genuinely needs the buyer's NAME — it is the counterparty on every
+ * seller sale view (Transactions shows "Buyer: <name>") and it is who the parcel
+ * is addressed to. Nothing in the seller product reads the buyer's email or
+ * avatar: no seller screen renders them, no label reads them from an API
+ * payload (label generation reads the document server-side), and no payout flow
+ * touches them. Both are therefore stripped from seller payloads. The buyer's
+ * own view keeps them.
  */
+const SELLER_ONLY_HIDDEN_BUYER_FIELDS = ['email', 'avatar'];
+
 function scopeOrderBuyerForViewer(order, role) {
   const buyer = order && order.buyer;
   if (role !== 'seller' || !buyer || typeof buyer !== 'object') return buyer;
-  const { email, ...rest } = buyer;
+  const scoped = { ...buyer };
+  for (const field of SELLER_ONLY_HIDDEN_BUYER_FIELDS) delete scoped[field];
+  return scoped;
+}
+
+/**
+ * Seller membership the viewer is allowed to receive.
+ *
+ * The seller list exists so the client can tell whether the viewer is a seller
+ * on this order. A seller only needs their OWN membership entry: no seller
+ * screen shows the other sellers' names, and their ids are not needed to render
+ * or act on anything (the parcels and line items they own are already scoped).
+ * The buyer keeps the full list, because a buyer needs to know who fulfilled
+ * their order.
+ */
+function scopeOrderSellersForViewer(order, role, userId) {
+  const sellers = (order && order.sellers) || [];
+  if (role !== 'seller') return sellers;
+  const viewerId = String(userId || '');
+  return sellers.filter((seller) => ownerIdOf(seller) === viewerId);
+}
+
+/**
+ * Delivery address the viewer is allowed to receive.
+ *
+ * A seller must ship the parcel, so the street address, city, region, postal
+ * code and country are genuinely needed and stay. The buyer's phone number is
+ * not: the platform buys the carrier label (so the number the courier needs is
+ * already on it), the seller hands over a labelled parcel, and no seller screen
+ * requires it. It is withheld from sellers; the buyer's own order keeps it.
+ */
+function scopeOrderShippingAddressForViewer(order, role) {
+  const address = order && order.shippingAddress;
+  if (role !== 'seller' || !address || typeof address !== 'object') return address;
+  const { phone, ...rest } = address;
   return rest;
+}
+
+/**
+ * Order confirmation metadata (when the buyer was notified and how). It is
+ * buyer-facing bookkeeping; no seller screen reads it, so sellers do not get it.
+ */
+function scopeOrderConfirmationForViewer(order, role) {
+  if (role === 'seller') return undefined;
+  return order && order.confirmation;
+}
+
+/**
+ * The complete set of viewer-scoped overrides for an order payload.
+ *
+ * Every seller-reachable order endpoint spreads these over the raw document, so
+ * list, detail and ship responses can never drift into exposing one field in one
+ * route and scoping it in another.
+ */
+function orderFieldsForViewer(order, role, userId) {
+  const totals = scopeOrderTotalsForViewer(order, role, userId);
+  return {
+    items: scopeOrderItemsForViewer(order, role, userId),
+    shipments: scopeOrderShipmentsForViewer(order, role, userId),
+    totals,
+    payment: scopeOrderPaymentForViewer(order, role, userId, totals),
+    cancellation: scopeOrderCancellationForViewer(order, role),
+    buyer: scopeOrderBuyerForViewer(order, role),
+    sellers: scopeOrderSellersForViewer(order, role, userId),
+    shippingAddress: scopeOrderShippingAddressForViewer(order, role),
+    confirmation: scopeOrderConfirmationForViewer(order, role),
+    totalAmount: typeof totals.total === 'number' ? totals.total : 0,
+  };
 }
 
 module.exports = {
@@ -222,4 +292,8 @@ module.exports = {
   scopeOrderPaymentForViewer,
   scopeOrderCancellationForViewer,
   scopeOrderBuyerForViewer,
+  scopeOrderSellersForViewer,
+  scopeOrderShippingAddressForViewer,
+  scopeOrderConfirmationForViewer,
+  orderFieldsForViewer,
 };

@@ -43,6 +43,17 @@ let policyA;
 let policyB;
 let txnBCompleted;
 
+const ADDRESS = {
+  fullName: 'Isolation Buyer',
+  street1: '9 Parcel Way',
+  street2: 'Apt 2',
+  city: 'Testville',
+  state: 'CA',
+  postalCode: '90211',
+  country: 'US',
+  phone: '+15550002222',
+};
+
 const MARKERS = {
   listingB: null, // filled in beforeAll
   txnB: null,
@@ -156,6 +167,7 @@ beforeAll(async () => {
     ],
     totals: { subtotal: 120, shipping: 12, protectionFees: 6, discounts: 0, total: 138 },
     payment: { paymentIntentId: `pi_order_${RUN}`, status: 'captured', currency: 'USD', totalHeld: 138 },
+    shippingAddress: { ...ADDRESS },
   });
 
   // One return per seller: each is that seller's own parcel travelling back.
@@ -474,6 +486,67 @@ describe('Seller isolation across every seller-reachable surface', () => {
 
     const buyerTxn = await request(app).get(`/api/transactions/${txnA._id}`).set('Authorization', `Bearer ${buyerToken}`);
     expect(buyerTxn.body.buyer.email).toBe(buyer.email);
+  });
+
+  test('ISO.16 seller payloads carry only the fields a seller genuinely needs', async () => {
+    const detail = await asSellerA(`/api/orders/${order._id}`);
+    expect(detail.status).toBe(200);
+    const body = detail.body.order;
+
+    // Membership: the seller list exists for "am I a seller on this order", so
+    // a seller gets their own entry — never the other sellers' names or ids.
+    expect(body.sellers).toHaveLength(1);
+    expect(String(body.sellers[0]._id)).toBe(String(sellerA._id));
+    expect(JSON.stringify(body)).not.toContain(String(sellerB._id));
+    expect(JSON.stringify(body)).not.toContain('Isolation Seller B');
+
+    // Buyer: the name is the counterparty identity every seller sale view shows;
+    // email and avatar are not read by any seller screen.
+    expect(body.buyer.name).toBe('Isolation Buyer');
+    expect(String(body.buyer._id)).toBe(String(buyer._id));
+    expect(body.buyer.email).toBeUndefined();
+    expect(body.buyer.avatar).toBeUndefined();
+
+    // Delivery address: needed to ship the parcel, so it stays...
+    expect(body.shippingAddress.fullName).toBe(ADDRESS.fullName);
+    expect(body.shippingAddress.street1).toBe(ADDRESS.street1);
+    expect(body.shippingAddress.street2).toBe(ADDRESS.street2);
+    expect(body.shippingAddress.postalCode).toBe(ADDRESS.postalCode);
+    expect(body.shippingAddress.country).toBe(ADDRESS.country);
+    // ...but the buyer's phone number is not (the platform buys the label).
+    expect(body.shippingAddress.phone).toBeUndefined();
+
+    // Buyer-facing confirmation bookkeeping is not a seller field.
+    expect(body.confirmation).toBeUndefined();
+
+    // The order list applies the identical scoping.
+    const list = await asSellerA('/api/orders');
+    const listed = list.body.orders.find((o) => String(o._id) === String(order._id));
+    expect(listed.sellers).toHaveLength(1);
+    expect(String(listed.sellers[0]._id)).toBe(String(sellerA._id));
+    expect(listed.buyer.avatar).toBeUndefined();
+    expect(listed.shippingAddress.phone).toBeUndefined();
+    expect(listed.confirmation).toBeUndefined();
+
+    // Seller B is the mirror image.
+    const asB = await request(app).get(`/api/orders/${order._id}`).set('Authorization', `Bearer ${sellerBToken}`);
+    expect(asB.body.order.sellers).toHaveLength(1);
+    expect(String(asB.body.order.sellers[0]._id)).toBe(String(sellerB._id));
+    expect(JSON.stringify(asB.body.order)).not.toContain(String(sellerA._id));
+  });
+
+  test('ISO.17 the buyer keeps the roster, own contact details and delivery phone', async () => {
+    const res = await request(app).get(`/api/orders/${order._id}`).set('Authorization', `Bearer ${buyerToken}`);
+    expect(res.status).toBe(200);
+    const body = res.body.order;
+    // The buyer needs to know who fulfilled the order.
+    expect(body.sellers.map((s) => String(s._id)).sort())
+      .toEqual([String(sellerA._id), String(sellerB._id)].sort());
+    expect(body.sellers.map((s) => s.name)).toEqual(expect.arrayContaining(['Isolation Seller A', 'Isolation Seller B']));
+    // ...and keeps their own contact details and delivery phone.
+    expect(body.buyer.email).toBe(buyer.email);
+    expect(body.shippingAddress.phone).toBe(ADDRESS.phone);
+    expect(body.confirmation).toBeDefined();
   });
 
   test('ISO.10 seller B sees their own side, not seller A', async () => {
