@@ -104,6 +104,7 @@ const mkTxn = async (seller, listing, totalPaid) => Transaction.create({
     sellerEarnings: listing.price - 5,
   },
   shipping: { carrier: 'USPS', trackingNumber: `OUT-${seller.name}-${RUN}`, labelCreated: true, labelCreatedDate: new Date() },
+  shippingAddress: { ...ADDRESS },
   status: 'delivered',
   payout: { status: 'pending', transactionId: `pi_${RUN}_${seller.name}` },
 });
@@ -267,6 +268,88 @@ const expectNoSellerBData = (body, label) => {
   expect({ label, leak: json.includes(MARKERS.titleB) }).toEqual({ label, leak: false });
   expect({ label, leak: json.includes(MARKERS.outboundB) }).toEqual({ label, leak: false });
   expect({ label, leak: json.includes(MARKERS.returnB) }).toEqual({ label, leak: false });
+};
+
+/**
+ * SELLER PAYLOAD CONTRACT
+ *
+ * The isolation tests above prove today's fields are scoped. This guard keeps
+ * it true as the API grows: a seller-facing order payload may only contain the
+ * fields listed here. Adding a field to the Order, User, Payment, Totals,
+ * item, listing, shipment or Transaction schema therefore FAILS this test until
+ * the new field is consciously reviewed and allowlisted — so a future
+ * cross-seller field cannot quietly ride along in every seller's payload.
+ *
+ * `cancellation`, `confirmation`, `buyer.email`, `buyer.avatar` and
+ * `shippingAddress.phone` are deliberately absent: they are buyer-only and are
+ * stripped for sellers.
+ */
+const SELLER_ORDER_FIELDS = {
+  order: [
+    '_id', 'id', 'orderNumber', 'auction', 'buyer', 'sellers', 'currency',
+    'items', 'shipments', 'totals', 'payment', 'status', 'shippingAddress',
+    'createdAt', 'updatedAt', '__v', 'totalAmount', 'role', 'allowedActions',
+  ],
+  buyer: ['_id', 'id', 'name'],
+  shippingAddress: ['fullName', 'street1', 'street2', 'city', 'state', 'postalCode', 'country'],
+  payment: ['status', 'currency', 'totalHeld'],
+  totals: ['subtotal', 'shipping', 'protectionFees', 'discounts', 'total'],
+  seller: ['_id', 'id', 'name', 'avatar'],
+  item: [
+    '_id', 'listing', 'transaction', 'seller', 'title', 'price',
+    'quantity', 'currency', 'image', 'condition', 'size', 'brand',
+  ],
+  itemListing: ['_id', 'title', 'images', 'price', 'currency', 'brand', 'condition', 'size'],
+  shipment: [
+    '_id', 'seller', 'items', 'shipFromCountry', 'shippingCost',
+    'quotedShippingCost', 'labelCost', 'postageVariance', 'currency',
+    'labelStatus', 'status', 'trackingNumber', 'carrier', 'trackingUrl',
+    'shippedAt', 'deliveredAt', 'labelUrl', 'returnStatus', 'returnTrackingStatus',
+    'returnTrackingNumber', 'returnCarrier', 'returnTrackingUrl',
+    'returnRequestedAt', 'returnShippedAt', 'returnDeliveredAt', 'returnTrackingHistory',
+  ],
+  transaction: [
+    '_id', 'auction', 'autoTracking', 'buyer', 'buyerConfirmed', 'cancellation',
+    'completionClaimedAt', 'completionProcessing', 'createdAt', 'currency',
+    'dispute', 'disputeInfo', 'escrow', 'fraudFlag', 'isNegotiated', 'itemPrice',
+    'listing', 'negotiatedPrice', 'offer', 'paymentBreakdown', 'payout', 'promoId',
+    'quantity', 'refundClaimedAt', 'refundProcessing', 'returnClaimedAt',
+    'returnDetails', 'returnProcessing', 'seller', 'sellerAddress', 'settlementAudit',
+    'settlementHold', 'shipping', 'shippingAddress', 'status',
+    'stripePaymentIntentId', 'updatedAt', 'vendorSplits', '__v', 'viewerRole',
+    'sellerBreakdown',
+  ],
+  transactionShippingAddress: ['fullName', 'street1', 'street2', 'city', 'state', 'postalCode', 'country'],
+};
+
+// Keys present in a payload but not allowlisted, as readable "level: key" lines.
+const unlistedKeys = (order) => {
+  const found = [];
+  const check = (level, obj, allowed) => {
+    if (!obj || typeof obj !== 'object') return;
+    for (const key of Object.keys(obj)) {
+      if (!allowed.includes(key)) found.push(`${level}.${key}`);
+    }
+  };
+
+  check('order', order, SELLER_ORDER_FIELDS.order);
+  check('order.buyer', order.buyer, SELLER_ORDER_FIELDS.buyer);
+  check('order.shippingAddress', order.shippingAddress, SELLER_ORDER_FIELDS.shippingAddress);
+  check('order.payment', order.payment, SELLER_ORDER_FIELDS.payment);
+  check('order.totals', order.totals, SELLER_ORDER_FIELDS.totals);
+  (order.sellers || []).forEach((seller) => check('order.sellers[]', seller, SELLER_ORDER_FIELDS.seller));
+  (order.items || []).forEach((item) => {
+    check('order.items[]', item, SELLER_ORDER_FIELDS.item);
+    check('order.items[].listing', item.listing, SELLER_ORDER_FIELDS.itemListing);
+    check('order.items[].transaction', item.transaction, SELLER_ORDER_FIELDS.transaction);
+    check(
+      'order.items[].transaction.shippingAddress',
+      item.transaction && item.transaction.shippingAddress,
+      SELLER_ORDER_FIELDS.transactionShippingAddress,
+    );
+  });
+  (order.shipments || []).forEach((shipment) => check('order.shipments[]', shipment, SELLER_ORDER_FIELDS.shipment));
+  return found;
 };
 
 describe('Seller isolation across every seller-reachable surface', () => {
@@ -547,6 +630,51 @@ describe('Seller isolation across every seller-reachable surface', () => {
     expect(body.buyer.email).toBe(buyer.email);
     expect(body.shippingAddress.phone).toBe(ADDRESS.phone);
     expect(body.confirmation).toBeDefined();
+  });
+
+  test('ISO.18 a new order payload field fails the seller contract until allowlisted', async () => {
+    if (process.env.DUMP_SELLER_PAYLOAD_KEYS) {
+      const res = await asSellerA(`/api/orders/${order._id}`);
+      const o = res.body.order;
+      // eslint-disable-next-line no-console
+      console.log(JSON.stringify({
+        order: Object.keys(o),
+        buyer: Object.keys(o.buyer || {}),
+        shippingAddress: Object.keys(o.shippingAddress || {}),
+        payment: Object.keys(o.payment || {}),
+        totals: Object.keys(o.totals || {}),
+        seller: Object.keys((o.sellers || [])[0] || {}),
+        item: Object.keys((o.items || [])[0] || {}),
+        itemListing: Object.keys(((o.items || [])[0] || {}).listing || {}),
+        shipment: Object.keys((o.shipments || [])[0] || {}),
+        transaction: Object.keys(((o.items || [])[0] || {}).transaction || {}),
+      }, null, 2));
+    }
+
+    const detail = await asSellerA(`/api/orders/${order._id}`);
+    expect(detail.status).toBe(200);
+    expect(unlistedKeys(detail.body.order)).toEqual([]);
+
+    const list = await asSellerA('/api/orders');
+    const listed = list.body.orders.find((o2) => String(o2._id) === String(order._id));
+    expect(unlistedKeys(listed)).toEqual([]);
+
+    // The guard has teeth: a field that is not allowlisted is reported, which
+    // is what makes a future cross-seller field fail this suite.
+    const grown = JSON.parse(JSON.stringify(detail.body.order));
+    grown.buyer.phone = '+15550001111';
+    grown.items[0].listing.sellerAddress = 'leak';
+    grown.items[0].transaction.shippingAddress.phone = '+15550001111';
+    expect(unlistedKeys(grown)).toEqual([
+      'order.buyer.phone',
+      'order.items[].listing.sellerAddress',
+      'order.items[].transaction.shippingAddress.phone',
+    ]);
+
+    // The delivery phone is withheld on the embedded transaction too, exactly
+    // as it is on the order's own address.
+    expect(detail.body.order.items[0].transaction.shippingAddress.phone).toBeUndefined();
+    expect(detail.body.order.items[0].transaction.shippingAddress.street1).toBe(ADDRESS.street1);
   });
 
   test('ISO.10 seller B sees their own side, not seller A', async () => {

@@ -149,6 +149,13 @@ const sanitizeTransactionForViewer = (txn, viewerId) => {
       doc.buyer = { ...doc.buyer };
       delete doc.buyer.email;
     }
+    // Same rule as the order's delivery address: the seller needs the street
+    // address to ship, not the buyer's phone number (the platform buys the
+    // carrier label, which carries the number the courier needs).
+    if (doc.shippingAddress && typeof doc.shippingAddress === 'object' && 'phone' in doc.shippingAddress) {
+      doc.shippingAddress = { ...doc.shippingAddress };
+      delete doc.shippingAddress.phone;
+    }
     return doc;
   }
 
