@@ -399,4 +399,155 @@ describe('carrier-rate checkout quotes', () => {
     expect(res.status).toBe(400);
     expect(quoteShippingRate).not.toHaveBeenCalled();
   });
+
+  const quote = (body) => request(app)
+    .post('/api/payments/shipping-quote')
+    .set('Authorization', `Bearer ${buyerToken}`)
+    .send(body);
+
+  test('shipping-quote validates the cart and every item shape before quoting', async () => {
+    for (const items of [undefined, [], 'nope', Array.from({ length: 51 }, () => ({ listingId: String(first._id) }))]) {
+      const res = await quote({ items });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('items must contain between 1 and 50 listings');
+    }
+
+    const notAnObject = await quote({ items: ['nope'] });
+    expect(notAnObject.status).toBe(400);
+    expect(notAnObject.body.message).toBe('Each item requires a valid listingId');
+
+    const notAnId = await quote({ items: [{ listingId: 'not-an-object-id' }] });
+    expect(notAnId.status).toBe(400);
+    expect(notAnId.body.message).toBe('Each item requires a valid listingId');
+
+    for (const quantity of ['one', 0, 1.5, -2]) {
+      const res = await quote({ items: [{ listingId: String(first._id), quantity }] });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('quantity must be a positive integer');
+    }
+
+    // Validation happens before any carrier call is made or postage is asked for.
+    expect(quoteShippingRate).not.toHaveBeenCalled();
+  });
+
+  test('shipping-quote refuses unknown, sold, drafted listings and missing sellers', async () => {
+    const unknown = await quote({ items: [{ listingId: String(new mongoose.Types.ObjectId()) }] });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.message).toBe('Listing not found');
+
+    const sold = await makeListing(seller, 25, 1);
+    sold.sold = true;
+    await sold.save();
+    const soldRes = await quote({ items: [{ listingId: String(sold._id) }] });
+    expect(soldRes.status).toBe(400);
+    expect(soldRes.body.message).toContain('is no longer available');
+
+    const drafted = await makeListing(seller, 25, 1);
+    drafted.status = 'draft';
+    await drafted.save();
+    const draftedRes = await quote({ items: [{ listingId: String(drafted._id) }] });
+    expect(draftedRes.status).toBe(400);
+    expect(draftedRes.body.message).toContain('is no longer available');
+
+    // A listing whose seller row is gone cannot be quoted for postage.
+    const ghostSeller = await makeUser('Ghost Seller', 'ghost_quote_seller');
+    const ghostListing = await makeListing(ghostSeller, 25, 1);
+    await User.deleteOne({ _id: ghostSeller._id });
+    const missingSeller = await quote({ items: [{ listingId: String(ghostListing._id) }] });
+    expect(missingSeller.status).toBe(404);
+    expect(missingSeller.body.message).toBe('Seller not found');
+
+    expect(quoteShippingRate).not.toHaveBeenCalled();
+  });
+
+  test('shipping-quote refuses a seller with no ship-from address', async () => {
+    const bareSeller = await makeUser('Bare Seller', 'bare_ship_from_seller');
+    await User.updateOne({ _id: bareSeller._id }, { $set: { shippingAddress: {} } });
+    const bareListing = await makeListing(bareSeller, 30, 1);
+
+    const res = await quote({ items: [{ listingId: String(bareListing._id) }] });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('SELLER_SHIP_FROM_MISSING');
+    expect(res.body.message).toContain('has not registered a complete ship-from address');
+    expect(quoteShippingRate).not.toHaveBeenCalled();
+  });
+
+  test('shipping-quote fails closed when the listing read fails', async () => {
+    const spy = jest.spyOn(Listing, 'findById').mockRejectedValueOnce(new Error('db down'));
+    const res = await quote({ items: [{ listingId: String(new mongoose.Types.ObjectId()) }] });
+    expect(res.status).toBe(500);
+    expect(res.body.message).toBe('Could not quote shipping');
+    spy.mockRestore();
+  });
+
+  test('shipping-quote falls back to the internal table when the carrier cannot answer', async () => {
+    const rateError = new Error('EasyPost 503');
+    rateError.code = 'EASYPOST_UNAVAILABLE';
+    quoteShippingRate.mockRejectedValueOnce(rateError);
+
+    const freshListing = await makeListing(seller, 20, 1);
+    // No shippingAddress in the body: the buyer's saved address is the route.
+    const res = await quote({ items: [{ listingId: String(freshListing._id), quantity: 1 }] });
+    expect(res.status).toBe(200);
+    expect(res.body.quotes).toHaveLength(1);
+    expect(res.body.quotes[0]).toMatchObject({
+      source: 'fallback',
+      fallbackReason: 'EASYPOST_UNAVAILABLE',
+      carrier: '',
+      service: '',
+      deliveryDays: null,
+    });
+    expect(res.body.quotes[0].shippingCost).toBeGreaterThan(0);
+  });
+
+  test('shipping-quote defaults quantity, weight and ship-from when the cart omits them', async () => {
+    quoteShippingRate.mockResolvedValue(carrierRate(9.5));
+    // No weight (0.5kg default) and no shipsFrom: the seller's country is the
+    // origin, then US when even that is missing.
+    const bare = await Listing.create({
+      seller: seller._id,
+      title: `Bare parcel ${RUN}`,
+      description: 'no weight, no ship-from',
+      price: 20,
+      category: 'Men',
+      condition: 'Good',
+      images: [],
+      quantity: 1,
+      available: true,
+      sold: false,
+      status: 'active',
+    });
+    listingIds.push(bare._id);
+
+    const noShipFrom = await quote({ items: [{ listingId: String(bare._id) }] });
+    expect(noShipFrom.status).toBe(200);
+    expect(noShipFrom.body.quotes).toHaveLength(1);
+    expect(noShipFrom.body.quotes[0].shippingCost).toBeGreaterThan(0);
+
+    await User.updateOne({ _id: seller._id }, { $unset: { country: 1 } });
+    clearShippingQuoteCache();
+    const noCountry = await quote({ items: [{ listingId: String(bare._id) }] });
+    expect(noCountry.status).toBe(200);
+    expect(noCountry.body.quotes).toHaveLength(1);
+    await User.updateOne({ _id: seller._id }, { $set: { country: 'US' } });
+  });
+
+  test('shipping-quote falls back to the saved name when the posted address has none', async () => {
+    quoteShippingRate.mockResolvedValue(carrierRate(9.5));
+    const fresh = await makeListing(seller, 20, 1);
+    const res = await quote({
+      items: [{ listingId: String(fresh._id), quantity: 1 }],
+      shippingAddress: { ...BUYER_ADDRESS, fullName: '' },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.quotes[0].source).toBe('carrier');
+  });
+
+  test('breakdown rejects a non-numeric price with a 400 instead of 500', async () => {
+    const res = await request(app)
+      .post('/api/payments/breakdown')
+      .send({ itemPrice: 'lots', weightKg: 'heavy' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain('itemPrice must be a finite number');
+  });
 });

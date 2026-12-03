@@ -8,6 +8,7 @@ const PendingUser = require('../models/PendingUser');
 const Referral = require('../models/Referral');
 const LegalAcceptance = require('../models/LegalAcceptance');
 const { verifyEmailToken } = require('../services/emailVerification');
+const { convertPriceFloor } = require('../config/currencies');
 
 const RUN = `signup_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 const emailFor = (name) => `${name}_${RUN}@example.com`;
@@ -345,7 +346,10 @@ describe('Global signup and verification contract', () => {
     expect(result.user.legalConsent.privacyVersion).toBe('2026-09-18.1');
     expect(result.user.ageConfirmed).toBe(true);
     expect(result.user.referralApplied).toBe(true);
-    expect(result.user.balance.available).toBe(10);
+    // The reward is quoted in USD ($10) but the invited member is a GB
+    // account, so it is credited in their own currency — truncated, never
+    // rounded up — exactly like every other referral credit path.
+    expect(result.user.balance.available).toBe(convertPriceFloor(10, 'GBP'));
     expect(result.referral.applied).toBe(true);
 
     const acceptance = await LegalAcceptance.findOne({ user: result.user._id }).lean();
