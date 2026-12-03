@@ -4,7 +4,7 @@
  * buyer requests return -> seller approves/denies.
  */
 const { test } = require('@playwright/test');
-const { makeApi, loadState, saveState, RUN_ID, expect } = require('./helpers');
+const { makeApi, loadState, saveState, RUN_ID, expect, requestReturnWithEvidence } = require('./helpers');
 
 const SHIPPING = {
   fullName: 'Jordan Patel', street1: '123 E2E Test St', city: 'Los Angeles',
@@ -106,9 +106,11 @@ test.describe('13 · Return/refund flow (production)', () => {
     }
     const completedTxnId = String(completed._id);
     // Use valid enum value from Return model: 'Item not as described'
-    const r = await api.req('post', '/api/returns', {
+    const r = await requestReturnWithEvidence(api, {
       token: jordanToken,
-      body: { transactionId: completedTxnId, reason: 'Item not as described', description: 'E2E return test' },
+      transactionId: completedTxnId,
+      reason: 'Item not as described',
+      description: 'E2E return test',
     });
     expect([201, 400]).toContain(r.status);
     if (r.status === 201) {

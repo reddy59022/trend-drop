@@ -12,7 +12,7 @@
  * intentionally mutates the seller's trust state.
  */
 const { test } = require('@playwright/test');
-const { makeApi, RUN_ID, expect, deliverShipment, isMemory } = require('./helpers');
+const { makeApi, RUN_ID, expect, deliverShipment, isMemory, requestReturnWithEvidence } = require('./helpers');
 const { login } = require('../../helpers');
 
 const SHIPPING = {
@@ -125,13 +125,10 @@ test.describe('38 · Flagged seller KYC and reinstatement', () => {
       });
       expect(delivered.status).toBe(200);
 
-      const returnRequest = await api.req('post', '/api/returns', {
+      const returnRequest = await requestReturnWithEvidence(api, {
         token: buyerToken,
-        body: {
-          transactionId: txnId,
-          reason: 'Item not as described',
-          images: ['https://example.com/s38-kyc-issue.jpg'],
-        },
+        transactionId: txnId,
+        reason: 'Item not as described',
       });
       expect(returnRequest.status).toBe(201);
 

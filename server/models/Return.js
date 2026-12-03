@@ -159,6 +159,24 @@ const returnSchema = new mongoose.Schema({
   images: [{
     type: String,
   }],
+  // Live-capture proof. Every photo carries its digest, the moment the buyer's
+  // device captured it and the moment we received it, so support can tell a
+  // photo taken in the return session from one attached from a gallery.
+  evidence: [{
+    url: { type: String, default: '' },
+    sha256: { type: String, required: true, index: true },
+    capturedAt: { type: Date, required: true },
+    receivedAt: { type: Date, required: true },
+    source: { type: String, default: 'camera' },
+  }],
+  evidenceIntegrity: {
+    ticketId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    nonce: { type: String, default: '' },
+    photos: { type: Number, default: 0 },
+    firstCapturedAt: { type: Date, default: null },
+    lastCapturedAt: { type: Date, default: null },
+    liveWindowSeconds: { type: Number, default: 0 },
+  },
 }, { timestamps: true });
 
 returnSchema.virtual('id').get(function () {

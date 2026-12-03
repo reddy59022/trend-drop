@@ -12,6 +12,7 @@
  *     of the shared payment intent are untouched.
  */
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -61,9 +62,9 @@ const eligibleList = () => request(app).get('/api/returns/eligible')
 const rowFor = (body, transactionId) => (body.eligible || [])
   .find((row) => String(row.transactionId) === String(transactionId));
 
-const openReturn = (transactionId, reason) => request(app).post('/api/returns')
-  .set('Authorization', `Bearer ${buyerToken}`)
-  .send({ transactionId, reason, images: ['https://example.com/evidence.jpg'] });
+const openReturn = (transactionId, reason) => createReturnWithEvidence(app, {
+  token: buyerToken, transactionId, reason,
+});
 
 const setStep = (returnId, step, token, body = {}) => request(app)
   .put(`/api/returns/${returnId}/${step}`)

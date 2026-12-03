@@ -4,7 +4,7 @@
  * buyer-only label visibility, shipping, receipt -> refund, inventory restore.
  */
 const { test } = require('@playwright/test');
-const { makeApi, loadState, saveState, RUN_ID, expect, deliverShipment } = require('./helpers');
+const { makeApi, loadState, saveState, RUN_ID, expect, deliverShipment, requestReturnWithEvidence } = require('./helpers');
 
 const SHIPPING = {
   fullName: 'Jordan Patel', street1: '123 E2E Test St', city: 'Los Angeles',
@@ -77,30 +77,33 @@ test.describe('32 · Full return flow (enterprise standard)', () => {
   });
 
   test('S32.4 return creation without photos is rejected', async () => {
-    const r = await api.req('post', '/api/returns', {
-      token: buyerToken, body: { transactionId: txnId, reason: 'Item not as described' },
+    const r = await requestReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnId, reason: 'Item not as described', photos: 0,
     });
     expect(r.status).toBe(400);
     expect(r.data.message).toMatch(/photo/i);
+    expect(r.data.code).toBe('LIVE_CAPTURE_REQUIRED');
   });
 
   test('S32.5 return with more than 5 photos is rejected', async () => {
-    const images = Array.from({ length: 6 }, (_, i) => `https://example.com/photo${i}.jpg`);
-    const r = await api.req('post', '/api/returns', {
-      token: buyerToken, body: { transactionId: txnId, reason: 'Item not as described', images },
+    const r = await requestReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnId, reason: 'Item not as described', photos: 6,
     });
     expect(r.status).toBe(400);
     expect(r.data.message).toMatch(/photo/i);
   });
 
-  test('S32.6 buyer creates return with 5 photos', async () => {
-    const images = Array.from({ length: 5 }, (_, i) => `https://example.com/photo${i}.jpg`);
-    const r = await api.req('post', '/api/returns', {
-      token: buyerToken, body: { transactionId: txnId, reason: 'Item not as described', images },
+  test('S32.6 buyer creates return with 5 live-captured photos', async () => {
+    const r = await requestReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnId, reason: 'Item not as described', photos: 5,
     });
     expect(r.status).toBe(201);
     returnId = r.data._id;
     expect(r.data.images.length).toBe(5);
+    // Every photo carries its digest and capture time, not just a URL.
+    expect(r.data.evidence.length).toBe(5);
+    expect(r.data.evidence.every((e) => /^[a-f0-9]{64}$/.test(e.sha256))).toBe(true);
+    expect(r.data.evidenceIntegrity.photos).toBe(5);
     expect(r.data.status).toBe('pending');
   });
 
@@ -141,7 +144,9 @@ test.describe('32 · Full return flow (enterprise standard)', () => {
     });
     expect(r.status).toBe(200);
     expect(r.data.status).toBe('refunded');
-    const listing = await api.req('get', `/api/listings/${listingId}`);
+    // Read it as its owner: a buyer-issued return can put the seller under
+    // review and hide their listings from everyone else for a while.
+    const listing = await api.req('get', `/api/listings/${listingId}`, { token: sellerToken });
     const l = listing.data.listing || listing.data;
     expect(l.quantity).toBe(3);
     expect(l.sold).toBe(false);

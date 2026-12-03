@@ -2,6 +2,19 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+
+// Multipart sends the per-photo capture times as one JSON string; tolerate both
+// a JSON array and a single value so a native client can send either shape.
+const parseCaptures = (raw) => {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
 const { validateUploadedImages } = require('../middleware/upload');
 const Return = require('../models/Return');
 const Transaction = require('../models/Transaction');
@@ -27,6 +40,7 @@ const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { approveReturn } = require('../services/returnApproval');
+const { issueCaptureTicket, consumeCaptureEvidence, MIN_PHOTOS, MAX_PHOTOS } = require('../services/returnEvidence');
 const restoreListingInventory = require('../utils/restoreListingInventory');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 
@@ -53,6 +67,35 @@ const { uploadListingImages } = (() => {
   return { uploadListingImages: mod.uploadListingImages || (async (files) => (files || []).map((f) => `test://return-image/${Date.now()}-${f.originalname}`)) };
 })();
 
+// POST /api/returns/capture-ticket - open a short live-capture session.
+// The buyer's camera frames are only accepted while this ticket is open, which
+// is what stops saved pictures (stock photos, other orders' photos, the
+// listing's own gallery) being attached to a claim.
+router.post('/capture-ticket', auth, async (req, res) => {
+  try {
+    const { transactionId } = req.body || {};
+    if (!transactionId || !isValidObjectId(transactionId)) {
+      return res.status(400).json({ message: 'Invalid transactionId' });
+    }
+    const transaction = await Transaction.findById(transactionId);
+    if (!transaction) return res.status(404).json({ message: 'Transaction not found' });
+    if (transaction.buyer.toString() !== req.user._id.toString()) {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+    if (!RETURN_ELIGIBLE_STATUSES.includes(transaction.status)) {
+      return res.status(400).json({ message: 'Transaction must be completed before returning' });
+    }
+    if (await Return.findOne({ transaction: transactionId })) {
+      return res.status(400).json({ message: 'Return already exists for this transaction' });
+    }
+    const ticket = await issueCaptureTicket({ buyerId: req.user._id, transactionId });
+    res.status(201).json(ticket);
+  } catch (error) {
+    console.error('Capture ticket error:', error);
+    res.status(500).json({ message: 'Could not open the camera session. Please retry.' });
+  }
+});
+
 // POST /api/returns - Create a return request (buyer only).
 // Accepts BOTH JSON (images = array of URLs) and multipart/form-data with
 // image files (field name: images). ENTERPRISE STANDARD: 1-5 photos required
@@ -60,8 +103,18 @@ const { uploadListingImages } = (() => {
 router.post('/', auth, (req, res, next) => {
   const ct = req.headers['content-type'] || '';
   if (ct.includes('multipart/form-data')) {
-    upload.array('images', 5)(req, res, (err) => {
-      if (err) return res.status(400).json({ message: `Image upload failed: ${err.message}` });
+    upload.array('images', MAX_PHOTOS)(req, res, (err) => {
+      if (err) {
+        // Multer refuses the sixth file itself; answer with the same code the
+        // evidence rules use so the app can show one consistent message.
+        if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+          return res.status(400).json({
+            message: `Attach at most ${MAX_PHOTOS} photos.`,
+            code: 'TOO_MANY_PHOTOS',
+          });
+        }
+        return res.status(400).json({ message: `Image upload failed: ${err.message}` });
+      }
       return validateUploadedImages(req, res, next);
     });
   } else {
@@ -69,14 +122,7 @@ router.post('/', auth, (req, res, next) => {
   }
 }, async (req, res) => {
   try {
-    let { transactionId, reason, description, images } = req.body;
-    // Multipart: files land in req.files; merge with any JSON-string images.
-    if (req.files && req.files.length) {
-      const uploadedUrls = await uploadListingImages(req.files);
-      images = uploadedUrls;
-    } else if (typeof images === 'string' && images.trim().startsWith('[')) {
-      try { images = JSON.parse(images); } catch { images = []; }
-    }
+    const { transactionId, reason, description } = req.body;
     if (!transactionId || !isValidObjectId(transactionId)) {
       return res.status(400).json({ message: 'Invalid transactionId' });
     }
@@ -130,14 +176,33 @@ router.post('/', auth, (req, res, next) => {
     const refundAmount = refundFor({
       responsibility: returnShippingResponsibility, totalPaid, itemPrice,
     }).refundAmount;
-    // ENTERPRISE STANDARD: buyer must attach 1-5 photos so support/seller can
-    // review the item condition BEFORE approval. Fewer than 1 or more than 5
-    // is rejected outright.
-    const rawImgs = Array.isArray(images) ? images.filter((u) => typeof u === 'string' && u.trim()) : [];
-    if (rawImgs.length < 1 || rawImgs.length > 5) {
-      return res.status(400).json({ message: 'Please attach 1 to 5 photos of the item with your return request' });
+    // ENTERPRISE STANDARD: evidence must be captured live in this request.
+    // A photo list supplied as JSON (any URL or data string the caller likes) is
+    // exactly how a fraudulent claim attaches someone else's picture, so the
+    // only accepted evidence is an upload tied to an open capture ticket.
+    if (!req.files || !req.files.length) {
+      return res.status(400).json({
+        message: 'Please capture 1 to 5 photos of the item in the app with your return request',
+        code: 'LIVE_CAPTURE_REQUIRED',
+      });
     }
-    const imgs = rawImgs.slice(0, 5);
+    let captured;
+    try {
+      captured = await consumeCaptureEvidence({
+        ticketId: req.body.captureTicket,
+        buyerId: req.user._id,
+        transactionId,
+        files: req.files,
+        captures: parseCaptures(req.body.captures),
+      });
+    } catch (evidenceErr) {
+      return res.status(evidenceErr.status || 400).json({
+        message: evidenceErr.message,
+        code: evidenceErr.code || 'EVIDENCE_REJECTED',
+      });
+    }
+    const uploadedUrls = await uploadListingImages(req.files);
+    const imgs = uploadedUrls.slice(0, MAX_PHOTOS);
     const returnRequest = await Return.create({
       transaction: transactionId, buyer: req.user._id, seller: transaction.seller,
       listing: transaction.listing, order: order?._id || null,
@@ -147,6 +212,8 @@ router.post('/', auth, (req, res, next) => {
       // later policy change cannot shorten an open return retroactively.
       returnWindow: verdict.windowEnds,
       images: imgs,
+      evidence: captured.evidence.map((item, index) => ({ ...item, url: imgs[index] || '' })),
+      evidenceIntegrity: captured.integrity,
     });
     // Sync to Transaction lifecycle
     transaction.status = orderStates.RETURN_REQUESTED;

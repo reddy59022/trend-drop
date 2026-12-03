@@ -1,5 +1,6 @@
 // Returns & Refund Management Tests
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const app = require('../server.js');
 const User = require('../models/User');
@@ -104,10 +105,12 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.2 - Buyer should create a return request', async () => {
-    const res = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Item not as described', description: 'Wrong color received', images: ['https://example.com/photo.jpg'] });
+    const res = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Item not as described',
+        description: 'Wrong color received',
+      });
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('pending');
     expect(res.body.reason).toBe('Item not as described');
@@ -116,23 +119,26 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.3 - Buyer cannot create duplicate return for same transaction', async () => {
-    const res = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Item not as described', images: ['https://example.com/photo.jpg'] });
+    const res = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Item not as described',
+      });
     expect(res.status).toBe(201);
-    const dup = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Changed mind', images: ['https://example.com/photo.jpg'] });
+    const dup = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Changed mind',
+      });
     expect(dup.status).toBe(400);
   });
 
   test('RET.4 - Seller should see pending return requests', async () => {
-    await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     const res = await request(app)
       .get('/api/returns')
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -142,10 +148,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.5 - Buyer should see their return requests', async () => {
-    await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     const res = await request(app)
       .get('/api/returns')
       .set('Authorization', `Bearer ${buyerToken}`);
@@ -154,10 +161,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.6 - Seller should approve a return request', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     const res = await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -166,10 +174,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.7 - Return details should show approved status and refund amount', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Item not as described', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Item not as described',
+      });
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -183,10 +192,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.8 - Buyer should confirm return shipped', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -200,10 +210,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.8a - prepaid return label tracking is propagated when buyer omits a number', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     const approved = await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -219,10 +230,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.9 - Seller should confirm return received and process refund', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Item not as described', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Item not as described',
+      });
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -246,10 +258,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.12 - concurrent receipt confirmations settle the refund exactly once', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
       .set('Authorization', `Bearer ${sellerToken}`);
@@ -303,10 +316,11 @@ describe('Returns & Refund Management', () => {
       shipping: { trackingNumber: 'TRK-RET-13' },
     });
 
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId: txn._id, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txn._id,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(201);
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
@@ -386,10 +400,11 @@ describe('Returns & Refund Management', () => {
       payout: { status: 'pending', transactionId: paymentIntentId },
     });
 
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId: returnedTxn._id, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: returnedTxn._id,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(201);
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
@@ -443,10 +458,11 @@ describe('Returns & Refund Management', () => {
       payout: { status: 'pending', transactionId: paymentIntentId },
       shipping: { trackingNumber: 'TRK-RET-15' },
     });
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId: claimTxn._id, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: claimTxn._id,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(201);
     await request(app)
       .put(`/api/returns/${created.body._id}/approve`)
@@ -490,10 +506,11 @@ describe('Returns & Refund Management', () => {
   });
 
   test('RET.11 - Seller can deny a return request', async () => {
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Changed mind', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Changed mind',
+      });
     const res = await request(app)
       .put(`/api/returns/${created.body._id}/deny`)
       .set('Authorization', `Bearer ${sellerToken}`)
@@ -513,10 +530,11 @@ describe('Returns & Refund Management', () => {
     expect(eligible.status).toBe(200);
     expect(eligible.body.eligible.some((row) => String(row.transactionId) === String(transactionId))).toBe(true);
 
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(201);
   });
 
@@ -530,10 +548,11 @@ describe('Returns & Refund Management', () => {
       },
     );
 
-    const created = await request(app)
-      .post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId, reason: 'Defective', images: ['https://example.com/photo.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(400);
     expect(created.body.message).toMatch(/return window closed/i);
     expect(await Return.findOne({ transaction: transactionId })).toBeNull();

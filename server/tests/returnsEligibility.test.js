@@ -10,6 +10,7 @@
  * returned.
  */
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -247,9 +248,9 @@ describe('returns eligibility — per item of a consolidated order', () => {
     const offered = await eligibleList();
     expect(rowFor(offered.body, txnA._id)).toBeTruthy();
 
-    const created = await request(app).post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId: txnA._id, reason: 'Item not as described', images: ['https://example.com/a.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+      token: buyerToken, transactionId: txnA._id, reason: 'Item not as described',
+    });
     expect(created.status).toBe(201);
     expect(String(created.body.seller)).toBe(String(sellerA._id));
     expect(created.body.returnShippingResponsibility).toBe('seller');

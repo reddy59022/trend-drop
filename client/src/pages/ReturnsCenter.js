@@ -3,9 +3,10 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { toast } from 'react-toastify';
-import { FaUndoAlt, FaCheckCircle, FaTimesCircle, FaTruck, FaInfoCircle, FaBoxOpen, FaDollarSign, FaChevronDown, FaChevronUp, FaTag, FaPaperclip } from 'react-icons/fa';
+import { FaUndoAlt, FaCheckCircle, FaTimesCircle, FaTruck, FaInfoCircle, FaBoxOpen, FaDollarSign, FaChevronDown, FaChevronUp, FaTag } from 'react-icons/fa';
 import { formatPrice, timeAgo } from '../utils/helpers';
 import { promptText } from '../services/native';
+import ReturnEvidenceCapture, { RETURN_EVIDENCE_SHOTS, evidenceFileName } from '../components/ReturnEvidenceCapture';
 
 const RETURN_REASONS = [
   'Item not as described',
@@ -17,7 +18,6 @@ const RETURN_REASONS = [
   'Other',
 ];
 
-const MAX_IMAGES = 5;
 
 const ReturnsCenter = () => {
   const { user } = useAuth();
@@ -31,7 +31,12 @@ const ReturnsCenter = () => {
   const [activeFilter, setActiveFilter] = useState('all');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
-  const [form, setForm] = useState({ transactionId: '', reason: '', description: '', images: [] });
+  const [form, setForm] = useState({ transactionId: '', reason: '', description: '' });
+  // Live-capture evidence: the session ticket from the server and the frames the
+  // app took itself. No file picker exists, so nothing saved can be attached.
+  const [photos, setPhotos] = useState([]);
+  const [ticket, setTicket] = useState(null);
+  const [ticketError, setTicketError] = useState('');
 
   useEffect(() => {
     if (!user) return;
@@ -47,6 +52,14 @@ const ReturnsCenter = () => {
     setForm((current) => ({ ...current, transactionId: requested }));
     setShowCreateForm(true);
   }, []);
+
+  // Opening the form (or switching item) opens a fresh capture session; the
+  // server only accepts frames taken while it is open.
+  useEffect(() => {
+    if (!showCreateForm) return;
+    openCaptureSession(form.transactionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCreateForm, form.transactionId]);
 
   const fetchData = async () => {
     try {
@@ -71,18 +84,25 @@ const ReturnsCenter = () => {
     setLoading(false);
   };
 
-  // ENTERPRISE STANDARD: buyer must attach 1-5 photos so the seller/support
-  // team can review the item before approving. Files are held locally for
-  // preview and uploaded together with the return request (one multipart call).
-  const handleImageAdd = (files) => {
-    const remaining = MAX_IMAGES - form.images.length;
-    if (remaining <= 0) { toast.error(`Maximum ${MAX_IMAGES} photos allowed`); return; }
-    const picked = Array.from(files || []).slice(0, remaining).filter((f) => f.type?.startsWith('image/'));
-    if (!picked.length) return;
-    setForm((f) => ({ ...f, images: [...f.images, ...picked].slice(0, MAX_IMAGES) }));
+  // A capture session is opened per chosen item and lasts a couple of minutes:
+  // the server only accepts photos taken while it is open.
+  const openCaptureSession = async (transactionId) => {
+    setTicket(null);
+    setTicketError('');
+    if (!/^[a-f0-9]{24}$/i.test(transactionId || '')) return;
+    try {
+      const res = await api.post('/returns/capture-ticket', { transactionId });
+      setTicket(res.data);
+    } catch (error) {
+      setTicket(null);
+      setTicketError(error.response?.data?.message || 'Could not start the photo session.');
+    }
   };
 
-  const removeImage = (idx) => setForm((f) => ({ ...f, images: f.images.filter((_, i) => i !== idx) }));
+  const chooseTransaction = (transactionId) => {
+    setForm((f) => ({ ...f, transactionId }));
+    setPhotos([]);
+  };
 
   const createReturn = async (e) => {
     e.preventDefault();
@@ -90,28 +110,43 @@ const ReturnsCenter = () => {
       toast.error('Please select a purchase and reason');
       return;
     }
-    if (form.images.length < 1) {
-      toast.error('Please attach at least 1 photo of the item (up to 5)');
+    if (!photos.length) {
+      toast.error('Please capture at least 1 photo of the item');
+      return;
+    }
+    if (!ticket || new Date(ticket.expiresAt).getTime() < Date.now()) {
+      toast.error('The photo session expired. Capture the item again.');
+      setPhotos([]);
+      openCaptureSession(form.transactionId);
       return;
     }
     try {
-      // Send multipart form data so image files upload in the same request.
       const fd = new FormData();
       fd.append('transactionId', form.transactionId);
       fd.append('reason', form.reason);
+      fd.append('captureTicket', ticket.ticketId);
       if (form.description) fd.append('description', form.description);
-      for (const img of form.images) {
-        fd.append("images", img);
-      }
+      fd.append('captures', JSON.stringify(photos.map((p) => ({ capturedAt: p.capturedAt, source: p.source }))));
+      photos.forEach((photo, i) => {
+        fd.append('images', photo.blob, evidenceFileName(i, photo.capturedAt));
+      });
       const res = await api.post('/returns', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
       toast.success('Return request submitted!');
       setShowCreateForm(false);
-      setForm({ transactionId: '', reason: '', description: '', images: [] });
+      setForm({ transactionId: '', reason: '', description: '' });
+      setPhotos([]);
+      setTicket(null);
       const updated = [res.data, ...returns];
       setReturns(updated);
       fetchData(); // refresh eligibility (item no longer returnable)
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to submit return request');
+      // An expired or already-spent session has to be replaced, not retried.
+      const code = error.response?.data?.code;
+      if (['CAPTURE_TICKET_EXPIRED', 'CAPTURE_TICKET_USED', 'PHOTO_NOT_LIVE'].includes(code)) {
+        setPhotos([]);
+        openCaptureSession(form.transactionId);
+      }
     }
   };
 
@@ -218,7 +253,7 @@ const ReturnsCenter = () => {
                   <button type="button" className="btn btn-sm btn-outline" onClick={fetchData}>Retry</button>
                 </div>
               )}
-              <select id="returns-center-select-purchase" className="form-input" value={form.transactionId} onChange={e => setForm({ ...form, transactionId: e.target.value })}>
+              <select id="returns-center-select-purchase" className="form-input" value={form.transactionId} onChange={e => chooseTransaction(e.target.value)}>
                 <option value="">Choose an item...</option>
                 {Object.entries(groupedEligible).map(([key, group]) => (
                   <optgroup key={key} label={group.label}>
@@ -291,32 +326,21 @@ const ReturnsCenter = () => {
               )}
             </div>
             <div style={{ marginBottom: 12 }}>
-              <label style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, display: 'block' }}>
-                Photos <span style={{ color: 'var(--td-error)' }}>*</span>
-                <span style={{ fontWeight: 400, fontSize: 12, color: 'var(--td-text-tertiary)', marginLeft: 6 }}>
-                  (1–{MAX_IMAGES} required — helps support review your request)
-                </span>
-              </label>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px', background: 'var(--td-bg-secondary, rgba(0,0,0,0.04))', borderRadius: 'var(--td-radius-sm)', cursor: form.images.length >= MAX_IMAGES  ? 'not-allowed' : 'pointer', opacity: form.images.length >= MAX_IMAGES ? 0.5 : 1 }}>
-                <FaPaperclip size={13} /> Add Photos
-                <input type="file" accept="image/*" multiple style={{ display: 'none' }}
-                  disabled={form.images.length >= MAX_IMAGES }
-                  onChange={(e) => { handleImageAdd(e.target.files); e.target.value = ''; }} />
-              </label>
-              {form.images.length > 0 && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                  {form.images.map((img, i) => (
-                    <div key={i} style={{ position: 'relative' }}>
-                      <img src={img instanceof File ? URL.createObjectURL(img) : img} alt={`Evidence ${i + 1}`} style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 'var(--td-radius-sm)', border: '1px solid var(--td-border, rgba(0,0,0,0.1))' }} />
-                      <button type="button" onClick={() => removeImage(i)} aria-label="Remove photo"
-                        style={{ position: 'absolute', top: -6, right: -6, width: 20, height: 20, borderRadius: '50%', border: 'none', background: 'var(--td-error)', color: '#fff', fontSize: 11, cursor: 'pointer', lineHeight: '20px' }}>×</button>
-                    </div>
-                  ))}
+              {ticketError && (
+                <div role="alert" style={{ fontSize: 12, color: 'var(--td-error)', marginBottom: 8 }}>
+                  <FaInfoCircle size={11} /> {ticketError}{' '}
+                  <button type="button" className="btn btn-sm btn-outline" onClick={() => openCaptureSession(form.transactionId)}>Retry</button>
                 </div>
               )}
-              {form.images.length === 0 && (
-                <div style={{ fontSize: 12, color: 'var(--td-warning)', marginTop: 4 }}>
-                  <FaInfoCircle size={11} /> At least 1 photo is required.
+              <ReturnEvidenceCapture
+                ticket={ticket}
+                photos={photos}
+                onChange={setPhotos}
+                disabled={!form.transactionId}
+              />
+              {form.transactionId && photos.length < RETURN_EVIDENCE_SHOTS.length && (
+                <div style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginTop: 6 }}>
+                  {RETURN_EVIDENCE_SHOTS.length - photos.length} more photo(s) recommended: the whole item, its label and the problem.
                 </div>
               )}
             </div>

@@ -69,7 +69,11 @@ const uploadListingImages = async (files) => {
   const cloudConfigured = process.env.CLOUDINARY_CLOUD_NAME
     && process.env.CLOUDINARY_API_KEY
     && process.env.CLOUDINARY_API_SECRET;
-  const useMock = process.env.NODE_ENV === 'test' || !cloudConfigured;
+  // Local and E2E environments carry the three variable names with placeholder
+  // values; calling Cloudinary with those fails, so treat them as unset.
+  const placeholderCreds = ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET']
+    .some((key) => /placeholder|changeme|your[-_ ]?key/i.test(process.env[key] || ''));
+  const useMock = process.env.NODE_ENV === 'test' || !cloudConfigured || placeholderCreds;
   if (useMock) {
     for (const file of files) {
       imageUrls.push(`test://listing-image/${Date.now()}-${file.originalname || 'image.png'}`);

@@ -10,7 +10,7 @@
  * scenario runs against the in-memory harness only.
  */
 const { test } = require('@playwright/test');
-const { makeApi, RUN_ID, IS_PROD, expect, deliverShipment } = require('./helpers');
+const { makeApi, RUN_ID, IS_PROD, requestReturnWithEvidence, expect, deliverShipment } = require('./helpers');
 
 const SHIPPING = {
   fullName: 'Jordan Patel', street1: '9 Multivendor Ave', city: 'Los Angeles',
@@ -187,9 +187,8 @@ describe50('50 · Multi-seller returns (per item, label, who pays, refund)', () 
   });
 
   test('S50.4 the other seller cannot decide this item\'s return', async () => {
-    const created = await api.req('post', '/api/returns', {
-      token: buyerToken,
-      body: { transactionId: txnA, reason: 'Item not as described', images: ['https://example.com/a.jpg'] },
+    const created = await requestReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnA, reason: 'Item not as described',
     });
     expect(created.status).toBe(201);
     returnA = created.data._id;
@@ -251,9 +250,8 @@ describe50('50 · Multi-seller returns (per item, label, who pays, refund)', () 
   });
 
   test('S50.7 buyer remorse refunds the item price minus the buyer-paid label', async () => {
-    const created = await api.req('post', '/api/returns', {
-      token: buyerToken,
-      body: { transactionId: txnB, reason: 'Changed mind', images: ['https://example.com/b.jpg'] },
+    const created = await requestReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnB, reason: 'Changed mind',
     });
     expect(created.status, `return creation answered ${JSON.stringify(created.data)}`).toBe(201);
     returnB = created.data._id;

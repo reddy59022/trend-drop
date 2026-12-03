@@ -64,7 +64,29 @@ describe('ReturnsCenter', () => {
     expect(screen.getByText(/Select Purchase/i)).toBeInTheDocument();
   });
 
-  test('requires at least 1 photo before submitting', async () => {
+  test('offers live camera capture and never a saved-image attach input', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') return Promise.resolve({ data: [] });
+      if (url === '/returns/eligible') {
+        return Promise.resolve({
+          data: {
+            eligible: [{ transactionId: 'txn1', title: 'Cool Shirt', price: 50, currency: 'USD', daysRemaining: 2 }],
+            ineligible: [], returnWindowDays: 3,
+          },
+        });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    renderPage(<ReturnsCenter />);
+    fireEvent.click(await screen.findByRole('button', { name: /New Return Request/i }));
+    expect(await screen.findByTestId('return-evidence-capture')).toBeInTheDocument();
+    // The only file input left is the phone camera one, which opens the camera.
+    const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+    inputs.forEach((input) => expect(input.getAttribute('capture')).toBe('environment'));
+    expect(document.querySelector('input[type="file"][multiple]')).toBeNull();
+  });
+
+  test('requires a live photo before submitting', async () => {
     api.get.mockImplementation((url) => {
       if (url === '/returns') return Promise.resolve({ data: [] });
       if (url === '/returns/eligible') {
@@ -86,8 +108,9 @@ describe('ReturnsCenter', () => {
     fireEvent.change(comboboxes[0], { target: { value: 'txn1' } });
     fireEvent.change(comboboxes[1], { target: { value: 'Item not as described' } });
     fireEvent.click(screen.getByRole('button', { name: /Submit Return Request/i }));
-    await waitFor(() => expect(api.post).not.toHaveBeenCalled());
-    expect(screen.getByText(/at least 1 photo/i)).toBeInTheDocument();
+    await waitFor(() => expect(api.post).not.toHaveBeenCalledWith('/returns', expect.anything(), expect.anything()));
+    expect(screen.getByTestId('return-evidence-capture')).toHaveTextContent('0/3 captured');
+    expect(screen.getByText(/photo\(s\) recommended/i)).toBeInTheDocument();
   });
 });
 
@@ -225,5 +248,57 @@ describe('ReturnsCenter - multi-seller picker', () => {
     } finally {
       window.history.pushState({}, '', '/');
     }
+  });
+});
+
+describe('ReturnsCenter - live capture session', () => {
+  const eligiblePayload = {
+    eligible: [{
+      transactionId: 'a1b2c3d4e5f6a7b8c9d0e1f2', title: 'Leather Jacket', seller: 'Seller A',
+      price: 40, totalPaid: 48.04, currency: 'USD', daysRemaining: 2,
+      returnWindowEnds: '2026-12-04T10:00:00.000Z', code: 'eligible',
+    }],
+    ineligible: [], returnWindowDays: 3,
+  };
+
+  beforeEach(() => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') return Promise.resolve({ data: [] });
+      if (url === '/returns/eligible') return Promise.resolve({ data: eligiblePayload });
+      return Promise.resolve({ data: {} });
+    });
+    api.post.mockImplementation((url) => {
+      if (url === '/returns/capture-ticket') {
+        return Promise.resolve({
+          data: {
+            ticketId: 'ticket-1', nonce: 'abcdef0123456789abcdef0123456789',
+            expiresAt: new Date(Date.now() + 90_000).toISOString(), windowSeconds: 120,
+          },
+        });
+      }
+      return Promise.resolve({ data: { _id: 'ret-new' } });
+    });
+  });
+
+  test('opens a capture session when an item is chosen', async () => {
+    renderPage(<ReturnsCenter />);
+    fireEvent.click(await screen.findByRole('button', { name: /New Return Request/i }));
+    const combobox = screen.getAllByRole('combobox')[0];
+    fireEvent.change(combobox, { target: { value: 'a1b2c3d4e5f6a7b8c9d0e1f2' } });
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/returns/capture-ticket',
+      { transactionId: 'a1b2c3d4e5f6a7b8c9d0e1f2' },
+    ));
+    expect(await screen.findByRole('button', { name: /Open camera/i })).toBeEnabled();
+  });
+
+  test('the submit button cannot send a return without captured photos', async () => {
+    renderPage(<ReturnsCenter />);
+    fireEvent.click(await screen.findByRole('button', { name: /New Return Request/i }));
+    const comboboxes = screen.getAllByRole('combobox');
+    fireEvent.change(comboboxes[0], { target: { value: 'a1b2c3d4e5f6a7b8c9d0e1f2' } });
+    fireEvent.change(comboboxes[1], { target: { value: 'Defective' } });
+    fireEvent.click(screen.getByRole('button', { name: /Submit Return Request/i }));
+    await waitFor(() => expect(api.post).not.toHaveBeenCalledWith('/returns', expect.anything(), expect.anything()));
   });
 });

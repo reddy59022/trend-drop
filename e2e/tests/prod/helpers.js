@@ -77,6 +77,76 @@ const isMemory = () => !IS_PROD;
  * Lightweight API "user" with JWT login + JSON helpers.
  * Caches tokens across spec files AND runs (JWTs last 30 days).
  */
+/**
+ * Return evidence is captured live, so a real request first opens a capture
+ * session and uploads the frames as multipart with their capture times.
+ * Tests that create returns must go through this, exactly like the app does.
+ */
+const evidenceFile = (transactionId, index) => ({
+  name: `return-evidence-${index + 1}.jpg`,
+  mimeType: 'image/jpeg',
+  buffer: Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+    Buffer.from(`${transactionId}-${index}-${Date.now()}-${Math.random()}`.padEnd(64, '.')),
+  ]),
+});
+
+async function requestReturnWithEvidence(api, {
+  token, transactionId, reason, description, photos = 3,
+}) {
+  let captureTicket;
+  let files = [];
+  let captures = [];
+  if (photos > 0) {
+    const ticket = await api.req('post', '/api/returns/capture-ticket', {
+      token, body: { transactionId },
+    });
+    expect(ticket.status, `capture ticket: ${JSON.stringify(ticket.data)}`).toBe(201);
+    captureTicket = ticket.data.ticketId;
+    files = Array.from({ length: photos }, (_, i) => evidenceFile(transactionId, i));
+    captures = files.map(() => ({ capturedAt: new Date().toISOString(), source: 'camera' }));
+  }
+
+  // Build the multipart body ourselves: Playwright's `multipart` option sends
+  // array values as text fields, and the server only accepts real file parts.
+  const boundary = `----trenddrop${Date.now()}${Math.floor(Math.random() * 1e6)}`;
+  const fields = {
+    transactionId: String(transactionId),
+    reason: String(reason),
+    ...(description ? { description: String(description) } : {}),
+    ...(captureTicket ? { captureTicket } : {}),
+    ...(captures.length ? { captures: JSON.stringify(captures) } : {}),
+  };
+  const chunks = [];
+  Object.entries(fields).forEach(([name, value]) => {
+    chunks.push(Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+    ));
+  });
+  files.forEach((file) => {
+    chunks.push(Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="images"; filename="${file.name}"\r\nContent-Type: ${file.mimeType}\r\n\r\n`,
+    ));
+    chunks.push(file.buffer);
+    chunks.push(Buffer.from('\r\n'));
+  });
+  chunks.push(Buffer.from(`--${boundary}--\r\n`));
+
+  const res = await api.ctx.fetch('/api/returns', {
+    method: 'post',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+    },
+    data: Buffer.concat(chunks),
+    failOnStatusCode: false,
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+  return { status: res.status(), data };
+}
+
 async function makeApi() {
   const ctx = await request.newContext({ baseURL: BASE_URL, timeout: 30_000 });
   const tokens = {};
@@ -185,5 +255,6 @@ const BOOST_FEE_PERCENT = 5;
 
 module.exports = {
   makeApi, loadState, saveState, ACCOUNTS, BASE_URL, RUN_ID, cents, expect,
-  isMemory, BOOST_FEE_PERCENT, IS_PROD, deliverShipment,
+  isMemory, BOOST_FEE_PERCENT, IS_PROD, deliverShipment, requestReturnWithEvidence,
+  evidenceFile,
 };
