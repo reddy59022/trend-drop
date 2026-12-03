@@ -500,6 +500,101 @@ describe('Enterprise Order Model & API', () => {
     expect(buyerView.body.order.totalAmount).toBe(126);
   });
 
+  test('ORD.14 - Three-seller allocation conserves the buyer total to the cent', async () => {
+    // Awkward amounts: the protection fee does not divide by subtotal share, so
+    // rounding each seller's share on its own loses a cent. A seller price
+    // summary must never lose (or invent) money relative to the buyer's total.
+    const sellerC = await User.create({
+      name: 'Seller C',
+      email: `ord_c_${Date.now()}@test.com`,
+      password: 'password123',
+      emailVerified: true,
+      authProvider: 'email',
+      country: 'US',
+      currency: 'USD',
+    });
+    const listingC1 = await Listing.create({
+      seller: sellerC._id,
+      title: 'C Scarf',
+      description: 'Test listing C1',
+      price: 19.99,
+      category: 'Men',
+      condition: 'Good',
+      available: true,
+      sold: false,
+      status: 'active',
+    });
+    const txnC1 = await Transaction.create({
+      listing: listingC1._id,
+      buyer: buyer._id,
+      seller: sellerC._id,
+      itemPrice: 19.99,
+      currency: 'USD',
+      paymentBreakdown: { subtotal: 19.99, shippingCost: 4.95, buyerProtectionFee: 1, totalPaid: 25.94, platformFee: 1.6, sellerEarnings: 18.39 },
+      status: 'processing',
+      payout: { status: 'pending', transactionId: 'pi_three_sellers' },
+    });
+
+    await Listing.findByIdAndUpdate(listingA1._id, { price: 12.99 });
+    await Listing.findByIdAndUpdate(listingB1._id, { price: 7.01 });
+    await Transaction.findByIdAndUpdate(txnA1._id, { itemPrice: 12.99, 'paymentBreakdown.subtotal': 12.99 });
+    await Transaction.findByIdAndUpdate(txnB1._id, { itemPrice: 7.01, 'paymentBreakdown.subtotal': 7.01 });
+
+    const order = await Order.create({
+      buyer: buyer._id,
+      currency: 'USD',
+      items: [
+        { listing: listingA1._id, transaction: txnA1._id, seller: sellerA._id, title: 'A Shirt', price: 12.99, quantity: 1, currency: 'USD', image: '' },
+        { listing: listingB1._id, transaction: txnB1._id, seller: sellerB._id, title: 'B Sneakers', price: 7.01, quantity: 1, currency: 'USD', image: '' },
+        { listing: listingC1._id, transaction: txnC1._id, seller: sellerC._id, title: 'C Scarf', price: 19.99, quantity: 1, currency: 'USD', image: '' },
+      ],
+      shipments: [
+        { seller: sellerA._id, items: [txnA1._id], shippingCost: 4.95, currency: 'USD', labelStatus: 'created', status: 'pending' },
+        { seller: sellerB._id, items: [txnB1._id], shippingCost: 4.95, currency: 'USD', labelStatus: 'created', status: 'pending' },
+        { seller: sellerC._id, items: [txnC1._id], shippingCost: 4.95, currency: 'USD', labelStatus: 'created', status: 'pending' },
+      ],
+      totals: { subtotal: 39.99, shipping: 14.85, protectionFees: 2.99, discounts: 1.99, total: 55.84 },
+      payment: { paymentIntentId: 'pi_three_sellers', status: 'captured', currency: 'USD', totalHeld: 55.84 },
+      sellers: [sellerA._id, sellerB._id, sellerC._id],
+    });
+
+    const sellerCToken = jwt.sign({ id: sellerC._id }, secret, { expiresIn: '1h' });
+    const views = [];
+    for (const token of [sellerAToken, sellerBToken, sellerCToken]) {
+      const res = await request(app)
+        .get(`/api/orders/${order._id}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.order.items).toHaveLength(1);
+      const t = res.body.order.totals;
+      // Each seller's own total is internally consistent...
+      expect(Math.round((t.subtotal + t.shipping + t.protectionFees - t.discounts) * 100) / 100).toBe(t.total);
+      expect(res.body.order.totalAmount).toBe(t.total);
+      views.push(t);
+    }
+
+    const cents = (n) => Math.round(n * 100);
+    const sum = (key) => views.reduce((acc, t) => acc + cents(t[key]), 0);
+
+    // ...and the three seller summaries add up to exactly what the buyer paid.
+    expect(sum('subtotal')).toBe(3999);
+    expect(sum('shipping')).toBe(1485);
+    expect(sum('protectionFees')).toBe(299);
+    expect(sum('discounts')).toBe(199);
+    expect(sum('total')).toBe(5584);
+
+    const buyerView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerView.body.order.totals.total).toBe(55.84);
+    expect(sum('total')).toBe(cents(buyerView.body.order.totals.total));
+
+    // The seller whose line is the largest carries the odd cent.
+    const bySubtotal = [...views].sort((a, b) => b.subtotal - a.subtotal);
+    expect(bySubtotal[0].subtotal).toBe(19.99);
+    expect(bySubtotal.find((t) => t.subtotal === 19.99).protectionFees).toBe(1.5);
+  });
+
   test('ORD.10 - Malformed transaction IDs return 400 from lifecycle endpoints', async () => {
     const res = await request(app)
       .get('/api/orders/not-a-mongo-id/status')

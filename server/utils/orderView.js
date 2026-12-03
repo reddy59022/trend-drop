@@ -61,6 +61,46 @@ function scopeOrderShipmentsForViewer(order, role, userId) {
   return shipments.filter((shipment) => ownerIdOf(shipment && shipment.seller) === viewerId);
 }
 
+const centsOf = (value) => Math.round((Number(value) || 0) * 100);
+
+/**
+ * Split `totalCents` across `weights` into whole cents that add up to exactly
+ * `totalCents` (largest-remainder method).
+ *
+ * Independent per-seller rounding does not conserve money: three equal shares
+ * of a $1.00 fee each round to $0.33 and the seller summaries end up a cent
+ * short of what the buyer paid. Flooring every share and handing the leftover
+ * cents to the largest fractional remainders fixes both directions, and is
+ * deterministic, so every viewer sees the same split for the same order.
+ */
+function allocateCents(totalCents, weights) {
+  const total = Math.round(Number(totalCents) || 0);
+  const count = weights.length;
+  if (count === 0) return [];
+
+  const sumWeights = weights.reduce((sum, weight) => sum + weight, 0);
+  if (sumWeights <= 0) {
+    // Nothing to weight by (e.g. all-free items): spread evenly, leftover
+    // cents going to the first buckets in order.
+    const base = Math.floor(total / count);
+    const parts = weights.map(() => base);
+    let remainder = total - base * count;
+    for (let i = 0; remainder > 0; i = (i + 1) % count, remainder -= 1) parts[i] += 1;
+    return parts;
+  }
+
+  const exact = weights.map((weight) => (total * weight) / sumWeights);
+  const parts = exact.map((value) => Math.floor(value));
+  let remainder = total - parts.reduce((sum, value) => sum + value, 0);
+  const byRemainder = exact
+    .map((value, index) => ({ index, fraction: value - Math.floor(value), weight: weights[index] }))
+    .sort((a, b) => (b.fraction - a.fraction) || (b.weight - a.weight) || (a.index - b.index));
+  for (let i = 0; remainder > 0; i = (i + 1) % byRemainder.length, remainder -= 1) {
+    parts[byRemainder[i].index] += 1;
+  }
+  return parts;
+}
+
 /**
  * Price summary the viewer is allowed to receive.
  *
@@ -70,40 +110,57 @@ function scopeOrderShipmentsForViewer(order, role, userId) {
  * under the buyer's $126 "Total Paid". For a seller the summary is therefore
  * rebuilt from what they actually sold:
  *
- *   subtotal  → their own item lines (price × quantity), the same rows the page lists
- *   shipping  → the shipping buyer paid on their own parcel(s)
- *   protection / discounts → the order's amounts allocated by subtotal share
+ *   subtotal  → the order subtotal allocated across the item lines
+ *   shipping  → the order shipping allocated across the parcels
+ *   protection / discounts → the order's amounts allocated across the item lines
  *   total     → subtotal + shipping + protection − discounts
  *
- * Allocation by subtotal share keeps the seller summaries adding up to exactly
- * what the buyer paid, and the buyer's own totals are returned untouched.
+ * Every amount is allocated in whole cents with `allocateCents`, so the seller
+ * summaries add up to exactly what the buyer paid however odd the amounts are.
+ * The buyer's own totals are returned untouched.
  */
 function scopeOrderTotalsForViewer(order, role, userId) {
   const totals = (order && order.totals) || {};
   if (role !== 'seller') return totals;
 
   const viewerId = String(userId || '');
-  const ownItems = scopeOrderItemsForViewer(order, role, viewerId);
-  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-  const lineTotal = (item) => round2((Number(item && item.price) || 0) * (Number(item && item.quantity) || 1));
+  const items = (order && order.items) || [];
+  const shipments = (order && order.shipments) || [];
 
-  const ownSubtotal = round2(ownItems.reduce((sum, item) => sum + lineTotal(item), 0));
-  const orderSubtotal = round2(((order && order.items) || []).reduce((sum, item) => sum + lineTotal(item), 0));
-  const share = orderSubtotal > 0 ? ownSubtotal / orderSubtotal : 0;
+  // Line-based amounts follow the item lines; an order with no lines left
+  // (all refunded) falls back to the parcels so the money still lands.
+  const lineBuckets = items.length ? items : shipments;
+  const lineWeights = lineBuckets.map((entity) => (items.length
+    ? centsOf((Number(entity.price) || 0) * (Number(entity.quantity) || 1))
+    : centsOf(entity && entity.shippingCost)));
+  const lineOwners = lineBuckets.map((entity) => ownerIdOf(entity && entity.seller));
+  const parcelWeights = shipments.map((shipment) => centsOf(shipment && shipment.shippingCost));
+  const parcelOwners = shipments.map((shipment) => ownerIdOf(shipment && shipment.seller));
 
-  const ownShipping = round2(scopeOrderShipmentsForViewer(order, role, viewerId)
-    .reduce((sum, shipment) => sum + (Number(shipment && shipment.shippingCost) || 0), 0));
+  // Legacy orders may carry no totals: derive the base from the rows instead.
+  const declared = (key, fallback) => (typeof totals[key] === 'number' ? centsOf(totals[key]) : fallback);
+  const sumOf = (values) => values.reduce((sum, value) => sum + value, 0);
 
-  const protectionFees = round2((Number(totals.protectionFees) || 0) * share);
-  const discounts = round2((Number(totals.discounts) || 0) * share);
+  const subtotalParts = allocateCents(declared('subtotal', sumOf(lineWeights)), lineWeights);
+  const protectionParts = allocateCents(declared('protectionFees', 0), lineWeights);
+  const discountParts = allocateCents(declared('discounts', 0), lineWeights);
+  const shippingParts = allocateCents(declared('shipping', sumOf(parcelWeights)), parcelWeights);
+
+  const forViewer = (parts, owners) => parts
+    .reduce((sum, share, index) => (owners[index] === viewerId ? sum + share : sum), 0);
+
+  const subtotal = forViewer(subtotalParts, lineOwners);
+  const shipping = forViewer(shippingParts, parcelOwners);
+  const protectionFees = forViewer(protectionParts, lineOwners);
+  const discounts = forViewer(discountParts, lineOwners);
 
   return {
     ...totals,
-    subtotal: ownSubtotal,
-    shipping: ownShipping,
-    protectionFees,
-    discounts,
-    total: round2(ownSubtotal + ownShipping + protectionFees - discounts),
+    subtotal: subtotal / 100,
+    shipping: shipping / 100,
+    protectionFees: protectionFees / 100,
+    discounts: discounts / 100,
+    total: (subtotal + shipping + protectionFees - discounts) / 100,
   };
 }
 
