@@ -271,85 +271,181 @@ const expectNoSellerBData = (body, label) => {
 };
 
 /**
- * SELLER PAYLOAD CONTRACT
+ * SELLER PAYLOAD CONTRACT (path-based)
  *
  * The isolation tests above prove today's fields are scoped. This guard keeps
- * it true as the API grows: a seller-facing order payload may only contain the
- * fields listed here. Adding a field to the Order, User, Payment, Totals,
- * item, listing, shipment or Transaction schema therefore FAILS this test until
- * the new field is consciously reviewed and allowlisted — so a future
- * cross-seller field cannot quietly ride along in every seller's payload.
+ * it true as the API grows: every object a seller receives is described here,
+ * field by field, all the way down. A field added anywhere — including inside
+ * paymentBreakdown, shipping, payout, returnDetails, escrow, the addresses or a
+ * tracking event — FAILS this test until it is consciously reviewed and added
+ * to the spec, so a future cross-seller field cannot quietly ride along.
  *
- * `cancellation`, `confirmation`, `buyer.email`, `buyer.avatar` and
- * `shippingAddress.phone` are deliberately absent: they are buyer-only and are
- * stripped for sellers.
+ * The walker is exhaustive: an object it has no spec for is reported too, so a
+ * brand-new nested object cannot slip through unaudited either.
+ *
+ * `cancellation`, `confirmation`, `buyer.email`, `buyer.avatar`,
+ * `shippingAddress.phone` (order, transaction and every tracking address) and
+ * `paymentIntentId` (order payment and transaction paymentBreakdown) are
+ * deliberately absent: they are buyer-only and are stripped for sellers.
  */
-const SELLER_ORDER_FIELDS = {
-  order: [
+const ADDRESS_WITHOUT_PHONE = ['fullName', 'street1', 'street2', 'city', 'state', 'postalCode', 'country'];
+const ADDRESS_WITH_PHONE = [...ADDRESS_WITHOUT_PHONE, 'phone'];
+const TRACKING_EVENT = ['_id', 'status', 'label', 'description', 'timestamp', 'location'];
+
+// spec node: { fields, children } — `children` describes every nested object.
+const fields = (list, children = {}) => ({ fields: list, children });
+const collection = (spec) => ({ ...spec, array: true });
+
+const SELLER_ORDER_SPEC = fields(
+  [
     '_id', 'id', 'orderNumber', 'auction', 'buyer', 'sellers', 'currency',
     'items', 'shipments', 'totals', 'payment', 'status', 'shippingAddress',
     'createdAt', 'updatedAt', '__v', 'totalAmount', 'role', 'allowedActions',
   ],
-  buyer: ['_id', 'id', 'name'],
-  shippingAddress: ['fullName', 'street1', 'street2', 'city', 'state', 'postalCode', 'country'],
-  payment: ['status', 'currency', 'totalHeld'],
-  totals: ['subtotal', 'shipping', 'protectionFees', 'discounts', 'total'],
-  seller: ['_id', 'id', 'name', 'avatar'],
-  item: [
-    '_id', 'listing', 'transaction', 'seller', 'title', 'price',
-    'quantity', 'currency', 'image', 'condition', 'size', 'brand',
-  ],
-  itemListing: ['_id', 'title', 'images', 'price', 'currency', 'brand', 'condition', 'size'],
-  shipment: [
-    '_id', 'seller', 'items', 'shipFromCountry', 'shippingCost',
-    'quotedShippingCost', 'labelCost', 'postageVariance', 'currency',
-    'labelStatus', 'status', 'trackingNumber', 'carrier', 'trackingUrl',
-    'shippedAt', 'deliveredAt', 'labelUrl', 'returnStatus', 'returnTrackingStatus',
-    'returnTrackingNumber', 'returnCarrier', 'returnTrackingUrl',
-    'returnRequestedAt', 'returnShippedAt', 'returnDeliveredAt', 'returnTrackingHistory',
-  ],
-  transaction: [
-    '_id', 'auction', 'autoTracking', 'buyer', 'buyerConfirmed', 'cancellation',
-    'completionClaimedAt', 'completionProcessing', 'createdAt', 'currency',
-    'dispute', 'disputeInfo', 'escrow', 'fraudFlag', 'isNegotiated', 'itemPrice',
-    'listing', 'negotiatedPrice', 'offer', 'paymentBreakdown', 'payout', 'promoId',
-    'quantity', 'refundClaimedAt', 'refundProcessing', 'returnClaimedAt',
-    'returnDetails', 'returnProcessing', 'seller', 'sellerAddress', 'settlementAudit',
-    'settlementHold', 'shipping', 'shippingAddress', 'status',
-    'stripePaymentIntentId', 'updatedAt', 'vendorSplits', '__v', 'viewerRole',
-    'sellerBreakdown',
-  ],
-  transactionShippingAddress: ['fullName', 'street1', 'street2', 'city', 'state', 'postalCode', 'country'],
-};
+  {
+    buyer: fields(['_id', 'id', 'name']),
+    shippingAddress: fields(ADDRESS_WITHOUT_PHONE),
+    payment: fields(['status', 'currency', 'totalHeld']),
+    totals: fields(['subtotal', 'shipping', 'protectionFees', 'discounts', 'total']),
+    sellers: collection(fields(['_id', 'id', 'name', 'avatar'])),
+    items: collection(fields(
+      [
+        '_id', 'listing', 'transaction', 'seller', 'title', 'price',
+        'quantity', 'currency', 'image', 'condition', 'size', 'brand',
+      ],
+      {
+        listing: fields(['_id', 'title', 'images', 'price', 'currency', 'brand', 'condition', 'size']),
+        transaction: fields(
+          [
+            '_id', 'auction', 'autoTracking', 'buyer', 'buyerConfirmed', 'cancellation',
+            'completionClaimedAt', 'completionProcessing', 'createdAt', 'currency',
+            'dispute', 'disputeInfo', 'escrow', 'fraudFlag', 'isNegotiated', 'itemPrice',
+            'listing', 'negotiatedPrice', 'offer', 'paymentBreakdown', 'payout', 'promoId',
+            'quantity', 'refundClaimedAt', 'refundProcessing', 'returnClaimedAt',
+            'returnDetails', 'returnProcessing', 'seller', 'sellerAddress', 'settlementAudit',
+            'settlementHold', 'shipping', 'shippingAddress', 'status',
+            'stripePaymentIntentId', 'updatedAt', 'vendorSplits', '__v', 'viewerRole',
+            'sellerBreakdown',
+          ],
+          {
+            autoTracking: fields(['attempts', 'enabled', 'lastChecked', 'nextCheck']),
+            buyerConfirmed: fields(['confirmedAt', 'received']),
+            fraudFlag: fields(['flagged', 'flaggedAt', 'flaggedBy', 'notes', 'reason']),
+            sellerBreakdown: fields([
+              'currency', 'itemPrice', 'platformFee', 'platformFeePercent', 'boostFee',
+              'boostTier', 'boostTierLabel', 'shippingPayout', 'sellerPostageSubsidy',
+              'shippingIncludedInEarnings', 'sellerEarnings', 'expectedEarnings',
+              'residual', 'reconciled',
+            ]),
+            paymentBreakdown: fields([
+              'accountCredit', 'accountCreditRestoredAt', 'accountCreditRestoredReason',
+              'boostFee', 'boostTier', 'bundleDiscount', 'buyerProtectionFee',
+              'buyerProtectionPercent', 'cashPaid', 'discountAmount', 'discountCurrency',
+              'labelCost', 'originalSubtotal', 'platformFee', 'platformFeePercent',
+              'postageVariance', 'promoCode', 'promoDiscount', 'sellerCredit',
+              'sellerEarnings', 'sellerPostageSubsidy', 'shippingCost', 'shippingPayout',
+              'shippingQuoteAmount', 'shippingQuoteCarrier', 'shippingQuoteService',
+              'shippingQuoteSource', 'subtotal', 'tax', 'totalPaid',
+            ]),
+            shipping: fields(
+              [
+                'actualDelivery', 'carrier', 'estimatedDelivery', 'labelCost',
+                'labelCreated', 'labelCreatedDate', 'labelRefundPending',
+                'labelRefundRequestedAt', 'labelRefundStatus', 'labelRefunded', 'labelUrl',
+                'provider', 'rateId', 'service', 'shipmentId', 'trackerId',
+                'trackingHistory', 'trackingNumber', 'trackingUrl', 'voided', 'voidedAt',
+                'voidedBy', 'weight',
+              ],
+              { trackingHistory: collection(fields(TRACKING_EVENT)) },
+            ),
+            payout: fields(['method', 'processedAt', 'status', 'transactionId']),
+            returnDetails: fields(
+              [
+                'acceptedAt', 'approvedAt', 'autoExpired', 'autoExpiredAt',
+                'autoRefundReason', 'autoRefunded', 'autoRefundedAt', 'autoRejected',
+                'autoRejectedAt', 'buyerPackingProof', 'buyerShippedAt', 'condition',
+                'deadline', 'deliveredAt', 'description', 'inspectionNotes', 'reason',
+                'receivedAt', 'refundAmount', 'rejectionReason', 'requestedAt', 'returnId',
+                'returnShipDeadline', 'sellerInspectionProof', 'shippedAt', 'trackerId',
+                'trackingHistory', 'trackingNumber', 'trackingStatus',
+              ],
+              { trackingHistory: collection(fields(TRACKING_EVENT)) },
+            ),
+            dispute: fields([
+              'evidence', 'filedAt', 'filedBy', 'reason', 'resolution', 'resolvedAt',
+              'responseDeadline',
+            ]),
+            disputeInfo: fields(
+              [
+                'closedAt', 'evidenceDueBy', 'feeAmount', 'feeCurrency', 'lostSettlement',
+                'openedAt', 'reason', 'status', 'stripeDisputeId', 'wasReleased',
+              ],
+              { lostSettlement: fields(['earnings', 'refundAmount', 'released']) },
+            ),
+            settlementHold: fields(['reason', 'releaseAfter', 'releasedAt']),
+            settlementAudit: fields(['blockers', 'earnings', 'evidence', 'reconciledAt', 'verdict']),
+            escrow: fields(
+              [
+                'amount', 'dispute', 'initiatedAt', 'releaseConditions', 'releasedAt',
+                'resolution', 'resolvedAt', 'resolvedBy', 'status',
+              ],
+              {
+                dispute: fields(['disputedAt', 'disputedBy', 'evidence', 'reason']),
+                releaseConditions: fields(['buyerConfirmed', 'inspectionPeriodDays', 'sellerConfirmed']),
+              },
+            ),
+            shippingAddress: fields(ADDRESS_WITHOUT_PHONE),
+            sellerAddress: fields(ADDRESS_WITH_PHONE),
+            vendorSplits: collection(fields(['_id', 'seller', 'amount', 'commissionPercent', 'isPrimary'])),
+          },
+        ),
+      },
+    )),
+    shipments: collection(fields(
+      [
+        '_id', 'seller', 'items', 'shipFromCountry', 'shippingCost',
+        'quotedShippingCost', 'labelCost', 'postageVariance', 'currency',
+        'labelStatus', 'status', 'trackingNumber', 'carrier', 'trackingUrl',
+        'shippedAt', 'deliveredAt', 'labelUrl', 'returnStatus', 'returnTrackingStatus',
+        'returnTrackingNumber', 'returnCarrier', 'returnTrackingUrl',
+        'returnRequestedAt', 'returnShippedAt', 'returnDeliveredAt', 'returnTrackingHistory',
+      ],
+      { returnTrackingHistory: collection(fields(TRACKING_EVENT)) },
+    )),
+  },
+);
 
-// Keys present in a payload but not allowlisted, as readable "level: key" lines.
-const unlistedKeys = (order) => {
+const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Every path in the payload that the seller contract does not describe:
+ * a field outside the spec, or an object/array-of-objects with no spec at all.
+ */
+const unlistedPayloadPaths = (order) => {
   const found = [];
-  const check = (level, obj, allowed) => {
-    if (!obj || typeof obj !== 'object') return;
-    for (const key of Object.keys(obj)) {
-      if (!allowed.includes(key)) found.push(`${level}.${key}`);
+  const walk = (node, spec, path) => {
+    if (node === null || node === undefined) return;
+    if (Array.isArray(node)) {
+      if (!spec || !spec.array) {
+        if (node.some(isPlainObject)) found.push(`${path}[]`);
+        return;
+      }
+      node.forEach((entry) => walk(entry, spec, `${path}[]`));
+      return;
+    }
+    if (!isPlainObject(node)) return;
+    if (!spec) {
+      found.push(path);
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      const child = spec.children && spec.children[key];
+      if (!spec.fields.includes(key)) found.push(`${path}.${key}`);
+      walk(value, child, `${path}.${key}`);
     }
   };
-
-  check('order', order, SELLER_ORDER_FIELDS.order);
-  check('order.buyer', order.buyer, SELLER_ORDER_FIELDS.buyer);
-  check('order.shippingAddress', order.shippingAddress, SELLER_ORDER_FIELDS.shippingAddress);
-  check('order.payment', order.payment, SELLER_ORDER_FIELDS.payment);
-  check('order.totals', order.totals, SELLER_ORDER_FIELDS.totals);
-  (order.sellers || []).forEach((seller) => check('order.sellers[]', seller, SELLER_ORDER_FIELDS.seller));
-  (order.items || []).forEach((item) => {
-    check('order.items[]', item, SELLER_ORDER_FIELDS.item);
-    check('order.items[].listing', item.listing, SELLER_ORDER_FIELDS.itemListing);
-    check('order.items[].transaction', item.transaction, SELLER_ORDER_FIELDS.transaction);
-    check(
-      'order.items[].transaction.shippingAddress',
-      item.transaction && item.transaction.shippingAddress,
-      SELLER_ORDER_FIELDS.transactionShippingAddress,
-    );
-  });
-  (order.shipments || []).forEach((shipment) => check('order.shipments[]', shipment, SELLER_ORDER_FIELDS.shipment));
-  return found;
+  walk(order, SELLER_ORDER_SPEC, 'order');
+  return [...new Set(found)].sort();
 };
 
 describe('Seller isolation across every seller-reachable surface', () => {
@@ -653,28 +749,43 @@ describe('Seller isolation across every seller-reachable surface', () => {
 
     const detail = await asSellerA(`/api/orders/${order._id}`);
     expect(detail.status).toBe(200);
-    expect(unlistedKeys(detail.body.order)).toEqual([]);
+    expect(unlistedPayloadPaths(detail.body.order)).toEqual([]);
 
     const list = await asSellerA('/api/orders');
     const listed = list.body.orders.find((o2) => String(o2._id) === String(order._id));
-    expect(unlistedKeys(listed)).toEqual([]);
+    expect(unlistedPayloadPaths(listed)).toEqual([]);
 
-    // The guard has teeth: a field that is not allowlisted is reported, which
-    // is what makes a future cross-seller field fail this suite.
+    // The guard has teeth at every depth: a field that is not described is
+    // reported with its full path, which is what makes a future cross-seller
+    // field fail this suite — including one nested inside a money envelope.
     const grown = JSON.parse(JSON.stringify(detail.body.order));
     grown.buyer.phone = '+15550001111';
     grown.items[0].listing.sellerAddress = 'leak';
-    grown.items[0].transaction.shippingAddress.phone = '+15550001111';
-    expect(unlistedKeys(grown)).toEqual([
+    const txn = grown.items[0].transaction;
+    txn.paymentBreakdown = txn.paymentBreakdown || {};
+    txn.payout = txn.payout || {};
+    txn.returnDetails = txn.returnDetails || {};
+    txn.shippingAddress.phone = '+15550001111';
+    txn.paymentBreakdown.platformFeeLeak = 1;
+    txn.payout.sellerLeak = 'leak';
+    txn.returnDetails.trackingHistory = [{ status: 'in_transit', internalNote: 'leak' }];
+    txn.surpriseEnvelope = { anything: true };
+    expect(unlistedPayloadPaths(grown)).toEqual([
       'order.buyer.phone',
       'order.items[].listing.sellerAddress',
+      'order.items[].transaction.paymentBreakdown.platformFeeLeak',
+      'order.items[].transaction.payout.sellerLeak',
+      'order.items[].transaction.returnDetails.trackingHistory[].internalNote',
       'order.items[].transaction.shippingAddress.phone',
+      'order.items[].transaction.surpriseEnvelope',
     ]);
 
-    // The delivery phone is withheld on the embedded transaction too, exactly
-    // as it is on the order's own address.
+    // Fields the buyer proves are hidden at every level for a seller, while the
+    // seller's own money breakdown survives intact.
     expect(detail.body.order.items[0].transaction.shippingAddress.phone).toBeUndefined();
     expect(detail.body.order.items[0].transaction.shippingAddress.street1).toBe(ADDRESS.street1);
+    expect(detail.body.order.items[0].transaction.paymentBreakdown.paymentIntentId).toBeUndefined();
+    expect(detail.body.order.items[0].transaction.paymentBreakdown.sellerEarnings).toBeDefined();
   });
 
   test('ISO.10 seller B sees their own side, not seller A', async () => {

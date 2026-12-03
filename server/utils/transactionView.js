@@ -156,6 +156,12 @@ const sanitizeTransactionForViewer = (txn, viewerId) => {
       doc.shippingAddress = { ...doc.shippingAddress };
       delete doc.shippingAddress.phone;
     }
+    // The buyer's provider reference is buyer-only everywhere else (order
+    // payment), so it is withheld inside the money breakdown too.
+    if (doc.paymentBreakdown && typeof doc.paymentBreakdown === 'object' && 'paymentIntentId' in doc.paymentBreakdown) {
+      doc.paymentBreakdown = { ...doc.paymentBreakdown };
+      delete doc.paymentBreakdown.paymentIntentId;
+    }
     return doc;
   }
 
