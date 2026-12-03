@@ -199,10 +199,27 @@ function scopeOrderCancellationForViewer(order, role) {
   return order && order.cancellation;
 }
 
+/**
+ * Buyer identity the viewer is allowed to receive.
+ *
+ * A seller needs the buyer's NAME (who the parcel is going to) and the shipping
+ * address on the order, but nothing in the seller product reads the buyer's
+ * email address — no screen, no label, no payout flow. It is therefore stripped
+ * from seller payloads instead of being handed to every seller who took part in
+ * a multi-seller checkout. The buyer's own view keeps it.
+ */
+function scopeOrderBuyerForViewer(order, role) {
+  const buyer = order && order.buyer;
+  if (role !== 'seller' || !buyer || typeof buyer !== 'object') return buyer;
+  const { email, ...rest } = buyer;
+  return rest;
+}
+
 module.exports = {
   scopeOrderItemsForViewer,
   scopeOrderShipmentsForViewer,
   scopeOrderTotalsForViewer,
   scopeOrderPaymentForViewer,
   scopeOrderCancellationForViewer,
+  scopeOrderBuyerForViewer,
 };

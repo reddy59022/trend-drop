@@ -28,6 +28,7 @@ const {
   scopeOrderTotalsForViewer,
   scopeOrderPaymentForViewer,
   scopeOrderCancellationForViewer,
+  scopeOrderBuyerForViewer,
 } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
@@ -209,6 +210,8 @@ router.get('/', auth, async (req, res) => {
         // only what was held for their own lines.
         payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
         cancellation: scopeOrderCancellationForViewer(raw, role),
+        // A seller gets the buyer's name and shipping address, not their email.
+        buyer: scopeOrderBuyerForViewer(raw, role),
         totalAmount: typeof totals.total === 'number' ? totals.total : 0,
         role,
         allowedActions: Order.getAllowedOrderActions(o, role, userId),
@@ -266,6 +269,8 @@ router.get('/:id', auth, async (req, res) => {
       // only what was held for their own lines.
       payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
       cancellation: scopeOrderCancellationForViewer(raw, role),
+      // A seller gets the buyer's name and shipping address, not their email.
+      buyer: scopeOrderBuyerForViewer(raw, role),
       totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
@@ -411,6 +416,7 @@ router.post('/:id/ship', auth, async (req, res) => {
       totals,
       payment: scopeOrderPaymentForViewer(raw, role, userId, totals),
       cancellation: scopeOrderCancellationForViewer(raw, role),
+      buyer: scopeOrderBuyerForViewer(raw, role),
       totalAmount: typeof totals.total === 'number' ? totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),

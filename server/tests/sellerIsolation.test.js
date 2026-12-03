@@ -18,6 +18,8 @@ const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
 const Return = require('../models/Return');
+const Payout = require('../models/Payout');
+const ShippingInsurance = require('../models/ShippingInsurance');
 
 const SECRET = process.env.JWT_SECRET || 'fallback_secret_change_me';
 const RUN = `iso_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -35,6 +37,11 @@ let txnB;
 let order;
 let returnA;
 let returnB;
+let payoutA;
+let payoutB;
+let policyA;
+let policyB;
+let txnBCompleted;
 
 const MARKERS = {
   listingB: null, // filled in beforeAll
@@ -174,6 +181,60 @@ beforeAll(async () => {
     returnTrackingNumber: MARKERS.returnB,
   });
 
+  // One payout and one insurance policy per seller: each is that seller's own
+  // money, and neither may appear in the other seller's endpoints.
+  payoutA = await Payout.create({
+    seller: sellerA._id,
+    transaction: txnA._id,
+    listing: listingA._id,
+    salePrice: 40,
+    commissionAmount: 5,
+    payoutAmount: 35,
+    status: 'completed',
+    currency: 'USD',
+  });
+  payoutB = await Payout.create({
+    seller: sellerB._id,
+    transaction: txnB._id,
+    listing: listingB._id,
+    salePrice: 80,
+    commissionAmount: 5,
+    payoutAmount: 75,
+    status: 'pending',
+    currency: 'USD',
+  });
+  policyA = await ShippingInsurance.create({
+    transaction: txnA._id,
+    seller: sellerA._id,
+    itemValue: 40,
+    premium: 2,
+    currency: 'USD',
+    status: 'active',
+  });
+  policyB = await ShippingInsurance.create({
+    transaction: txnB._id,
+    seller: sellerB._id,
+    itemValue: 80,
+    premium: 2,
+    currency: 'USD',
+    status: 'active',
+  });
+
+  // A completed sale for the OTHER seller, used to prove the payout-processing
+  // endpoint refuses a seller acting on someone else's money.
+  txnBCompleted = await Transaction.create({
+    listing: listingB._id,
+    buyer: buyer._id,
+    seller: sellerB._id,
+    itemPrice: 80,
+    currency: 'USD',
+    paymentBreakdown: {
+      subtotal: 80, shippingCost: 5, buyerProtectionFee: 2, totalPaid: 87, platformFee: 5, sellerEarnings: 75,
+    },
+    status: 'completed',
+    payout: { status: 'pending', transactionId: `pi_${RUN}_b_completed` },
+  });
+
   // Each seller has their own sale notification; seller B's names B's listing.
   sellerA.notifications.push({ type: 'sale', listing: listingA._id, transaction: txnA._id, message: 'Your sale shipped', read: false });
   await sellerA.save();
@@ -182,6 +243,9 @@ beforeAll(async () => {
 });
 
 const asSellerA = (path) => request(app).get(path).set('Authorization', `Bearer ${sellerAToken}`);
+const asSellerAPost = (path, body) => request(app).post(path)
+  .set('Authorization', `Bearer ${sellerAToken}`)
+  .send(body || {});
 
 /** No response body may carry seller B's item, parcel, return parcel or amount. */
 const expectNoSellerBData = (body, label) => {
@@ -302,6 +366,114 @@ describe('Seller isolation across every seller-reachable surface', () => {
     expect(returnsRes.status).toBe(200);
     const ids = returnsRes.body.map((r) => String(r._id));
     expect(ids).toEqual(expect.arrayContaining([String(returnA._id), String(returnB._id)]));
+  });
+
+  test('ISO.11 payout dashboard, balance and processing stay inside the seller own money', async () => {
+    const dash = await asSellerA('/api/payouts/dashboard');
+    expect(dash.status).toBe(200);
+    expectNoSellerBData(dash.body, 'payout dashboard');
+    expect(dash.body.recentTransactions.map((p) => String(p._id))).toEqual([String(payoutA._id)]);
+    expect(dash.body.payoutHistory.map((p) => String(p._id))).toEqual([String(payoutA._id)]);
+    expect(dash.body.totalSalesCount).toBe(1);
+    // Seller A's own money only: 40 sale = 5 platform + 35 payout (seller B
+    // sold 80 with a 75 payout; none of that may reach these totals).
+    expect(dash.body.totalSales).toBe(40);
+    expect(dash.body.totalCommission).toBe(5);
+    expect(dash.body.totalPayouts).toBe(35);
+
+    const balance = await asSellerA('/api/payouts/balance');
+    expect(balance.status).toBe(200);
+    expectNoSellerBData(balance.body, 'payout balance');
+
+    // A seller cannot cash out (or even read) another seller's completed sale.
+    const processed = await asSellerAPost(`/api/payouts/process/${txnBCompleted._id}`);
+    expect(processed.status).toBe(403);
+    expectNoSellerBData(processed.body, 'foreign payout process');
+  });
+
+  test('ISO.12 insurance policies are per seller and cannot be claimed by another', async () => {
+    const mine = await asSellerA('/api/shipping-insurance/my');
+    expect(mine.status).toBe(200);
+    expectNoSellerBData(mine.body, 'insurance my');
+    expect(mine.body.policies.map((p) => String(p._id))).toEqual([String(policyA._id)]);
+
+    const claim = await asSellerAPost(`/api/shipping-insurance/${policyB._id}/claim`, {
+      reason: 'Item lost in transit',
+      description: 'another seller policy',
+    });
+    expect(claim.status).toBe(403);
+    expectNoSellerBData(claim.body, 'foreign insurance claim');
+
+    const refund = await asSellerAPost(`/api/shipping-insurance/${policyB._id}/refund`, {});
+    expect(refund.status).toBe(403);
+    expectNoSellerBData(refund.body, 'foreign insurance refund');
+
+    // The admin claim queue is not a seller surface.
+    const queue = await asSellerA('/api/shipping-insurance/admin/claims');
+    expect([401, 403]).toContain(queue.status);
+  });
+
+  test('ISO.13 escrow actions refuse a seller acting on another seller sale', async () => {
+    const initiate = await asSellerAPost('/api/escrow/initiate', { transactionId: txnB._id, amount: 87 });
+    expect(initiate.status).toBe(403);
+    expectNoSellerBData(initiate.body, 'foreign escrow initiate');
+
+    const confirmSeller = await asSellerAPost('/api/escrow/confirm-seller', { transactionId: txnB._id });
+    expect(confirmSeller.status).toBe(403);
+    expectNoSellerBData(confirmSeller.body, 'foreign escrow confirm-seller');
+
+    const dispute = await asSellerAPost('/api/escrow/dispute', { transactionId: txnB._id, reason: 'not mine' });
+    expect(dispute.status).toBe(403);
+    expectNoSellerBData(dispute.body, 'foreign escrow dispute');
+
+    const resolve = await asSellerAPost('/api/escrow/resolve-dispute', { transactionId: txnB._id, resolution: 'release_to_seller' });
+    expect(resolve.status).toBe(403);
+    expectNoSellerBData(resolve.body, 'foreign escrow resolve');
+  });
+
+  test('ISO.14 analytics and seller dashboards aggregate only the seller own sales', async () => {
+    const analytics = await asSellerA('/api/analytics/dashboard');
+    expect(analytics.status).toBe(200);
+    expectNoSellerBData(analytics.body, 'analytics dashboard');
+    expect(analytics.body.totalTransactions).toBe(1);
+    expect(analytics.body.recentTransactions.map((t) => String(t._id))).toEqual([String(txnA._id)]);
+
+    const sales = await asSellerA('/api/analytics/sales');
+    expect(sales.status).toBe(200);
+    expectNoSellerBData(sales.body, 'analytics sales');
+
+    const meDashboard = await asSellerA('/api/users/me/dashboard');
+    expect(meDashboard.status).toBe(200);
+    expectNoSellerBData(meDashboard.body, 'users/me dashboard');
+
+    const sellerStatus = await asSellerA('/api/seller/status');
+    expect(sellerStatus.status).toBe(200);
+    expectNoSellerBData(sellerStatus.body, 'seller status');
+  });
+
+  test('ISO.15 sellers get the buyer name but never the buyer email', async () => {
+    const sellerOrder = await asSellerA(`/api/orders/${order._id}`);
+    expect(sellerOrder.status).toBe(200);
+    expect(sellerOrder.body.order.buyer.name).toBe('Isolation Buyer');
+    expect(sellerOrder.body.order.buyer.email).toBeUndefined();
+    expect(JSON.stringify(sellerOrder.body)).not.toContain(buyer.email);
+
+    const sellerList = await asSellerA('/api/orders');
+    const listed = sellerList.body.orders.find((o) => String(o._id) === String(order._id));
+    expect(listed.buyer.name).toBe('Isolation Buyer');
+    expect(listed.buyer.email).toBeUndefined();
+
+    const sellerTxn = await asSellerA(`/api/transactions/${txnA._id}`);
+    expect(sellerTxn.status).toBe(200);
+    expect(sellerTxn.body.buyer.name).toBe('Isolation Buyer');
+    expect(sellerTxn.body.buyer.email).toBeUndefined();
+
+    // The buyer keeps their own contact details on their own payloads.
+    const buyerOrder = await request(app).get(`/api/orders/${order._id}`).set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerOrder.body.order.buyer.email).toBe(buyer.email);
+
+    const buyerTxn = await request(app).get(`/api/transactions/${txnA._id}`).set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerTxn.body.buyer.email).toBe(buyer.email);
   });
 
   test('ISO.10 seller B sees their own side, not seller A', async () => {

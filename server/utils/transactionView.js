@@ -142,6 +142,13 @@ const sanitizeTransactionForViewer = (txn, viewerId) => {
 
   if (role === 'seller') {
     doc.sellerBreakdown = buildSellerBreakdown(doc);
+    // The buyer's email is the buyer's own data. A seller sees who they are
+    // shipping to (name, and the address on the order), never their email —
+    // nothing in the seller product reads it.
+    if (doc.buyer && typeof doc.buyer === 'object' && 'email' in doc.buyer) {
+      doc.buyer = { ...doc.buyer };
+      delete doc.buyer.email;
+    }
     return doc;
   }
 
