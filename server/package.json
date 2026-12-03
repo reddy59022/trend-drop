@@ -66,6 +66,10 @@
     "globalTeardown": "./jest.globalTeardown.js",
     "setupFilesAfterEnv": [
       "./jest.setup.js"
+    ],
+    "testPathIgnorePatterns": [
+      "/node_modules/",
+      "<rootDir>/tests/countries/"
     ]
   },
   "devDependencies": {

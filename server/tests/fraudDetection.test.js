@@ -152,13 +152,40 @@ describe('Fraud Detection', () => {
   });
 
   describe('GET /api/fraud/settings', () => {
-    it('FRAUD.6 should return fraud settings', async () => {
-      const res = await request(app).get('/api/fraud/settings');
+    it('FRAUD.6 should return fraud settings to an admin only', async () => {
+      // These thresholds (and the high-risk country list) are the fraud model's
+      // trigger points, so the endpoint is admin-only — see
+      // tddFraudSettingsAuth for the full anonymous/shopper matrix.
+      const anonymous = await request(app).get('/api/fraud/settings');
+      expect(anonymous.statusCode).toBe(401);
 
-      expect(res.statusCode).toBe(200);
-      expect(res.body.highValueThreshold).toBe(500);
-      expect(res.body.velocityThreshold).toBe(5);
-      expect(res.body.manualReviewThreshold).toBe(25);
+      const password = 'hashed';
+      const adminPassword = 'password123';
+      const admin = await User.create({
+        name: 'Fraud Settings Admin',
+        email: `fraud_admin_${Date.now()}@example.com`,
+        password: adminPassword,
+        role: 'admin',
+        emailVerified: true,
+        authProvider: 'email',
+        country: 'US',
+        currency: 'USD',
+      });
+
+      try {
+        const secret = process.env.JWT_SECRET || 'fallback_secret_change_me';
+        const adminToken = jwt.sign({ id: admin._id }, secret, { expiresIn: '1h' });
+        const res = await request(app)
+          .get('/api/fraud/settings')
+          .set('Authorization', `Bearer ${adminToken}`);
+
+        expect(res.statusCode).toBe(200);
+        expect(res.body.highValueThreshold).toBe(500);
+        expect(res.body.velocityThreshold).toBe(5);
+        expect(res.body.manualReviewThreshold).toBe(25);
+      } finally {
+        await User.deleteOne({ _id: admin._id });
+      }
     });
   });
 });

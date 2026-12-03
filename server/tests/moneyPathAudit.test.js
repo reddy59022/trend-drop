@@ -96,7 +96,16 @@ describe('MONEY PATH AUDIT — structural guard over client-supplied payment int
     // money they move is a stored/partial ledger amount, so an amount-parity
     // check would be wrong here. Pinned so that a NEW route cannot join this
     // set without a deliberate review.
-    const REVIEWED_STATUS_ONLY = ['admin.js', 'escrow.js', 'orderLifecycle.js', 'returns.js'];
+    //
+    // auctions.js is the one reviewed exception to "the id comes from our
+    // ledger": a bid carries the bidder's own authorization id, but the route
+    // only accepts it when a stored AuctionBidAuthorization for this auction
+    // and bidder matches that id AND the bid amount, and it then proves the
+    // intent worth with verifyIntentAmount before recording the bid. It never
+    // captures — the winner is charged by the settlement path.
+    const REVIEWED_STATUS_ONLY = [
+      'admin.js', 'auctions.js', 'escrow.js', 'orderLifecycle.js', 'returns.js',
+    ];
 
     const statusOnly = scanRoutes()
       .filter(({ code }) => RESOLVES_INTENT.test(code) && !CONSUMES_INTENT.test(code))

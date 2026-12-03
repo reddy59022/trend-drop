@@ -268,7 +268,13 @@ describe('Return & Refund Revenue Flow', () => {
         .set('Authorization', `Bearer ${sellerToken}`)
         .send({ condition: 'Good', inspectionNotes: 'Retryable failure' });
       expect(response.status).toBe(502);
-      expect((await Transaction.findById(txn._id)).status).toBe('return_in_transit');
+      const afterFailure = await Transaction.findById(txn._id);
+      // Seller receipt is recorded as the return parcel's delivery event before
+      // the refund is attempted, so a provider failure leaves the return in the
+      // delivered state the state machine still accepts. Retryability is the
+      // released claim, not the old status: the seller can call this again.
+      expect(afterFailure.status).toBe('return_delivered');
+      expect(afterFailure.returnProcessing).toBe(false);
       expect((await Listing.findById(listing._id)).quantity).toBe(beforeListing.quantity);
       expect((await User.findById(sellerId)).balance.pending).toBe(beforeSeller.balance.pending);
     } finally {
