@@ -22,6 +22,7 @@ const Transaction = require('../models/Transaction');
 const { simulateTrackingUpdate } = require('../config/shipping');
 const { getTracker, mapTrackerStatus, isMockMode } = require('./easypostService');
 const { applyOutboundTrackingEvent } = require('./shipmentTracking');
+const { syncOrderShipmentsBatch } = require('./orderShipmentSync');
 
 const ELIGIBLE_STATUSES = ['shipped', 'in_transit', 'out_for_delivery'];
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -143,6 +144,19 @@ async function syncOutboundTracking({ now = new Date(), limit = DEFAULT_LIMIT, c
 
   const workers = Array.from({ length: Math.max(1, Math.min(concurrency, transactions.length || 1)) }, worker);
   await Promise.all(workers);
+
+  // Backfill consolidated orders whose parcel state predates this mirror, or
+  // whose earlier order write failed. Active trackers were handled by the
+  // transition service above; this pass also covers delivered transactions
+  // that are no longer polled.
+  try {
+    const orderSync = await syncOrderShipmentsBatch();
+    summary.ordersUpdated = orderSync.updated;
+    if (orderSync.failed) summary.ordersFailed = orderSync.failed;
+  } catch (orderSyncError) {
+    summary.ordersFailed = 1;
+    console.error('[TRACKING SYNC] order shipment reconciliation failed:', orderSyncError.message);
+  }
 
   if (errors.length) summary.errors = errors;
   return summary;

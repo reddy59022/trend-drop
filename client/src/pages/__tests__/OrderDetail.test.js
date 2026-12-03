@@ -177,6 +177,25 @@ describe('OrderDetail — immediate cancellation (enterprise)', () => {
     expect(screen.queryByText("I've Received the Item")).not.toBeInTheDocument();
   });
 
+  test('shows each seller parcel with its own tracking number and status', async () => {
+    await renderConsolidated(consolidatedOrder({
+      status: 'shipped',
+      items: [
+        { _id: 'it1', transaction: { _id: 'txn789', status: 'delivered' }, listing: { _id: 'listing123', title: 'Jacket', images: [] }, seller: { _id: 'seller1' }, title: 'Jacket', price: 49.99, quantity: 1 },
+        { _id: 'it2', transaction: { _id: 'txn790', status: 'out_for_delivery' }, listing: { _id: 'listing124', title: 'Tote', images: [] }, seller: { _id: 'seller2' }, title: 'Tote', price: 30, quantity: 1 },
+      ],
+      shipments: [
+        { _id: 's1', seller: 'seller1', items: ['txn789'], status: 'delivered', trackingNumber: 'TRACK-A', carrier: 'USPS', shippingCost: 6.5 },
+        { _id: 's2', seller: 'seller2', items: ['txn790'], status: 'out_for_delivery', trackingNumber: 'TRACK-B', carrier: 'UPS', shippingCost: 7 },
+      ],
+    }));
+
+    expect(await screen.findByText('TRACK-A')).toBeInTheDocument();
+    expect(screen.getByText('TRACK-B')).toBeInTheDocument();
+    expect(screen.getAllByText('Delivered').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Out for Delivery').length).toBeGreaterThan(0);
+  });
+
   test('refunded order shows Refund Summary instead of any action buttons', async () => {
     await renderConsolidated(consolidatedOrder({
       status: 'refunded',

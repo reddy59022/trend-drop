@@ -25,11 +25,12 @@ const shipmentSchema = new mongoose.Schema({
   postageVariance: { type: Number, default: 0 },
   currency: { type: String, default: 'USD' },
   labelStatus: { type: String, enum: ['created', 'pending', 'failed'], default: 'created' },
-  status: { type: String, enum: ['pending', 'ready', 'shipped', 'in_transit', 'delivered', 'confirmed', 'cancelled'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'ready', 'shipped', 'in_transit', 'out_for_delivery', 'delivered', 'confirmed', 'cancelled'], default: 'pending' },
   trackingNumber: { type: String, default: '' },
   carrier: { type: String, default: '' },
   trackingUrl: { type: String, default: '' },
   shippedAt: { type: Date, default: null },
+  deliveredAt: { type: Date, default: null },
   labelUrl: { type: String, default: '' },
 }, { _id: true });
 
@@ -111,7 +112,7 @@ const orderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['confirmed', 'partially_shipped', 'shipped', 'completed', 'cancelled', 'refunded'],
+    enum: ['confirmed', 'partially_shipped', 'shipped', 'delivered', 'completed', 'cancelled', 'refunded'],
     default: 'confirmed',
   },
   confirmation: {
@@ -142,8 +143,13 @@ function deriveStatus(shipments) {
   // outstanding, so they must not force a 'partially_shipped' derivation.
   const active = shipments.filter((s) => s.status !== 'cancelled' && (s.items || []).length > 0);
   if (active.length === 0) return 'confirmed';
-  const shipped = active.filter((s) => ['shipped', 'in_transit', 'delivered', 'confirmed'].includes(s.status));
+  const shipped = active.filter((s) => ['shipped', 'in_transit', 'out_for_delivery', 'delivered', 'confirmed'].includes(s.status));
   if (shipped.length === 0) return 'confirmed';
+  // Every parcel has reached the buyer's address but the buyer has not yet
+  // confirmed receipt. This is the order-level state that enables the
+  // "I've Received the Item" action; without it a fully delivered order stayed
+  // 'shipped' forever and the buyer could never confirm.
+  if (active.every((s) => ['delivered', 'confirmed'].includes(s.status))) return 'delivered';
   if (shipped.length === active.length) return 'shipped';
   return 'partially_shipped';
 }

@@ -6,6 +6,7 @@
  * production lifecycle does not understand.
  */
 const { trackingStatuses } = require('../config/shipping');
+const { syncOrderShipmentsFromTransaction } = require('./orderShipmentSync');
 
 const STATUS_BY_CODE = new Map(trackingStatuses.map((status) => [status.code, status]));
 const ORDERED_STATUSES = trackingStatuses
@@ -103,6 +104,16 @@ const applyOutboundTrackingEvent = async (transaction, {
 
   if (recordEvent || (trackingNumber && trackingNumber !== previousTrackingNumber)) {
     await transaction.save();
+  }
+  // The carrier event is authoritative for the transaction. Mirror it onto the
+  // consolidated Order so the buyer and every seller see the same per-parcel
+  // status, including when one order has several tracking numbers.
+  try {
+    await syncOrderShipmentsFromTransaction(transaction);
+  } catch (syncError) {
+    // Tracking must remain durable even if the order mirror is temporarily
+    // unavailable; the daily reconciliation job will retry it.
+    console.error(`Order shipment sync failed for transaction ${transaction._id}:`, syncError.message);
   }
   return {
     advanced: advances,

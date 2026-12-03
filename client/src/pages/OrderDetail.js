@@ -490,10 +490,11 @@ const OrderDetail = () => {
       const steps = [];
       steps.push({ status: 'paid', label: 'Order Placed', date: order.createdAt, icon: FaFileInvoiceDollar });
       const shippedAt = order.shipments?.find(s => s.shippedAt)?.shippedAt;
-      const anyShipped = order.shipments?.some(s => ['shipped', 'in_transit', 'delivered', 'confirmed'].includes(s.status));
-      const anyDelivered = order.shipments?.some(s => ['delivered', 'confirmed'].includes(s.status));
+      const anyShipped = order.shipments?.some(s => ['shipped', 'in_transit', 'out_for_delivery', 'delivered', 'confirmed'].includes(s.status));
+      const deliveredShipment = order.shipments?.find(s => ['delivered', 'confirmed'].includes(s.status));
+      const anyDelivered = Boolean(deliveredShipment);
       if (anyShipped) steps.push({ status: 'shipped', label: 'Shipped', date: shippedAt, icon: FaTruck });
-      if (anyDelivered) steps.push({ status: 'delivered', label: 'Delivered', date: shippedAt, icon: FaCheckCircle });
+      if (anyDelivered) steps.push({ status: 'delivered', label: 'Delivered', date: deliveredShipment.deliveredAt || deliveredShipment.shippedAt || shippedAt, icon: FaCheckCircle });
       if (order.status === 'completed') steps.push({ status: 'completed', label: 'Completed', date: order.updatedAt, icon: FaStar });
       if (order.status === 'cancelled' || order.status === 'refunded') steps.push({ status: order.status, label: order.status === 'cancelled' ? 'Cancelled' : 'Refunded', date: order.updatedAt, icon: FaTimesCircle });
       return steps;
