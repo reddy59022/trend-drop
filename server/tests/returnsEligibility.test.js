@@ -281,9 +281,11 @@ describe('returns eligibility — per item of a consolidated order', () => {
       { _id: txnB._id },
       { $set: { 'shipping.actualDelivery': new Date(Date.now() - 20 * DAY) } },
     );
-    const undelivered = await request(app).post('/api/returns')
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ transactionId: txnB._id, reason: 'Defective', images: ['https://example.com/b.jpg'] });
+    const undelivered = await createReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnB._id,
+        reason: 'Defective',
+      });
     expect(undelivered.status).toBe(400);
     expect(undelivered.body.message).toMatch(/window|delivery/i);
   });
@@ -296,9 +298,11 @@ describe('returns eligibility — per item of a consolidated order', () => {
     expect(list.status).toBe(200);
     expect(list.body.eligible).toEqual([]);
     expect(list.body.ineligible).toEqual([]);
-    const claim = await request(app).post('/api/returns')
-      .set('Authorization', `Bearer ${otherToken}`)
-      .send({ transactionId: txnA._id, reason: 'Defective', images: ['https://example.com/x.jpg'] });
+    const claim = await createReturnWithEvidence(app, {
+        token: otherToken,
+        transactionId: txnA._id,
+        reason: 'Defective',
+      });
     expect(claim.status).toBe(403);
     await User.deleteOne({ _id: other._id });
   });

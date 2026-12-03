@@ -1,4 +1,5 @@
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
@@ -84,8 +85,9 @@ describe('RETURN FLOW - creation validation', () => {
     await Transaction.findByIdAndUpdate(txnId, { status: 'delivered', shipping: { actualDelivery: new Date() } });
   });
   test('R1 return with 1 photo succeeds', async () => {
-    const r = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: txnId, reason: 'Item not as described', images: ['https://example.com/p.jpg'] });
+    const r = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: txnId, reason: 'Item not as described',
+    });
     expect(r.status).toBe(201);
     expect(r.body.images.length).toBe(1);
   });
@@ -94,8 +96,9 @@ describe('RETURN FLOW - creation validation', () => {
     const t2 = await buy(buyer.token, l2._id);
     const Transaction = require('../models/Transaction');
     await Transaction.findByIdAndUpdate(t2._id, { status: 'delivered', shipping: { actualDelivery: new Date() } });
-    const r = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: t2._id, reason: 'Defective' });
+    const r = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: t2._id, reason: 'Defective', photos: 0,
+    });
     expect(r.status).toBe(400);
     expect(r.body.message).toMatch(/photo/i);
   });
@@ -104,15 +107,16 @@ describe('RETURN FLOW - creation validation', () => {
     const t3 = await buy(buyer.token, l3._id);
     const Transaction = require('../models/Transaction');
     await Transaction.findByIdAndUpdate(t3._id, { status: 'delivered', shipping: { actualDelivery: new Date() } });
-    const imgs = Array.from({length:6}, (_,i) => 'https://example.com/p'+i+'.jpg');
-    const r = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: t3._id, reason: 'Defective', images: imgs });
+    const r = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: t3._id, reason: 'Defective', photos: 6,
+    });
     expect(r.status).toBe(400);
     expect(r.body.message).toMatch(/photo/i);
   });
   test('R4 duplicate return rejected', async () => {
-    const r = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: txnId, reason: 'Changed mind', images: ['https://example.com/p.jpg'] });
+    const r = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: txnId, reason: 'Changed mind',
+    });
     expect(r.status).toBe(400);
     expect(r.body.message).toMatch(/already exists/i);
   });
@@ -128,8 +132,9 @@ describe('RETURN FLOW - approval + label visibility', () => {
     txnId = t._id;
     const Transaction = require('../models/Transaction');
     await Transaction.findByIdAndUpdate(txnId, { status: 'delivered', shipping: { actualDelivery: new Date() } });
-    const ret = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: txnId, reason: 'Item not as described', images: ['https://example.com/p.jpg'] });
+    const ret = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: txnId, reason: 'Item not as described',
+    });
     returnId = ret.body._id;
   });
   test('R5 seller approves -> approved (label stripped from seller response)', async () => {
@@ -160,8 +165,9 @@ describe('RETURN FLOW - shipping + receipt + refund', () => {
     txnId = t._id;
     const Transaction = require('../models/Transaction');
     await Transaction.findByIdAndUpdate(txnId, { status: 'delivered', shipping: { actualDelivery: new Date() } });
-    const ret = await request(app).post('/api/returns').set('Authorization', 'Bearer ' + buyer.token)
-      .send({ transactionId: txnId, reason: 'Item not as described', images: ['https://example.com/p.jpg'] });
+    const ret = await createReturnWithEvidence(app, {
+      token: buyer.token, transactionId: txnId, reason: 'Item not as described',
+    });
     returnId = ret.body._id;
     await request(app).put('/api/returns/' + returnId + '/approve').set('Authorization', 'Bearer ' + seller.token).send({});
   });

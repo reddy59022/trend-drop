@@ -16,6 +16,7 @@
  *   RW.6  Seller-fault returns must still refund the FULL totalPaid.
  */
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
@@ -64,10 +65,9 @@ async function buyAndDeliver(buyerToken, listing, deliveredDaysAgo = 0) {
   return { txn, pi };
 }
 
-const createReturn = (buyerToken, transactionId, reason) =>
-  request(app).post('/api/returns')
-    .set('Authorization', 'Bearer ' + buyerToken)
-    .send({ transactionId, reason, images: ['https://example.com/p.jpg'] });
+const createReturn = (buyerToken, transactionId, reason) => createReturnWithEvidence(app, {
+  token: buyerToken, transactionId, reason,
+});
 
 beforeAll(async () => {
   if (mongoose.connection.readyState === 0) {

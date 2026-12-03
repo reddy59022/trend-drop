@@ -9,6 +9,7 @@
  *   - invalid, unaffordable and mismatched credit fails before any order.
  */
 const request = require('supertest');
+const { createReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -218,9 +219,9 @@ describe('account credit at checkout', () => {
       status: 'delivered',
       shipping: { actualDelivery: new Date() },
     });
-    const created = await request(app).post('/api/returns')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ transactionId: txn._id, reason: 'Defective', images: ['https://example.com/p.jpg'] });
+    const created = await createReturnWithEvidence(app, {
+      token, transactionId: txn._id, reason: 'Defective',
+    });
     expect(created.status).toBe(201);
 
     await request(app).put(`/api/returns/${created.body._id}/approve`)
