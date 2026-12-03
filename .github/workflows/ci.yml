@@ -179,6 +179,24 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           exit $fail
 
+      # A red shard must name the failing suite and test where the run lists its
+      # annotations: the raw step log needs a signed-in session, so without this
+      # a failed shard is just "exit code 1". Never masks the failure (the step
+      # above still fails); annotations are best-effort.
+      - name: Jest failure diagnostics
+        if: failure()
+        run: |
+          set +e
+          [ -f /tmp/jest.log ] || exit 0
+          clean=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' /tmp/jest.log)
+          printf '%s\n' "$clean" | grep -E '^FAIL ' | head -20 \
+            | while IFS= read -r line; do echo "::error::$line"; done
+          printf '%s\n' "$clean" | grep -E '^\s+● ' | sed 's/^ *//' | sort -u | head -30 \
+            | while IFS= read -r line; do echo "::error::$line"; done
+          printf '%s\n' "$clean" | grep -E '^Tests: ' | head -8 \
+            | while IFS= read -r line; do echo "::error::$line"; done
+          exit 0
+
       - name: Client unit tests (react-scripts, CI mode)
         working-directory: client
         run: npm test
