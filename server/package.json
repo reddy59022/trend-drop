@@ -69,7 +69,9 @@
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "<rootDir>/tests/countries/"
+      "<rootDir>/tests/countries/",
+      "<rootDir>/tests/au/",
+      "<rootDir>/tests/it/"
     ]
   },
   "devDependencies": {

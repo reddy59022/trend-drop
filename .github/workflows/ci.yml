@@ -189,11 +189,15 @@ jobs:
           set +e
           [ -f /tmp/jest.log ] || exit 0
           clean=$(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' /tmp/jest.log)
-          printf '%s\n' "$clean" | grep -E '^FAIL ' | head -20 \
+          printf '%s\n' "$clean" | grep -aE '^FAIL ' | head -20 \
             | while IFS= read -r line; do echo "::error::$line"; done
-          printf '%s\n' "$clean" | grep -E '^\s+● ' | sed 's/^ *//' | sort -u | head -30 \
-            | while IFS= read -r line; do echo "::error::$line"; done
-          printf '%s\n' "$clean" | grep -E '^Tests: ' | head -8 \
+          # The assertion text, not just the suite name: Jest marks a failure
+          # block with a bullet and follows it with Expected/Received or the
+          # thrown error, which is what a fix actually needs.
+          printf '%s\n' "$clean" | grep -aE '●|Expected|Received|Error:|TypeError|MongooseError|Timeout - Async|ECONNREFUSED' \
+            | sed 's/^[[:space:]]*//' | sort -u | head -40 \
+            | while IFS= read -r line; do echo "::error::${line}"; done
+          printf '%s\n' "$clean" | grep -aE '^Tests: ' | head -8 \
             | while IFS= read -r line; do echo "::error::$line"; done
           exit 0
 

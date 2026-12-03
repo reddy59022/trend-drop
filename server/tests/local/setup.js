@@ -32,8 +32,16 @@ if (process.env.RELEASE_MEMORY_DB === '1') {
   if (!memoryUri) throw new Error('Release CI found an empty in-memory MongoDB URI file');
 }
 
+// Under the release config the URI comes from the cache file above. Suites in
+// tests/ that also import this file (payout currency, country release e2e)
+// run inside the ordinary in-memory suite too, where jest.setup.js has already
+// exported the MongoMemoryServer URI — use it instead of a localhost mongod the
+// CI runner does not have. jest.local.js leaves both unset, so the developer's
+// real MongoDB is still the fallback there.
 const LOCAL_URI = memoryUri
   || process.env.LOCAL_E2E_MONGODB_URI
+  || process.env.MONGODB_URI
+  || process.env.MONGO_URI
   || 'mongodb://127.0.0.1:27017/trend-drop-test-local';
 
 if (!/trend-drop-test/.test(LOCAL_URI)) {
