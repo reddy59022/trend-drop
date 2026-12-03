@@ -491,9 +491,6 @@ const OrderDetail = () => {
         case 'simulate-delivery':
           res = await api.post('/shipping/mock-deliver', { transactionId: data.transactionId || id });
           break;
-        case 'request-return':
-          res = await api.post(`/orders/${data.transactionId || id}/request-return`, { reason: data.reason });
-          break;
         default:
           throw new Error('Unknown action');
       }

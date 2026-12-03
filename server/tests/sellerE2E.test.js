@@ -23,6 +23,7 @@
  * afterAll, so this suite is safe to re-run against a shared DB.
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
@@ -402,8 +403,9 @@ describe('SELLER TYPE A — Returns Handling', () => {
   });
 
   test('R1. Buyer requests a return', async () => {
-    const r = await request(app).post(`/api/orders/${returnTxnId}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described', condition: 'Good', evidence: ['photo.jpg'] });
+    const r = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: returnTxnId, reason: 'Not as described', condition: 'Good',
+    });
     expect(r.status).toBe(200);
   });
 
@@ -427,7 +429,9 @@ describe('SELLER TYPE A — Returns Handling', () => {
     const t = await buy(buyerToken, l._id);
     testTransactionIds.push(t._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Changed mind' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Changed mind',
+    });
     const r = await request(app).post(`/api/orders/${t._id}/reject-return`).set('Authorization', `Bearer ${sellerToken}`)
       .send({ reason: 'Item is as described', evidence: ['evidence.jpg'] });
     expect(r.status).toBe(200);

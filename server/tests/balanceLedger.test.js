@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
@@ -180,10 +181,10 @@ describe('Seller Balance Ledger Tests', () => {
     returnTxnDoc.shipping = { actualDelivery: new Date(), trackingNumber: 'RET-LEDGER' };
     await returnTxnDoc.save();
 
-    await request(app)
-      .post(`/api/orders/${returnTxn._id}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described', condition: 'Good' });
+    const opened = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: returnTxn._id, reason: 'Not as described', condition: 'Good',
+    });
+    expect(opened.status).toBe(200);
 
     await request(app)
       .post(`/api/orders/${returnTxn._id}/accept-return`)

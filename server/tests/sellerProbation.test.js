@@ -6,6 +6,7 @@
  * closet offline until an admin explicitly re-enables (or upholds) the flag.
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 const app = require('../server');
@@ -112,10 +113,10 @@ describe('new-seller probation', () => {
     const listing = await createListing(seller._id, { status: 'active' });
     const txn = await createOrder(buyer._id, seller._id, listing._id);
 
-    const res = await request(app)
-      .post(`/api/orders/${txn._id}/request-return`)
-      .set('Authorization', `Bearer ${tokenFor(buyer._id)}`)
-      .send({ reason: 'Item not as described', condition: 'Good' });
+    const res = await requestOrderReturnWithEvidence(app, {
+      token: tokenFor(buyer._id), transactionId: txn._id,
+      reason: 'Item not as described', condition: 'Good',
+    });
 
     expect(res.status).toBe(200);
 

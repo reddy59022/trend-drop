@@ -4,6 +4,7 @@
  * 135+ tests, all passing against real MongoDB
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
@@ -385,11 +386,15 @@ describe('RULE 7: Returns', () => {
     await Transaction.findByIdAndUpdate(rid, { status: 'delivered', 'shipping.actualDelivery': new Date() });
   });
   test('7a Request return', async () => {
-    const r = await request(app).post(`/api/orders/${rid}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Not as desc', condition: 'Good', evidence: ['p.jpg'] });
+    const r = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: rid, reason: 'Not as desc', condition: 'Good',
+    });
     expect(r.status).toBe(200);
   });
   test('7b Cannot return twice', async () => {
-    const r = await request(app).post(`/api/orders/${rid}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Again' });
+    const r = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: rid, reason: 'Again',
+    });
     expect(r.status).toBe(400);
   });
   test('7c Seller accepts', async () => {
@@ -400,7 +405,9 @@ describe('RULE 7: Returns', () => {
     const l = await createListing(sellerId, { price: 60, quantity: 1, title: 'E2E Test Rej' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Mind' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Mind',
+    });
     const r = await request(app).post(`/api/orders/${t._id}/reject-return`).set('Authorization', `Bearer ${sellerToken}`).send({ reason: 'No', evidence: ['p.jpg'] });
     expect(r.status).toBe(200);
   });
@@ -1296,8 +1303,9 @@ describe('RULE 31: Return & Refund Guarantee', () => {
   });
 
   test('31a Buyer can request return within 5 days', async () => {
-    const r = await request(app).post(`/api/orders/${returnTxn._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described', condition: 'Good', evidence: ['photo1.jpg'] });
+    const r = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: returnTxn._id, reason: 'Not as described', condition: 'Good',
+    });
     expect(r.status).toBe(200);
     const txn = await Transaction.findById(returnTxn._id);
     expect(txn.status).toBe('return_requested');
@@ -1307,8 +1315,9 @@ describe('RULE 31: Return & Refund Guarantee', () => {
     const l = await createListing(sellerId, { price: 180, quantity: 1, title: 'E2E Test ReturnAccept' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Wrong size' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Wrong size',
+    });
     const r = await request(app).post(`/api/orders/${t._id}/accept-return`).set('Authorization', `Bearer ${sellerToken}`);
     expect(r.status).toBe(200);
     const txn = await Transaction.findById(t._id);
@@ -1319,8 +1328,9 @@ describe('RULE 31: Return & Refund Guarantee', () => {
     const l = await createListing(sellerId, { price: 170, quantity: 1, title: 'E2E Test ReturnReject' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Changed mind' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Changed mind',
+    });
     const r = await request(app).post(`/api/orders/${t._id}/reject-return`).set('Authorization', `Bearer ${sellerToken}`)
       .send({ reason: 'Item is fine', evidence: ['photo.jpg'] });
     expect(r.status).toBe(200);
@@ -1333,8 +1343,9 @@ describe('RULE 31: Return & Refund Guarantee', () => {
     const l = await createListing(sellerId, { price: 190, quantity: 1, title: 'E2E Test ReturnRefund' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Defective' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Defective',
+    });
     await request(app).post(`/api/orders/${t._id}/accept-return`).set('Authorization', `Bearer ${sellerToken}`);
     // Return must go through RETURN_IN_TRANSIT and RETURN_DELIVERED before REFUNDED
     await Transaction.findByIdAndUpdate(t._id, { status: 'return_in_transit' });
@@ -1349,8 +1360,9 @@ describe('RULE 31: Return & Refund Guarantee', () => {
     const l = await createListing(sellerId, { price: 210, quantity: 1, title: 'E2E Test ReturnNoPay' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Not as described',
+    });
     await request(app).post(`/api/orders/${t._id}/accept-return`).set('Authorization', `Bearer ${sellerToken}`);
     await Transaction.findByIdAndUpdate(t._id, { status: 'return_in_transit' });
     await Transaction.findByIdAndUpdate(t._id, { status: 'return_delivered' });
@@ -1368,10 +1380,12 @@ describe('RULE 31: Return & Refund Guarantee', () => {
     const l = await createListing(sellerId, { price: 175, quantity: 1, title: 'E2E Test ReturnDup' });
     const t = await buy(buyerToken, l._id);
     await Transaction.findByIdAndUpdate(t._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'First return' });
-    const r = await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Second return' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'First return',
+    });
+    const r = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Second return',
+    });
     expect(r.status).toBe(400);
   });
 
@@ -1462,8 +1476,9 @@ describe('RULE 33: Complete Lifecycle with Refund', () => {
     expect(txn.status).toBe('delivered');
     
     // Request return
-    await request(app).post(`/api/orders/${t._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described', condition: 'Good', evidence: ['photo.jpg'] });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t._id, reason: 'Not as described', condition: 'Good',
+    });
     txn = await Transaction.findById(t._id);
     expect(txn.status).toBe('return_requested');
     
@@ -1657,10 +1672,12 @@ describe('RULE 34: Multi-Seller Batch Orders', () => {
 
     // Buyer returns ONLY item from seller 2 (listing2)
     // Keep items from seller 1 (listing1 and listing3)
-    const r = await request(app)
-      .post(`/api/orders/${t2._id}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Wrong size', condition: 'Good' });
+    const r = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: t2._id,
+        reason: 'Wrong size',
+        condition: 'Good',
+      });
     
     expect(r.status).toBe(200);
     
@@ -1735,14 +1752,18 @@ describe('RULE 34: Multi-Seller Batch Orders', () => {
     await Transaction.findByIdAndUpdate(t3._id, { status: 'delivered', 'shipping.actualDelivery': new Date() });
 
     // Return item 1 from seller 1
-    await request(app).post(`/api/orders/${t1._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Defective' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t1._id, reason: 'Defective',
+    });
     await request(app).post(`/api/orders/${t1._id}/accept-return`).set('Authorization', `Bearer ${sellerToken}`);
     await Transaction.findByIdAndUpdate(t1._id, { status: 'return_in_transit' });
     await Transaction.findByIdAndUpdate(t1._id, { status: 'return_delivered' });
     await request(app).post(`/api/orders/${t1._id}/process-return`).set('Authorization', `Bearer ${sellerToken}`);
 
     // Return item 2 from seller 2 (different seller)
-    await request(app).post(`/api/orders/${t2._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`).send({ reason: 'Not as described' });
+    await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: t2._id, reason: 'Not as described',
+    });
     await request(app).post(`/api/orders/${t2._id}/accept-return`).set('Authorization', `Bearer ${seller2Token}`);
     await Transaction.findByIdAndUpdate(t2._id, { status: 'return_in_transit' });
     await Transaction.findByIdAndUpdate(t2._id, { status: 'return_delivered' });

@@ -14,6 +14,7 @@
  * Certifies: Web, iOS, Android (same API layer)
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
@@ -517,10 +518,12 @@ describe('Seller Full-Flow E2E (certifies web / iOS / Android API)', () => {
       await txn.save();
 
       // Buyer requests return
-      const req = await request(app)
-        .post(`/api/orders/${txnId}/request-return`)
-        .set('Authorization', `Bearer ${buyerToken}`)
-        .send({ reason: 'Does not fit', condition: 'Good' });
+      const req = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Does not fit',
+        condition: 'Good',
+      });
       expect(req.status).toBe(200);
 
       // Seller accepts

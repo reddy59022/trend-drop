@@ -12,6 +12,7 @@
  * in-memory MongoDB in CI (`npm run test:release:ci`, jest.release.config.js).
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -468,9 +469,9 @@ const runMarketJourney = (market) => {
     test('the whole return flow refunds the buyer in local currency', async () => {
       const { txn } = state.order;
 
-      const requested = await authed(
-        request(app).post(`/api/orders/${txn._id}/request-return`), state.buyer.token,
-      ).send({ reason: 'Not as described', condition: 'Good' });
+      const requested = await requestOrderReturnWithEvidence(app, {
+        token: state.buyer.token, transactionId: txn._id, reason: 'Not as described', condition: 'Good',
+      });
       expect(requested.status).toBe(200);
       expect((await Transaction.findById(txn._id)).status).toBe('return_requested');
 

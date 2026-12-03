@@ -5,7 +5,7 @@
  * card did not exist and an accepted return could only be progressed with curl.
  */
 const { test, expect } = require('@playwright/test');
-const { makeApi, RUN_ID, BASE_URL, deliverShipment } = require('./helpers');
+const { makeApi, RUN_ID, BASE_URL, deliverShipment, requestOrderReturnWithEvidence } = require('./helpers');
 const { login } = require('../../helpers');
 
 const SELLER = { email: 'e2e-seller2@trenddrop.test', password: 'E2ePass123!' };
@@ -173,8 +173,8 @@ test.describe('45 · shipping labels and returns through the browser', () => {
     const confirmed = await api.req('post', `/api/orders/${txnId}/confirm-received`, { token: buyerToken, body: {} });
     expect(confirmed.status, JSON.stringify(confirmed.data)).toBe(200);
 
-    const requested = await api.req('post', `/api/orders/${txnId}/request-return`, {
-      token: buyerToken, body: { reason: 'Does not fit' },
+    const requested = await requestOrderReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnId, reason: 'Does not fit', condition: 'Good',
     });
     expect(requested.status, JSON.stringify(requested.data)).toBe(200);
     const accepted = await api.req('post', `/api/orders/${txnId}/accept-return`, { token: sellerToken });

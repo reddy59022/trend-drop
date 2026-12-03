@@ -214,7 +214,6 @@ const withValidTransactionId = (transactionId, request) => {
 export const getOrderStatus = (transactionId) => withValidTransactionId(transactionId, () => api.get(`/orders/${transactionId}/status`));
 export const cancelOrder = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/cancel`, data));
 export const confirmReceived = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/confirm-received`, data));
-export const requestReturn = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/request-return`, data));
 export const acceptReturn = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/accept-return`, data));
 export const rejectReturn = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/reject-return`, data));
 export const confirmReturnReceived = (transactionId, data) => withValidTransactionId(transactionId, () => api.post(`/orders/${transactionId}/confirm-return-received`, data));

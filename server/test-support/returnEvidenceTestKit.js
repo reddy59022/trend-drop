@@ -52,4 +52,42 @@ const createReturnWithEvidence = async (app, {
   return req.then((res) => res);
 };
 
-module.exports = { createReturnWithEvidence, openCaptureTicket, jpeg };
+
+/**
+ * The order-level compatibility endpoint requires the same live capture as the
+ * Returns Center, so tests that start a return from an order go through here.
+ */
+const requestOrderReturnWithEvidence = async (app, {
+  token, transactionId, reason, description, condition, photos = 1,
+}) => {
+  const req = request(app)
+    .post(`/api/orders/${transactionId}/request-return`)
+    .set('Authorization', `Bearer ${token}`)
+    .field('reason', String(reason));
+  if (condition) req.field('condition', String(condition));
+  if (description) req.field('description', String(description));
+
+  if (photos > 0) {
+    const ticket = await openCaptureTicket(app, token, transactionId);
+    if (ticket.status === 201) {
+      const captures = [];
+      req.field('captureTicket', ticket.body.ticketId);
+      for (let i = 0; i < photos; i += 1) {
+        req.attach('images', jpeg(`${transactionId}-order-${i}-${Math.random()}`), {
+          filename: `return-evidence-${i + 1}.jpg`,
+          contentType: 'image/jpeg',
+        });
+        captures.push({ capturedAt: new Date().toISOString(), source: 'camera' });
+      }
+      req.field('captures', JSON.stringify(captures));
+    }
+  }
+  return req.then((res) => res);
+};
+
+module.exports = {
+  createReturnWithEvidence,
+  requestOrderReturnWithEvidence,
+  openCaptureTicket,
+  jpeg,
+};

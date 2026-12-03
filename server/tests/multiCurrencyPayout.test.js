@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
 const User = require('../models/User');
@@ -252,10 +253,12 @@ describe('Multi-Currency Comprehensive Payout & Financial Tests', () => {
     txnDoc.shipping = { ...txnDoc.shipping, actualDelivery: new Date(), trackingNumber: 'TRACK456' };
     await txnDoc.save();
 
-    await request(app)
-      .post(`/api/orders/${txn._id}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Item not as described', condition: 'New without tags' });
+    await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txn._id,
+        reason: 'Item not as described',
+        condition: 'New without tags',
+      });
 
     await request(app)
       .post(`/api/orders/${txn._id}/accept-return`)

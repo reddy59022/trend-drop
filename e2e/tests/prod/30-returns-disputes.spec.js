@@ -6,7 +6,7 @@
  *   -> resolve -> refunded.
  */
 const { test } = require('@playwright/test');
-const { makeApi, loadState, saveState, RUN_ID, expect, deliverShipment } = require('./helpers');
+const { makeApi, loadState, saveState, RUN_ID, expect, deliverShipment, requestOrderReturnWithEvidence } = require('./helpers');
 
 const SHIPPING = {
   fullName: 'E2E Buyer', street1: '600 Return Rd', city: 'Austin', state: 'TX',
@@ -81,9 +81,8 @@ test.describe('30 · Returns + disputes full journey', () => {
 
   test('S30.A2 buyer requests a return', async () => {
     const txnId = state.txns.S30_return.id;
-    const r = await api.req('post', `/api/orders/${txnId}/request-return`, {
-      token: buyerToken,
-      body: { reason: 'Not as described', condition: 'Good', evidence: ['photo.jpg'] },
+    const r = await requestOrderReturnWithEvidence(api, {
+      token: buyerToken, transactionId: txnId, reason: 'Not as described', condition: 'Good',
     });
     expect(r.status, JSON.stringify(r.data)).toBe(200);
   });

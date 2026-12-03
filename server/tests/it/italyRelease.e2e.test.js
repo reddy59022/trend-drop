@@ -15,6 +15,7 @@
  *     collected at checkout (see the final test), which is the open blocker.
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -360,9 +361,10 @@ describe('Italy release: fulfilment and EU consumer rights', () => {
     const item = (eligible.body.eligible || []).find((e) => String(e.transactionId) === String(txn._id));
     expect(item?.returnWindowDays).toBe(14);
 
-    const requestReturn = await authed(
-      request(app).post(`/api/orders/${txn._id}/request-return`), state.buyerToken,
-    ).send({ reason: 'Non conforme alla descrizione', condition: 'Good' });
+    const requestReturn = await requestOrderReturnWithEvidence(app, {
+      token: state.buyerToken, transactionId: txn._id,
+      reason: 'Non conforme alla descrizione', condition: 'Good',
+    });
     if (requestReturn.status !== 200) console.log('DBG return', requestReturn.status, JSON.stringify(requestReturn.body));
     expect(requestReturn.status).toBe(200);
   });

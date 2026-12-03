@@ -1035,7 +1035,36 @@ router.post('/:transactionId/auto-complete', auth, validateOrderAccess, async (r
 // ============================================================
 // POST /api/orders/:transactionId/request-return
 // ============================================================
-router.post('/:transactionId/request-return', auth, validateOrderAccess, async (req, res) => {
+// Evidence is captured live here too: the body is multipart so the frames the
+// app took arrive as files, exactly like /api/returns.
+const captureEvidenceUpload = (req, res, next) => {
+  const contentType = req.headers['content-type'] || '';
+  if (!contentType.includes('multipart/form-data')) return next();
+  const upload = require('../middleware/upload');
+  const { validateUploadedImages } = require('../middleware/upload');
+  upload.array('images', 5)(req, res, (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_UNEXPECTED_FILE') {
+        return res.status(400).json({ message: 'Attach at most 5 photos.', code: 'TOO_MANY_PHOTOS' });
+      }
+      return res.status(400).json({ message: `Image upload failed: ${err.message}` });
+    }
+    return validateUploadedImages(req, res, next);
+  });
+};
+
+const parseCaptures = (raw) => {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+router.post('/:transactionId/request-return', auth, validateOrderAccess, captureEvidenceUpload, async (req, res) => {
   try {
     const txn = req.transaction;
 
@@ -1043,7 +1072,7 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
       return res.status(403).json({ message: 'Only buyer can request return' });
     }
 
-    const { reason, condition, evidence } = req.body;
+    const { reason, condition } = req.body;
     const listing = await Listing.findById(txn.listing);
     const order = await Order.findOne({ 'items.transaction': txn._id }).lean();
     const existingReturn = await Return.findOne({ transaction: txn._id });
@@ -1077,9 +1106,33 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
     const returnShippingResponsibility = responsibilityFor(policyReason);
     const totalPaid = txn.paymentBreakdown?.totalPaid || 0;
     const itemPrice = txn.itemPrice || txn.paymentBreakdown?.subtotal || 0;
-    const evidenceUrls = (Array.isArray(evidence) ? evidence : [])
-      .filter((url) => typeof url === 'string' && url.trim())
-      .slice(0, 5);
+    // Photos captured live in an open session are the only evidence accepted.
+    // A caller-supplied URL list is what let a claim be backed by someone
+    // else's picture, so it is not stored at all.
+    if (!req.files || !req.files.length) {
+      return res.status(400).json({
+        message: 'Please capture 1 to 5 photos of the item in the app with your return request',
+        code: 'LIVE_CAPTURE_REQUIRED',
+      });
+    }
+    let captured;
+    try {
+      const { consumeCaptureEvidence } = require('../services/returnEvidence');
+      captured = await consumeCaptureEvidence({
+        ticketId: req.body.captureTicket,
+        buyerId: req.user._id,
+        transactionId: txn._id,
+        files: req.files,
+        captures: parseCaptures(req.body.captures),
+      });
+    } catch (evidenceErr) {
+      return res.status(evidenceErr.status || 400).json({
+        message: evidenceErr.message,
+        code: evidenceErr.code || 'EVIDENCE_REJECTED',
+      });
+    }
+    const { uploadListingImages } = require('./listings');
+    const evidenceUrls = (await uploadListingImages(req.files)).slice(0, 5);
     const returnRequest = await Return.create({
       transaction: txn._id,
       buyer: req.user._id,
@@ -1091,6 +1144,8 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
       // decides who pays and what is refunded.
       description: req.body.description || (policyReason !== reason ? reason : ''),
       images: evidenceUrls,
+      evidence: captured.evidence.map((item, index) => ({ ...item, url: evidenceUrls[index] || '' })),
+      evidenceIntegrity: captured.integrity,
       refundAmount: refundFor({ responsibility: returnShippingResponsibility, totalPaid, itemPrice }).refundAmount,
       returnShippingResponsibility,
       returnWindow: deadline,
@@ -1102,7 +1157,8 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, async (
       deadline,
       reason,
       condition,
-      buyerPackingProof: evidence || [],
+      // Only the verified captures are recorded as the buyer's proof.
+      buyerPackingProof: evidenceUrls,
       returnId: returnRequest._id,
     };
 

@@ -8,6 +8,7 @@
  * Multi-currency: Tests with USD, JPY, EUR listings
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const app = require('../server');
 const authorizedPaymentIntent = require('./helpers/authorizedPayment');
@@ -231,8 +232,9 @@ describe('Return & Refund Revenue Flow', () => {
     const td = await Transaction.findById(txn._id);
     td.status = 'delivered'; td.shipping = { ...td.shipping || {}, actualDelivery: new Date() }; await td.save();
 
-    const rr = await request(app).post(`/api/orders/${txn._id}/request-return`).set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Changed mind', condition: 'Good', evidence: ['photo.jpg'] });
+    const rr = await requestOrderReturnWithEvidence(app, {
+      token: buyerToken, transactionId: txn._id, reason: 'Changed mind', condition: 'Good',
+    });
     expect(rr.status).toBe(200);
 
     await request(app).post(`/api/orders/${txn._id}/accept-return`).set('Authorization', `Bearer ${sellerToken}`);

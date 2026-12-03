@@ -9,6 +9,7 @@
  * without buying any postage.
  */
 const request = require('supertest');
+const { requestOrderReturnWithEvidence, openCaptureTicket, jpeg } = require('../test-support/returnEvidenceTestKit');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
 
@@ -110,9 +111,12 @@ afterAll(async () => {
 describe('order-level return endpoints follow the enterprise policy', () => {
   test('OU.1 a request after the 3-day window is refused, not measured from purchase', async () => {
     const { txnId } = await purchaseDelivered(50, 4);
-    const res = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Changed mind', condition: 'Good', evidence: ['https://example.com/p.jpg'] });
+    const res = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Changed mind',
+        condition: 'Good',
+      });
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(/3 days/i);
     expect(res.body.code).toBe('window_closed');
@@ -121,9 +125,12 @@ describe('order-level return endpoints follow the enterprise policy', () => {
 
   test('OU.2 a request inside the window records one Return document linked to the order', async () => {
     const { txnId, orderId } = await purchaseDelivered(55, 1);
-    const res = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Item not as described', condition: 'Good', evidence: ['https://example.com/a.jpg'] });
+    const res = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Item not as described',
+        condition: 'Good',
+      });
     expect(res.status).toBe(200);
     expect(res.body.transaction.status).toBe('return_requested');
 
@@ -134,15 +141,21 @@ describe('order-level return endpoints follow the enterprise policy', () => {
     expect(created.returnShippingResponsibility).toBe('seller');
     expect(created.refundAmount).toBeGreaterThan(0);
     expect(created.returnWindow).toBeTruthy();
-    // The legacy evidence URLs are kept as the return's photos.
-    expect(created.images).toEqual(['https://example.com/a.jpg']);
+    // Evidence is the frames captured for this request, each with its digest.
+    expect(created.images.length).toBe(1);
+    expect(created.images[0]).toMatch(/listing-image/);
+    expect(created.evidence.length).toBe(1);
+    expect(created.evidence[0].sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(created.evidenceIntegrity.photos).toBe(1);
   });
 
   test('OU.3 the Returns Center sees the order-level request instead of offering it twice', async () => {
     const { txnId } = await purchaseDelivered(58, 1);
-    const created = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Changed mind' });
+    const created = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Changed mind',
+      });
     expect(created.status).toBe(200);
 
     const list = await request(app).get('/api/returns/eligible')
@@ -152,18 +165,22 @@ describe('order-level return endpoints follow the enterprise policy', () => {
     expect(row).toBeTruthy();
     expect(row.code).toBe('already_requested');
 
-    const again = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Changed mind' });
+    const again = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Changed mind',
+      });
     expect(again.status).toBe(400);
     expect(again.body.message).toMatch(/already/i);
   });
 
   test('OU.4 accept-return buys the prepaid label and charges the seller', async () => {
     const { txnId } = await purchaseDelivered(62, 1);
-    const created = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Defective' });
+    const created = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Defective',
+      });
     expect(created.status).toBe(200);
 
     const accepted = await request(app).post(`/api/orders/${txnId}/accept-return`)
@@ -186,9 +203,11 @@ describe('order-level return endpoints follow the enterprise policy', () => {
 
   test('OU.5 the buyer ships and the seller is refunded through the Returns Center', async () => {
     const { txnId } = await purchaseDelivered(64, 1);
-    await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Item damaged in shipping' });
+    await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Item damaged in shipping',
+      });
     await request(app).post(`/api/orders/${txnId}/accept-return`)
       .set('Authorization', `Bearer ${sellerToken}`)
       .send({});
@@ -224,9 +243,12 @@ describe('order-level return endpoints follow the enterprise policy', () => {
 describe('legacy free-text reasons stay inside the policy', () => {
   test('OU.6 a free-text reason is classified and still recorded verbatim', async () => {
     const { txnId } = await purchaseDelivered(57, 1);
-    const res = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Not as described in the photos', condition: 'Good', evidence: [] });
+    const res = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Not as described in the photos',
+        condition: 'Good',
+      });
     expect(res.status).toBe(200);
 
     const created = await Return.findOne({ transaction: txnId });
@@ -237,9 +259,12 @@ describe('legacy free-text reasons stay inside the policy', () => {
 
   test('OU.7 an unrecognised reason is recorded as Other for support review', async () => {
     const { txnId } = await purchaseDelivered(58, 1);
-    const res = await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Something odd happened', condition: 'Good' });
+    const res = await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Something odd happened',
+        condition: 'Good',
+      });
     expect(res.status).toBe(200);
 
     const created = await Return.findOne({ transaction: txnId });
@@ -251,9 +276,11 @@ describe('legacy free-text reasons stay inside the policy', () => {
 describe('the legacy refund path settles the recorded return too', () => {
   test('OU.8 order-page shipping and refund leave the return refunded', async () => {
     const { txnId } = await purchaseDelivered(61, 1);
-    await request(app).post(`/api/orders/${txnId}/request-return`)
-      .set('Authorization', `Bearer ${buyerToken}`)
-      .send({ reason: 'Defective' });
+    await requestOrderReturnWithEvidence(app, {
+        token: buyerToken,
+        transactionId: txnId,
+        reason: 'Defective',
+      });
     await request(app).post(`/api/orders/${txnId}/accept-return`)
       .set('Authorization', `Bearer ${sellerToken}`)
       .send({});
@@ -277,5 +304,84 @@ describe('the legacy refund path settles the recorded return too', () => {
     expect(settled.refundAmount).toBe(processed.body.refundAmount);
     const txn = await Transaction.findById(txnId);
     expect(txn.status).toBe('refunded');
+  });
+});
+
+describe('the order-level endpoint requires the same live capture session', () => {
+  const postJson = (txnId, body) => request(app)
+    .post(`/api/orders/${txnId}/request-return`)
+    .set('Authorization', `Bearer ${buyerToken}`)
+    .send(body);
+
+  test('OU.9 a request with only image URLs is refused and records nothing', async () => {
+    const { txnId } = await purchaseDelivered(64, 1);
+    const res = await postJson(txnId, {
+      reason: 'Item not as described',
+      condition: 'Good',
+      evidence: ['https://images.example.com/someone-elses-photo.jpg'],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('LIVE_CAPTURE_REQUIRED');
+    expect(res.body.message).toMatch(/capture/i);
+    expect(await Return.findOne({ transaction: txnId })).toBeNull();
+    const txn = await Transaction.findById(txnId);
+    expect(txn.status).not.toBe('return_requested');
+  });
+
+  test('OU.10 an upload without a capture session is refused', async () => {
+    const { txnId } = await purchaseDelivered(65, 1);
+    const res = await request(app)
+      .post(`/api/orders/${txnId}/request-return`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .field('reason', 'Defective')
+      .attach('images', jpeg('no-session'), { filename: 'e.jpg', contentType: 'image/jpeg' })
+      .field('captures', JSON.stringify([{ capturedAt: new Date().toISOString(), source: 'camera' }]));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('LIVE_CAPTURE_REQUIRED');
+    expect(await Return.findOne({ transaction: txnId })).toBeNull();
+  });
+
+  test('OU.11 a photo from outside the session is refused', async () => {
+    const { txnId } = await purchaseDelivered(66, 1);
+    const ticket = await openCaptureTicket(app, buyerToken, txnId);
+    expect(ticket.status).toBe(201);
+    const res = await request(app)
+      .post(`/api/orders/${txnId}/request-return`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .field('reason', 'Defective')
+      .field('captureTicket', ticket.body.ticketId)
+      .attach('images', jpeg('old-gallery'), { filename: 'e.jpg', contentType: 'image/jpeg' })
+      .field('captures', JSON.stringify([
+        { capturedAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(), source: 'camera' },
+      ]));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('PHOTO_NOT_LIVE');
+    expect(await Return.findOne({ transaction: txnId })).toBeNull();
+  });
+
+  test('OU.12 the session cannot be replayed on another item', async () => {
+    const first = await purchaseDelivered(67, 1);
+    const ticket = await openCaptureTicket(app, buyerToken, first.txnId);
+    expect(ticket.status).toBe(201);
+    const bytes = jpeg('replay-order');
+    const live = await request(app)
+      .post(`/api/orders/${first.txnId}/request-return`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .field('reason', 'Defective')
+      .field('captureTicket', ticket.body.ticketId)
+      .attach('images', bytes, { filename: 'e.jpg', contentType: 'image/jpeg' })
+      .field('captures', JSON.stringify([{ capturedAt: new Date().toISOString(), source: 'camera' }]));
+    expect(live.status).toBe(200);
+
+    const second = await purchaseDelivered(68, 1);
+    const replay = await request(app)
+      .post(`/api/orders/${second.txnId}/request-return`)
+      .set('Authorization', `Bearer ${buyerToken}`)
+      .field('reason', 'Defective')
+      .field('captureTicket', ticket.body.ticketId)
+      .attach('images', jpeg('replay-order-2'), { filename: 'e.jpg', contentType: 'image/jpeg' })
+      .field('captures', JSON.stringify([{ capturedAt: new Date().toISOString(), source: 'camera' }]));
+    expect([403, 409]).toContain(replay.status);
+    expect(await Return.findOne({ transaction: second.txnId })).toBeNull();
   });
 });
