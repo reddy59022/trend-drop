@@ -31,6 +31,7 @@ let seller;
 let seller2;
 let buyerToken;
 let sellerToken;
+let seller2Token;
 let order;
 let returnRequest;
 let returnTxn;
@@ -112,6 +113,7 @@ beforeAll(async () => {
   seller2 = await mkUser('Return Seller Two', 'seller2');
   buyerToken = jwt.sign({ id: buyer._id }, SECRET, { expiresIn: '30d' });
   sellerToken = jwt.sign({ id: seller._id }, SECRET, { expiresIn: '30d' });
+  seller2Token = jwt.sign({ id: seller2._id }, SECRET, { expiresIn: '30d' });
 
   const listingA = await mkListing(seller, 'Return jacket');
   const listingB = await mkListing(seller2, 'Return tote');
@@ -335,12 +337,20 @@ describe('RTS · one return shipment status for buyer and seller', () => {
     ]);
 
     const asBuyer = await orderAs(buyerToken);
-    const asSeller = await orderAs(sellerToken);
+    // The parcel belongs to seller 2, so seller 2 is the seller who must see the
+    // same return status the buyer sees.
+    const asOwningSeller = await orderAs(seller2Token);
     const buyerParcel = asBuyer.shipments.find((s) => String(s.seller?._id || s.seller) === String(seller2._id));
-    const sellerParcel = asSeller.shipments.find((s) => String(s.seller?._id || s.seller) === String(seller2._id));
+    const sellerParcel = asOwningSeller.shipments.find((s) => String(s.seller?._id || s.seller) === String(seller2._id));
     expect(buyerParcel.returnStatus).toBe('out_for_delivery');
     expect(sellerParcel.returnStatus).toBe(buyerParcel.returnStatus);
     expect(sellerParcel.returnTrackingStatus).toBe(buyerParcel.returnTrackingStatus);
+
+    // The other seller on the order never receives seller 2's parcel, so its
+    // outbound tracking and return tracking stay private to seller 2.
+    const asOtherSeller = await orderAs(sellerToken);
+    expect(asOtherSeller.shipments.some((s) => String(s.seller?._id || s.seller) === String(seller2._id))).toBe(false);
+    expect(JSON.stringify(asOtherSeller.shipments)).not.toContain(`RET2-${RUN}`);
   });
 
   test('RTS.6 the daily reconciliation backfills parcels whose mirror write was missed', async () => {

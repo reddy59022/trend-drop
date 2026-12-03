@@ -20,6 +20,8 @@ const { reversePurchasePoints } = require('../services/loyaltyAwards');
 const { isValidObjectId } = require('../utils/validators');
 // Viewer-aware transaction shaping (seller earnings column + boost privacy).
 const { sanitizeTransactionForViewer } = require('../utils/transactionView');
+// Parcel scoping: a seller only ever receives their own shipments/return parcels.
+const { scopeOrderShipmentsForViewer } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 
@@ -189,6 +191,9 @@ router.get('/', auth, async (req, res) => {
           ...item,
           transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
         })),
+        // A seller sees only their own parcel(s) — never another seller's
+        // shipment or its return-parcel tracking.
+        shipments: scopeOrderShipmentsForViewer(raw, role, userId),
         totalAmount: raw.totals && typeof raw.totals.total === 'number' ? raw.totals.total : 0,
         role,
         allowedActions: Order.getAllowedOrderActions(o, role, userId),
@@ -235,6 +240,9 @@ router.get('/:id', auth, async (req, res) => {
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),
+      // A seller sees only their own parcel(s) — never another seller's
+      // shipment or its return-parcel tracking.
+      shipments: scopeOrderShipmentsForViewer(raw, role, userId),
       totalAmount: raw.totals && typeof raw.totals.total === 'number' ? raw.totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),
@@ -374,6 +382,8 @@ router.post('/:id/ship', auth, async (req, res) => {
         ...item,
         transaction: item.transaction ? sanitizeTransactionForViewer(item.transaction, userId) : item.transaction,
       })),
+      // Keep the same parcel scoping as GET /api/orders/:id.
+      shipments: scopeOrderShipmentsForViewer(raw, role, userId),
       totalAmount: raw.totals && typeof raw.totals.total === 'number' ? raw.totals.total : 0,
       role,
       allowedActions: Order.getAllowedOrderActions(order, role, userId),

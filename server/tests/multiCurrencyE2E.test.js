@@ -277,10 +277,15 @@ describe('GLOBAL MATRIX: 1 buyer + 5 sellers (USD/GBP/EUR) + 1 order + 5 shipmen
       .send({ shipmentIndex: 2, trackingNumber: 'GB123', carrier: 'RoyalMail' });
     expect(ship.status).toBe(200);
     expect(ship.body.order.status).toBe('partially_shipped');
-    expect(ship.body.order.shipments[2].status).toBe('shipped');
+    // The seller response is scoped: it carries ONLY the GB seller's parcel,
+    // never the other four sellers' shipments on the same consolidated order.
+    expect(ship.body.order.shipments).toHaveLength(1);
+    const shippedParcel = ship.body.order.shipments[0];
+    expect(String(shippedParcel.seller)).toBe(String(gbSeller.user._id));
+    expect(shippedParcel.status).toBe('shipped');
     // Platform EasyPost tracking wins over the seller-supplied number.
-    expect(ship.body.order.shipments[2].trackingNumber).toBeTruthy();
-    expect(ship.body.order.shipments[2].trackingNumber).not.toBe('GB123');
+    expect(shippedParcel.trackingNumber).toBeTruthy();
+    expect(shippedParcel.trackingNumber).not.toBe('GB123');
 
     // Ship all remaining → order becomes 'shipped'
     for (let i = 0; i < 5; i++) {

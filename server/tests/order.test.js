@@ -12,7 +12,7 @@ const secret = process.env.JWT_SECRET || 'fallback_secret_change_me';
 
 let buyer, buyerToken;
 let sellerA, sellerAToken;
-let sellerB;
+let sellerB, sellerBToken;
 let listingA1, listingA2, listingB1;
 let txnA1, txnA2, txnB1;
 
@@ -54,6 +54,7 @@ async function seedFixture() {
     country: 'US',
     currency: 'USD',
   });
+  sellerBToken = jwt.sign({ id: sellerB._id }, secret, { expiresIn: '1h' });
 
   listingA1 = await Listing.create({
     seller: sellerA._id,
@@ -297,6 +298,91 @@ describe('Enterprise Order Model & API', () => {
     expect(order.totals.shipping).toBe(12);
     expect(order.totals.total).toBe(138);
     expect(order.totals.total).toBe(order.totals.subtotal + order.totals.shipping + order.totals.protectionFees - order.totals.discounts);
+  });
+
+  test('ORD.11 - Seller cannot see another seller\'s parcel or return tracking', async () => {
+    const order = await Order.create({
+      buyer: buyer._id,
+      currency: 'USD',
+      items: [
+        { listing: listingA1._id, transaction: txnA1._id, seller: sellerA._id, title: 'A Shirt', price: 40, quantity: 1, currency: 'USD', image: '' },
+        { listing: listingB1._id, transaction: txnB1._id, seller: sellerB._id, title: 'B Sneakers', price: 80, quantity: 1, currency: 'USD', image: '' },
+      ],
+      shipments: [
+        {
+          seller: sellerA._id,
+          items: [txnA1._id],
+          shippingCost: 5,
+          currency: 'USD',
+          labelStatus: 'created',
+          status: 'delivered',
+          trackingNumber: 'OUT-A-111',
+          returnStatus: 'in_transit',
+          returnTrackingStatus: 'in_transit',
+          returnTrackingNumber: 'RET-A-111',
+          returnTrackingHistory: [{ status: 'in_transit', label: 'Return In Transit', timestamp: new Date() }],
+        },
+        {
+          seller: sellerB._id,
+          items: [txnB1._id],
+          shippingCost: 7,
+          currency: 'USD',
+          labelStatus: 'created',
+          status: 'delivered',
+          trackingNumber: 'OUT-B-222',
+          returnStatus: 'delivered',
+          returnTrackingStatus: 'delivered',
+          returnTrackingNumber: 'RET-B-222',
+          returnTrackingHistory: [{ status: 'delivered', label: 'Return Delivered', timestamp: new Date() }],
+        },
+      ],
+      totals: { subtotal: 120, shipping: 12, protectionFees: 6, discounts: 0, total: 138 },
+      payment: { paymentIntentId: 'pi_test', status: 'captured', currency: 'USD', totalHeld: 138 },
+      sellers: [sellerA._id, sellerB._id],
+    });
+
+    // Seller A: only their own parcel, including only their own return parcel.
+    const sellerAView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAView.status).toBe(200);
+    expect(sellerAView.body.order.role).toBe('seller');
+    expect(sellerAView.body.order.shipments).toHaveLength(1);
+    expect(String(sellerAView.body.order.shipments[0].seller)).toBe(String(sellerA._id));
+    expect(sellerAView.body.order.shipments[0].trackingNumber).toBe('OUT-A-111');
+    expect(sellerAView.body.order.shipments[0].returnTrackingNumber).toBe('RET-A-111');
+    expect(sellerAView.body.order.shipments.every((s) => String(s.seller) === String(sellerA._id))).toBe(true);
+    // Defense in depth: not one byte of seller B's parcel may reach seller A.
+    const sellerABody = JSON.stringify(sellerAView.body.order.shipments);
+    expect(sellerABody).not.toContain('OUT-B-222');
+    expect(sellerABody).not.toContain('RET-B-222');
+
+    // Seller B: the mirror image.
+    const sellerBView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${sellerBToken}`);
+    expect(sellerBView.status).toBe(200);
+    expect(sellerBView.body.order.shipments).toHaveLength(1);
+    expect(String(sellerBView.body.order.shipments[0].seller)).toBe(String(sellerB._id));
+    expect(sellerBView.body.order.shipments[0].returnTrackingNumber).toBe('RET-B-222');
+    expect(JSON.stringify(sellerBView.body.order.shipments)).not.toContain('RET-A-111');
+
+    // The order list is the same API and must be scoped the same way.
+    const sellerAList = await request(app)
+      .get('/api/orders')
+      .set('Authorization', `Bearer ${sellerAToken}`);
+    expect(sellerAList.status).toBe(200);
+    expect(sellerAList.body.orders[0].shipments).toHaveLength(1);
+    expect(JSON.stringify(sellerAList.body.orders[0].shipments)).not.toContain('RET-B-222');
+
+    // The buyer owns the whole order: both parcels and both return parcels.
+    const buyerView = await request(app)
+      .get(`/api/orders/${order._id}`)
+      .set('Authorization', `Bearer ${buyerToken}`);
+    expect(buyerView.status).toBe(200);
+    expect(buyerView.body.order.role).toBe('buyer');
+    expect(buyerView.body.order.shipments).toHaveLength(2);
+    expect(buyerView.body.order.shipments.map((s) => s.returnTrackingNumber).sort()).toEqual(['RET-A-111', 'RET-B-222']);
   });
 
   test('ORD.10 - Malformed transaction IDs return 400 from lifecycle endpoints', async () => {

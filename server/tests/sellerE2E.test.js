@@ -513,6 +513,11 @@ describe('SELLER TYPE B — Enterprise Multi-Seller Order', () => {
     // Both sellers are members of the order (not 403)
     expect(r1.body.order.sellers.length).toBe(2);
     expect(r2.body.order.sellers.length).toBe(2);
+    // ...but the parcel payload is scoped to the viewer.
+    expect(r1.body.order.shipments).toHaveLength(1);
+    expect(r2.body.order.shipments).toHaveLength(1);
+    expect(String(r1.body.order.shipments[0].seller)).toBe(jid({ _id: sellerId }));
+    expect(String(r2.body.order.shipments[0].seller)).toBe(jid({ _id: seller2Id }));
   });
 
   test('E4. Sellers ship their own items independently', async () => {
@@ -524,8 +529,13 @@ describe('SELLER TYPE B — Enterprise Multi-Seller Order', () => {
       .send({ shipmentIndex: 1, trackingNumber: 'ENT2TRACK002', carrier: 'FedEx' });
     expect(ship1.status).toBe(200);
     expect(ship2.status).toBe(200);
+    // Each seller gets back only their own parcel (scoped order payload).
+    expect(ship1.body.order.shipments).toHaveLength(1);
+    expect(ship2.body.order.shipments).toHaveLength(1);
     expect(ship1.body.order.shipments[0].status).toBe('shipped');
-    expect(ship2.body.order.shipments[1].status).toBe('shipped');
+    expect(ship2.body.order.shipments[0].status).toBe('shipped');
+    expect(String(ship1.body.order.shipments[0].seller)).toBe(jid({ _id: sellerId }));
+    expect(String(ship2.body.order.shipments[0].seller)).toBe(jid({ _id: seller2Id }));
   });
 
   test('E5. Seller cannot ship the OTHER seller\'s shipment', async () => {
