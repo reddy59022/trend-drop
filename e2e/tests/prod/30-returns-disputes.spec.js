@@ -161,6 +161,30 @@ test.describe('30 · Returns + disputes full journey', () => {
     expect(r.data.status).toBe('disputed');
   });
 
+  test('S30.B3b support opens the dispute view and sees the return capture proof', async () => {
+    const adminToken = await api.login('admin');
+    const disputedTxnId = state.txns.S30_dispute.id;
+
+    const disputeView = await api.req('get', `/api/admin/disputes/${disputedTxnId}`, { token: adminToken });
+    expect(disputeView.status, JSON.stringify(disputeView.data)).toBe(200);
+    expect(disputeView.data.transaction.dispute.reason).toBe('Item damaged in transit');
+    expect(disputeView.data.return).toBeNull();
+
+    // The order that went through the return flow carries the live capture proof.
+    const withReturn = await api.req('get', `/api/admin/disputes/${state.txns.S30_return.id}`, { token: adminToken });
+    expect(withReturn.status, JSON.stringify(withReturn.data)).toBe(200);
+    expect(withReturn.data.return.evidence.length).toBeGreaterThanOrEqual(1);
+    withReturn.data.return.evidence.forEach((photo) => {
+      expect(new Date(photo.capturedAt).getTime(), `capturedAt ${photo.capturedAt}`).not.toBeNaN();
+      expect(['camera', 'camera-fallback']).toContain(photo.source);
+    });
+    expect(withReturn.data.return.evidenceIntegrity.photos).toBe(withReturn.data.return.evidence.length);
+
+    // Support only: a buyer is refused.
+    const asBuyer = await api.req('get', `/api/admin/disputes/${disputedTxnId}`, { token: buyerToken });
+    expect(asBuyer.status).toBe(403);
+  });
+
   test('S30.B4 resolve the dispute -> refunded', async () => {
     const txnId = state.txns.S30_dispute.id;
     const r = await api.req('post', `/api/orders/${txnId}/resolve-dispute`, {

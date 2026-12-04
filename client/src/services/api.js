@@ -256,6 +256,7 @@ export const getAdminListings = (params) => api.get('/admin/listings', { params 
 export const deleteAdminListing = (id) => withValidResourceId(id, 'admin listing', () => api.delete(`/admin/listings/${id}`));
 export const getAdminReports = (params) => api.get('/admin/reports', { params });
 export const updateAdminReportStatus = (id, status) => withValidResourceId(id, 'admin report', () => api.put(`/admin/reports/${id}/status`, { status }));
+export const getAdminDispute = (transactionId) => api.get(`/admin/disputes/${transactionId}`);
 export const getAdminTransactions = (params) => api.get('/admin/transactions', { params });
 export const adminRefundTransaction = (id) => withValidResourceId(id, 'transaction', () => api.post(`/admin/transactions/${id}/refund`));
 export const autoSuspendUsers = () => api.post('/admin/auto-suspend');

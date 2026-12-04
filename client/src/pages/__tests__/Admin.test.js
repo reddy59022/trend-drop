@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 jest.mock('../../services/api');
@@ -23,12 +23,13 @@ import api from '../../services/api';
 import {
   getAdminDashboard, getAdminUsers, updateUserRole, suspendUser, unsuspendUser,
   getAdminListings, deleteAdminListing, getAdminReports, updateAdminReportStatus,
-  getAdminTransactions, adminRefundTransaction, autoSuspendUsers, getPendingSellerVerifications, reviewSellerBadge,
+  getAdminTransactions, getAdminDispute, adminRefundTransaction, autoSuspendUsers, getPendingSellerVerifications, reviewSellerBadge,
   getInsuranceClaims, reviewInsuranceClaim, auditSettlements, reconcileSettlements,
   getSellerRiskQueue, reviewSellerRisk,
 } from '../../services/api';
 import { promptText } from '../../services/native';
 import { setAuth, setThemeStore, setCartStore, setConfirm, resetTestState, resetApiMock, renderPage, authUser } from '../../test-utils';
+import { formatDateTime } from '../../utils/helpers';
 import { toast } from 'react-toastify';
 
 import Admin from '../Admin';
@@ -325,6 +326,101 @@ describe('Admin write actions: confirmation and announcement', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Force refund?', danger: true })));
     await waitFor(() => expect(adminRefundTransaction).toHaveBeenCalledWith('t1'));
     expect(toast.success).toHaveBeenCalledWith('Refund issued');
+  });
+
+  test('a disputed order opens the dispute view with per-photo capture proof', async () => {
+    const capturedAt = '2026-12-01T09:15:00.000Z';
+    const later = '2026-12-01T09:16:20.000Z';
+    getAdminTransactions.mockResolvedValue({ data: { transactions: [{
+      _id: 'txn-disputed', buyer: { name: 'Buyer' }, seller: { name: 'Seller' },
+      listing: { title: 'Wool Coat' }, paymentBreakdown: { totalPaid: 89 }, currency: 'USD',
+      status: 'disputed', dispute: { reason: 'Item not as described', filedAt: capturedAt },
+    }], totalPages: 1 } });
+    getAdminDispute.mockResolvedValue({ data: {
+      transaction: {
+        id: 'txn-disputed', status: 'disputed', currency: 'USD', amount: 89,
+        buyer: { name: 'Buyer', email: 'buyer@test.com' },
+        seller: { name: 'Seller', email: 'seller@test.com' },
+        listing: { title: 'Wool Coat' },
+        dispute: { reason: 'Item not as described', filedAt: capturedAt, responseDeadline: later },
+      },
+      return: {
+        id: 'ret-1', status: 'disputed', reason: 'Item not as described',
+        description: 'Coat has a stain',
+        images: ['https://cdn.test/one.jpg', 'https://cdn.test/two.jpg'],
+        evidence: [
+          { url: 'https://cdn.test/one.jpg', sha256: 'a'.repeat(64), capturedAt, receivedAt: capturedAt, source: 'camera' },
+          { url: 'https://cdn.test/two.jpg', sha256: 'b'.repeat(64), capturedAt: later, receivedAt: later, source: 'camera' },
+        ],
+        evidenceIntegrity: { photos: 2, liveWindowSeconds: 120, firstCapturedAt: capturedAt, lastCapturedAt: later },
+      },
+    } });
+
+    renderPage(<Admin />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Transactions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /View dispute and capture proof for Wool Coat/i }));
+
+    expect(getAdminDispute).toHaveBeenCalledWith('txn-disputed');
+    const dialog = await screen.findByRole('dialog', { name: /Dispute — Wool Coat/i });
+    expect(dialog).toHaveTextContent(/Item not as described/);
+    expect(dialog).toHaveTextContent(/Coat has a stain/);
+
+    const proof = within(dialog).getByTestId('return-capture-proof');
+    expect(proof).toHaveTextContent(/Live capture proof \(2\)/i);
+    expect(proof).toHaveTextContent(`Captured ${formatDateTime(capturedAt)}`);
+    expect(proof).toHaveTextContent(`Captured ${formatDateTime(later)}`);
+    expect(within(proof).getAllByText('Live')).toHaveLength(2);
+    expect(proof).toHaveTextContent(/All 2 photos fall inside one 2-minute window/i);
+  });
+
+  test('a disputed order with a pre-capture return shows unverified photos', async () => {
+    getAdminTransactions.mockResolvedValue({ data: { transactions: [{
+      _id: 'txn-legacy', buyer: { name: 'Buyer' }, seller: { name: 'Seller' },
+      listing: { title: 'Old Boots' }, paymentBreakdown: { totalPaid: 40 }, currency: 'USD',
+      status: 'disputed', dispute: { reason: 'Wrong item received', filedAt: '2026-12-01T09:15:00.000Z' },
+    }], totalPages: 1 } });
+    getAdminDispute.mockResolvedValue({ data: {
+      transaction: {
+        id: 'txn-legacy', status: 'disputed', currency: 'USD', amount: 40,
+        buyer: { name: 'Buyer' }, seller: { name: 'Seller' }, listing: { title: 'Old Boots' },
+        dispute: { reason: 'Wrong item received', filedAt: '2026-12-01T09:15:00.000Z' },
+      },
+      return: { id: 'ret-old', status: 'disputed', reason: 'Wrong item received', images: ['https://cdn.test/old.jpg'], evidence: [], evidenceIntegrity: { photos: 0 } },
+    } });
+
+    renderPage(<Admin />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Transactions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /View dispute and capture proof for Old Boots/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Dispute — Old Boots/i });
+    const proof = within(dialog).getByTestId('return-capture-proof');
+    expect(proof).toHaveTextContent(/Attached photos \(1\)/i);
+    expect(proof).toHaveTextContent(/Not verified/);
+    expect(proof).not.toHaveTextContent(/Live capture proof/i);
+  });
+
+  test('a disputed order with no return says so instead of showing a blank proof block', async () => {
+    getAdminTransactions.mockResolvedValue({ data: { transactions: [{
+      _id: 'txn-no-return', buyer: { name: 'Buyer' }, seller: { name: 'Seller' },
+      listing: { title: 'Lost Parcel' }, paymentBreakdown: { totalPaid: 20 }, currency: 'USD',
+      status: 'disputed', dispute: { reason: 'Package never arrived', filedAt: '2026-12-01T09:15:00.000Z' },
+    }], totalPages: 1 } });
+    getAdminDispute.mockResolvedValue({ data: {
+      transaction: {
+        id: 'txn-no-return', status: 'disputed', currency: 'USD', amount: 20,
+        buyer: { name: 'Buyer' }, seller: { name: 'Seller' }, listing: { title: 'Lost Parcel' },
+        dispute: { reason: 'Package never arrived', filedAt: '2026-12-01T09:15:00.000Z' },
+      },
+      return: null,
+    } });
+
+    renderPage(<Admin />);
+    fireEvent.click(await screen.findByRole('tab', { name: /Transactions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /View dispute and capture proof for Lost Parcel/i }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Dispute — Lost Parcel/i });
+    expect(within(dialog).getByText(/No return is attached to this dispute/i)).toBeInTheDocument();
+    expect(within(dialog).queryByTestId('return-capture-proof')).not.toBeInTheDocument();
   });
 
   test('settlements tab audits and can pay the held backlog', async () => {

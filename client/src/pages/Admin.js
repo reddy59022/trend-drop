@@ -14,6 +14,7 @@ import {
   getAdminReports,
   updateAdminReportStatus,
   getAdminTransactions,
+  getAdminDispute,
   adminRefundTransaction,
   autoSuspendUsers,
   getPendingSellerVerifications,
@@ -36,6 +37,7 @@ import { FaShieldAlt, FaUsers, FaList, FaFlag, FaExchangeAlt, FaSearch, FaTimes,
 import { displayDate, formatPrice } from '../utils/helpers';
 import { promptText } from '../services/native';
 import useDialogA11y from '../hooks/useDialogA11y';
+import ReturnCaptureProof from '../components/ReturnCaptureProof';
 
 const ADMIN_TABS = ['dashboard', 'users', 'risk', 'identity', 'auction-access', 'listings', 'reports', 'transactions', 'verifications', 'insurance', 'settlements'];
 const ADMIN_ONLY_TABS = ['risk', 'identity', 'auction-access', 'verifications', 'insurance'];
@@ -72,6 +74,10 @@ const Admin = () => {
   const [reinstatementFilter, setReinstatementFilter] = useState('pending');
   const [reinstatementActionId, setReinstatementActionId] = useState('');
   const [identityDetail, setIdentityDetail] = useState(null);
+  // Support's dispute view: the disputed order plus the buyer's live capture
+  // proof for the return behind it.
+  const [disputeDetail, setDisputeDetail] = useState(null);
+  const [disputeLoading, setDisputeLoading] = useState('');
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -229,6 +235,21 @@ const Admin = () => {
       toast.error(error.response?.data?.message || 'Could not update the report');
     }
   };
+
+  const handleOpenDispute = async (transactionId) => {
+    setDisputeLoading(transactionId);
+    try {
+      const res = await getAdminDispute(transactionId);
+      setDisputeDetail(res.data);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Could not load this dispute');
+    } finally {
+      setDisputeLoading('');
+    }
+  };
+
+  const DISPUTE_STATUSES = ['disputed', 'dispute_resolved', 'chargeback_open', 'chargeback_won', 'chargeback_lost'];
+  const isDisputeRow = (t) => DISPUTE_STATUSES.includes(t.status) || Boolean(t.dispute?.reason || t.dispute?.filedAt);
 
   const handleRefund = async (transactionId) => {
     const ok = await confirmDialog({
@@ -1368,11 +1389,23 @@ const Admin = () => {
                         </td>
                         {user.role === 'admin' && (
                           <td style={{ padding: '12px 16px' }}>
+                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            {isDisputeRow(t) && (
+                              <button
+                                onClick={() => handleOpenDispute(t._id)}
+                                className="btn btn-sm btn-outline"
+                                aria-label={`View dispute and capture proof for ${t.listing?.title || 'this order'}`}
+                                disabled={disputeLoading === t._id}
+                              >
+                                <FaFileAlt size={12} /> {disputeLoading === t._id ? 'Loading…' : 'View dispute'}
+                              </button>
+                            )}
                             {t.status !== 'refunded' && (
                               <button onClick={() => handleRefund(t._id)} className="btn btn-sm" style={{ background: 'rgba(255,23,68,0.1)', color: 'var(--td-error)', border: 'none' }}>
                                 <FaBan size={12} /> Force Refund
                               </button>
                             )}
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -1385,6 +1418,68 @@ const Admin = () => {
         </div>
       )}
       </div>
+          {disputeDetail && (
+            <div className="modal-overlay" onClick={() => setDisputeDetail(null)}>
+              <div
+                className="modal-content glass-card"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-dispute-title"
+                onClick={(e) => e.stopPropagation()}
+                style={{ maxWidth: 680, width: '100%', maxHeight: '86vh', overflowY: 'auto' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+                  <h2 id="admin-dispute-title" style={{ fontSize: 18, margin: 0 }}>
+                    Dispute — {disputeDetail.transaction?.listing?.title || 'Order'}
+                  </h2>
+                  <button className="btn btn-sm" onClick={() => setDisputeDetail(null)} aria-label="Close dispute details">
+                    <FaTimes /> Close
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10, fontSize: 13, marginBottom: 14 }}>
+                  <div><strong>Status</strong><div>{disputeDetail.transaction?.status || '—'}</div></div>
+                  <div><strong>Buyer</strong><div>{disputeDetail.transaction?.buyer?.name || '—'}</div><div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{disputeDetail.transaction?.buyer?.email || ''}</div></div>
+                  <div><strong>Seller</strong><div>{disputeDetail.transaction?.seller?.name || '—'}</div><div style={{ color: 'var(--td-text-tertiary)', fontSize: 12 }}>{disputeDetail.transaction?.seller?.email || ''}</div></div>
+                  <div><strong>Amount</strong><div>{formatPrice(disputeDetail.transaction?.amount || 0, disputeDetail.transaction?.currency || 'USD')}</div></div>
+                </div>
+
+                <div style={{ fontSize: 13, marginBottom: 14 }}>
+                  <div><strong>Dispute reason:</strong> {disputeDetail.transaction?.dispute?.reason || 'Not recorded'}</div>
+                  {disputeDetail.transaction?.dispute?.filedAt && (
+                    <div style={{ color: 'var(--td-text-tertiary)' }}>
+                      Filed {displayDate(disputeDetail.transaction.dispute.filedAt)}
+                      {disputeDetail.transaction.dispute.responseDeadline ? ` · response due ${displayDate(disputeDetail.transaction.dispute.responseDeadline)}` : ''}
+                    </div>
+                  )}
+                  {disputeDetail.transaction?.dispute?.resolution && (
+                    <div><strong>Resolution:</strong> {disputeDetail.transaction.dispute.resolution}</div>
+                  )}
+                </div>
+
+                <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Buyer&apos;s photos</h3>
+                {(() => {
+                  const ret = disputeDetail.return;
+                  const hasPhotos = Boolean(ret && ((ret.evidence && ret.evidence.length > 0) || (ret.images && ret.images.length > 0)));
+                  if (!ret) {
+                    return <p style={{ fontSize: 13, color: 'var(--td-text-tertiary)', margin: 0 }}>No return is attached to this dispute.</p>;
+                  }
+                  return (
+                    <>
+                      <p style={{ fontSize: 12, color: 'var(--td-text-tertiary)', margin: '0 0 8px' }}>
+                        Return {ret.status} · {ret.reason || 'no reason recorded'}{ret.description ? ` · “${ret.description}”` : ''}
+                      </p>
+                      {hasPhotos ? (
+                        <ReturnCaptureProof evidence={ret.evidence} images={ret.images} integrity={ret.evidenceIntegrity} />
+                      ) : (
+                        <p style={{ fontSize: 13, color: 'var(--td-text-tertiary)', margin: 0 }}>The return behind this dispute has no photos.</p>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
     </div>
   );
 };

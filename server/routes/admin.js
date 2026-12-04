@@ -11,6 +11,7 @@ const restoreListingInventory = require('../utils/restoreListingInventory');
 const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
 const Report = require('../models/Report');
+const Return = require('../models/Return');
 const Offer = require('../models/Offer');
 const SellerBadge = require('../models/SellerBadge');
 const AuctionAccessRequest = require('../models/AuctionAccessRequest');
@@ -725,6 +726,74 @@ router.get('/transactions', async (req, res) => {
     });
   } catch (error) {
     console.error('Admin list transactions error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// GET /api/admin/disputes/:transactionId - Support view of a disputed order.
+//
+// Deciding a dispute means judging the buyer's photos, and after returns began
+// requiring live capture the photos carry proof: the moment the buyer's device
+// took each one and whether it came from a capture session or was merely
+// attached. Support saw none of that, so this returns the dispute, the return
+// behind it and the verified evidence records in one call.
+router.get('/disputes/:transactionId', async (req, res) => {
+  try {
+    if (!isValidObjectId(req.params.transactionId)) {
+      return res.status(400).json({ message: 'Invalid transaction ID' });
+    }
+    const txn = await Transaction.findById(req.params.transactionId)
+      .populate('buyer', 'name email')
+      .populate('seller', 'name email')
+      .populate('listing', 'title');
+    if (!txn) return res.status(404).json({ message: 'Transaction not found' });
+
+    const returnRequest = await Return.findOne({ transaction: txn._id })
+      .select('status reason description images evidence evidenceIntegrity createdAt')
+      .lean();
+
+    const dispute = txn.dispute && (txn.dispute.filedAt || txn.dispute.reason)
+      ? {
+        reason: txn.dispute.reason || '',
+        filedAt: txn.dispute.filedAt || null,
+        filedBy: txn.dispute.filedBy || null,
+        responseDeadline: txn.dispute.responseDeadline || null,
+        resolution: txn.dispute.resolution || '',
+        resolvedAt: txn.dispute.resolvedAt || null,
+      }
+      : null;
+
+    res.json({
+      transaction: {
+        id: txn._id,
+        status: txn.status,
+        currency: txn.currency || 'USD',
+        amount: txn.paymentBreakdown?.totalPaid || txn.itemPrice || 0,
+        createdAt: txn.createdAt,
+        buyer: txn.buyer ? { name: txn.buyer.name, email: txn.buyer.email } : null,
+        seller: txn.seller ? { name: txn.seller.name, email: txn.seller.email } : null,
+        listing: txn.listing ? { title: txn.listing.title } : null,
+        dispute,
+      },
+      return: returnRequest ? {
+        id: returnRequest._id,
+        status: returnRequest.status,
+        reason: returnRequest.reason || '',
+        description: returnRequest.description || '',
+        createdAt: returnRequest.createdAt,
+        images: returnRequest.images || [],
+        evidence: (returnRequest.evidence || []).map((item) => ({
+          url: item.url || '',
+          sha256: item.sha256 || '',
+          capturedAt: item.capturedAt || null,
+          receivedAt: item.receivedAt || null,
+          source: item.source || 'camera',
+        })),
+        evidenceIntegrity: returnRequest.evidenceIntegrity || {},
+      } : null,
+    });
+  } catch (error) {
+    console.error('Admin dispute detail error:', error);
     res.status(500).json({ message: 'Server error' });
   }
 });
