@@ -1028,19 +1028,25 @@ describe('single confirm branches', () => {
     expect(res.body.paymentReleased).toBe(false);
   });
 
-  test('accepted offer purchase with a wrecked consumption writes it back (catch path)', async () => {
+  test('a failed atomic offer claim rolls back instead of selling twice (catch path)', async () => {
     const listing = await makeListing(seller.user, 55);
     const price = 45;
     const offer = await acceptedOffer(buyer.user, seller.user, listing, price);
     const created = await runCreateIntent(buyer, { items: [{ listingId: listing._id.toString(), offerId: offer._id.toString() }] });
     const piId = created.body.paymentIntentId;
     global.__mockPaymentIntents[piId].status = 'requires_capture';
-    const saveSpy = jest.spyOn(Offer.prototype, 'save').mockRejectedValueOnce(new Error('offer save failed'));
+    // R39: consumption is a conditional claim, not a read-then-save. When the
+    // claim itself fails, the sale cannot prove it exclusively owns the deal, so
+    // the order rolls back and the agreement stays usable.
+    const claimSpy = jest.spyOn(Offer, 'findOneAndUpdate')
+      .mockRejectedValueOnce(new Error('offer claim failed'));
     const res = await postConfirm({ paymentIntentId: piId, listingId: listing._id.toString() });
-    expect(res.status).toBe(200);
-    saveSpy.mockRestore();
+    claimSpy.mockRestore();
+    expect(res.status).toBe(500);
     const remaining = await Offer.findById(offer._id);
     expect(remaining.status).toBe('accepted');
+    expect(await Transaction.countDocuments({ 'paymentBreakdown.paymentIntentId': piId })).toBe(0);
+    expect(global.__mockPaymentIntents[piId].status).toBe('canceled');
   });
 
   test('auto-payout creation failure is absorbed (catch path)', async () => {

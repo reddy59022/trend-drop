@@ -1381,6 +1381,45 @@ router.post('/confirm-batch', auth, async (req, res) => {
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
 
+    // OFFER CONSUMPTION IS ATOMIC: an accepted offer funds exactly ONE
+    // purchase. Phase 1 read each offer as 'accepted' and Phase 3 used to save
+    // status:'completed' unconditionally, so two checkouts racing on the same
+    // deal both sold at the negotiated price. Claim every offer before capture:
+    // a loser never charges the buyer, refunds the labels it just bought and
+    // releases the hold. The transaction is stamped on the offer in Phase 3.
+    for (const plan of orderPlans) {
+      if (!plan.offer) continue;
+      const claimedOffer = await Offer.findOneAndUpdate(
+        { _id: plan.offer._id, status: 'accepted' },
+        { $set: { status: 'completed', transaction: null } },
+        { new: true },
+      );
+      if (!claimedOffer) {
+        // Hand back the deals this request already claimed: nothing is being
+        // sold, so no agreement may stay consumed by it.
+        for (const prior of revertedOffers) {
+          try {
+            await Offer.updateOne(
+              { _id: prior.offerId, status: 'completed', transaction: null },
+              { $set: { status: 'accepted', transaction: null } },
+            );
+          } catch (e) { console.error('Offer claim rollback failed:', e.message); }
+        }
+        revertedOffers.length = 0;
+        for (const label of purchasedLabels) await refundLabelWithRetry(label.shipmentId);
+        purchasedLabels.length = 0;
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
+        await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+        return res.status(409).json({
+          message: 'This offer has already been used for another purchase.',
+          failedItem: String(plan.listing._id),
+        });
+      }
+      // Claimed by THIS request: a rollback must hand it back as 'accepted'.
+      revertedOffers.push({ offerId: claimedOffer._id, previousStatus: 'accepted', previousTransaction: null });
+    }
+
     // Account credit is spent against the combined order total. Mixed-currency
     // carts are refused rather than converted at an implicit rate.
     if (requestedCredit > 0) {
@@ -1608,20 +1647,13 @@ router.post('/confirm-batch', auth, async (req, res) => {
       createdTransactions.push(txn);
       
       if (offer) {
-        // Capture the pre-purchase state BEFORE mutating, so a rollback
-        // restores exactly what was there rather than assuming defaults.
-        const priorOfferStatus = offer.status;
-        const priorOfferTransaction = offer.transaction ?? null;
-        offer.status = 'completed';
-        offer.transaction = txn._id;
-        await offer.save();
-        // Track for rollback: a failed checkout must hand the offer back to
-        // the buyer as 'accepted', not leave it stranded at 'completed'.
-        revertedOffers.push({
-          offer,
-          previousStatus: priorOfferStatus,
-          previousTransaction: priorOfferTransaction,
-        });
+        // The deal was claimed atomically before capture; only link it to the
+        // order it funded. Registering the claim as close (not re-writing the
+        // status) keeps a concurrent loser from ever sharing the agreement.
+        await Offer.updateOne(
+          { _id: offer._id, status: 'completed', transaction: null },
+          { $set: { transaction: txn._id } },
+        );
       }
 
       // ANY successful purchase transitions the listing to SOLD
@@ -1991,9 +2023,12 @@ router.post('/confirm-batch', auth, async (req, res) => {
     await reverseTrackedBoostEntries(boostLedgerEntries);
     for (const r of revertedOffers) {
       try {
-        r.offer.status = r.previousStatus || 'accepted';
-        r.offer.transaction = r.previousTransaction ?? null;
-        await r.offer.save();
+        // Restore only the claim this request took (still 'completed'): another
+        // request's committed sale must never be reopened by this rollback.
+        await Offer.updateOne(
+          { _id: r.offerId, status: 'completed' },
+          { $set: { status: r.previousStatus || 'accepted', transaction: r.previousTransaction ?? null } },
+        );
       } catch (e) {}
     }
 
@@ -2047,6 +2082,7 @@ router.post('/confirm', auth, async (req, res) => {
   let boostFeeRecorded = false;
   let sellerCredited = false;
   const sellerCreditReversals = [];
+  const claimedOfferIds = [];
   let boostFee = 0;
   let createdLabel = null;
   let accountCreditApplied = 0;
@@ -2211,11 +2247,65 @@ router.post('/confirm', auth, async (req, res) => {
       chosen = candidates[0];
     }
     const { salePrice, breakdown } = chosen;
+
+    // DISCOUNT OWNERSHIP (parity with confirm-batch): promo/bundle discounts are
+    // seller-funded, so the discount recorded on the receipt and deducted from
+    // the seller's proceeds belongs to the seller whose line it discounted.
+    // create-intent only mints a promo discount on the promo owner's line and a
+    // bundle discount per owning seller, so a single-item intent can only carry
+    // this listing's seller's discounts; legacy intents without ownership
+    // metadata keep their historical behaviour.
+    const currency = listing.currency || 'USD';
+    const md = paymentIntent.metadata || {};
+    let bundleDiscountBySeller = {};
+    try {
+      const parsed = JSON.parse(md.bundleDiscountBySeller || '{}');
+      if (parsed && typeof parsed === 'object') bundleDiscountBySeller = parsed;
+    } catch (e) { bundleDiscountBySeller = {}; }
+    const sellerKey = String(listing.seller);
+    let discountUsd = 0;
+    if (Number(md.promoDiscount) > 0
+      && (!md.promoSellerId || String(md.promoSellerId) === sellerKey)) {
+      discountUsd += Number(md.promoDiscount);
+    }
+    if (Number(md.bundleDiscount) > 0) {
+      const sellerBundle = Number(bundleDiscountBySeller[sellerKey]) || 0;
+      discountUsd += sellerBundle > 0
+        ? sellerBundle
+        : (Object.keys(bundleDiscountBySeller).length === 0 ? Number(md.bundleDiscount) : 0);
+    }
+    discountUsd = Math.round(discountUsd * 100) / 100;
+    // The discount is a USD settlement amount; the receipt is in the listing's
+    // currency, and it can never exceed the item it discounts.
+    const discountLocal = Math.min(
+      Math.round(convertPrice(discountUsd, currency) * 100) / 100,
+      breakdown.buyer.itemPrice,
+    );
+    const discountedUnitPrice = Math.round((salePrice - discountLocal) * 100) / 100;
+    // Commission, protection and earnings follow the price the buyer actually
+    // pays: crediting list-price earnings against a discounted charge pays out
+    // money the platform never collected.
+    const discountedBreakdown = discountLocal > 0
+      ? calculatePaymentBreakdown(
+        discountedUnitPrice, sellerCountry, toCountry, listing.weight || 0.5, 1, { freeShipping },
+      )
+      : breakdown;
+    // Fees are capped by what the line actually sold for, so a heavy discount
+    // can never record a commission larger than the discounted subtotal.
+    const lineLedger = allocateLineLedger({
+      discountedSubtotal: discountedUnitPrice,
+      platformFee: discountedBreakdown.seller.platformFee,
+      boostFee: getBoostFee(listing, discountedUnitPrice),
+    });
+
     // Capture no more than the order charges: an over-authorization (test
     // mocks, or pricing that moved down after authorization) must never
     // over-charge the buyer. Null captures the full amount (exact matches).
-    // The orderCents > 0 guard keeps a fully-discounted order (metaDiscount
-    // can exceed totalPaid) from producing a negative partial capture.
+    // Parity uses the authorization-level discount (create-intent subtracted
+    // promo + bundle from the hold), which is the same figure the seller-funded
+    // discountLocal resolves to for every intent create-intent can mint. The
+    // orderCents > 0 guard keeps a fully-discounted order from producing a
+    // negative partial capture.
     const orderCents = expectedCentsFor(breakdown);
     const captureAmount = (Number.isFinite(authorizedCents) && orderCents > 0 && authorizedCents > orderCents)
       ? orderCents
@@ -2273,9 +2363,10 @@ router.post('/confirm', auth, async (req, res) => {
     }
     const label = createdLabel;
 
-    // Boost fee: flat % of sale price, charged only upon successful sale
-    // (offer purchases: the negotiated sale price, not list price)
-    boostFee = getBoostFee(listing, salePrice);
+    // Boost fee: flat % of the discounted sale price, charged only upon a
+    // successful sale (offer purchases: the negotiated sale price, not list
+    // price) and capped by the line's own proceeds.
+    boostFee = lineLedger.boostFee;
 
     // Postage funding gate: free shipping and carrier rates above the buyer's
     // shipping charge are funded from this sale's seller earnings. If even that
@@ -2285,7 +2376,7 @@ router.post('/confirm', auth, async (req, res) => {
       postageFunding = requirePostageFunded({
         labelCost: label.cost || 0,
         buyerShipping: breakdown.buyer.shippingCost,
-        sellerEarnings: Math.max(0, Math.round((breakdown.seller.sellerEarnings - boostFee) * 100) / 100),
+        sellerEarnings: lineLedger.sellerEarnings,
       });
     } catch (fundingError) {
       console.error('Single-order postage funding failed:', fundingError.message);
@@ -2293,6 +2384,30 @@ router.post('/confirm', auth, async (req, res) => {
       await refundOrReleaseIntent(paymentIntent, paymentIntentId);
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
+    // OFFER CONSUMPTION IS ATOMIC (parity with the buy-now path and
+    // confirm-batch): an accepted offer funds exactly ONE purchase. A
+    // read-then-save let two confirms racing on the same deal both sell at the
+    // negotiated price — two transactions, two labels, two seller credits for
+    // one agreement. Claiming before capture means the loser never charges the
+    // buyer: the label is refunded and the hold released.
+    if (chosen.offer) {
+      const claimedOffer = await Offer.findOneAndUpdate(
+        { _id: chosen.offer._id, status: 'accepted' },
+        { $set: { status: 'completed', transaction: null } },
+        { new: true },
+      );
+      if (!claimedOffer) {
+        await refundLabelWithRetry(label.shipmentId);
+        createdLabel = null;
+        await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+        return res.status(409).json({
+          message: 'This offer has already been used for another purchase.',
+          paymentReleased: true,
+        });
+      }
+      claimedOfferIds.push(claimedOffer._id);
+    }
+
     if (requestedCredit > 0) {
       const failCredit = async (message) => {
         await refundLabelWithRetry(label.shipmentId);
@@ -2306,7 +2421,7 @@ router.post('/confirm', auth, async (req, res) => {
       if ((listing.currency || 'USD') !== accountCurrency) {
         return failCredit('Account credit can only be used when the order currency matches your account currency.');
       }
-      const orderTotal = Math.round((breakdown.buyer.totalPaid - metaDiscount) * 100) / 100;
+      const orderTotal = Math.round((breakdown.buyer.totalPaid - discountLocal) * 100) / 100;
       if (requestedCredit > orderTotal) {
         return failCredit('Account credit cannot exceed the order total.');
       }
@@ -2331,19 +2446,24 @@ router.post('/confirm', auth, async (req, res) => {
       listing: listingId,
       buyer: req.user._id,
       seller: listing.seller,
-      itemPrice: salePrice,
-      currency: listing.currency || 'USD',
+      itemPrice: discountedUnitPrice,
+      currency,
       paymentBreakdown: {
-        subtotal: breakdown.buyer.itemPrice,
+        subtotal: discountedUnitPrice,
+        originalSubtotal: salePrice,
+        discountAmount: discountLocal,
+        // The discount is denominated in the line's own currency, so a receipt
+        // never formats a euro saving with a dollar sign.
+        discountCurrency: currency,
         shippingCost: breakdown.buyer.shippingCost,
         buyerProtectionFee: breakdown.buyer.buyerProtectionFee,
         buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
         tax: 0,
-        totalPaid: breakdown.buyer.totalPaid,
+        totalPaid: Math.round((breakdown.buyer.totalPaid - discountLocal) * 100) / 100,
         accountCredit: accountCreditApplied,
-        cashPaid: Math.round((breakdown.buyer.totalPaid - metaDiscount - accountCreditApplied) * 100) / 100,
-        platformFee: breakdown.seller.platformFee,
-        platformFeePercent: breakdown.seller.platformFeePercent,
+        cashPaid: Math.round((breakdown.buyer.totalPaid - discountLocal - accountCreditApplied) * 100) / 100,
+        platformFee: lineLedger.platformFee,
+        platformFeePercent: discountedBreakdown.seller.platformFeePercent,
         shippingPayout: 0,
         labelCost: postageFunding.labelCost,
         sellerPostageSubsidy: postageFunding.sellerSubsidy,
@@ -2374,7 +2494,16 @@ router.post('/confirm', auth, async (req, res) => {
       vendorSplits: vendorSplit.splits,
     });
 
-    const creditCents = toUsdCents(accountCreditApplied, listing.currency || 'USD');
+    // Stamp the claimed deal with its order. The claim already guarantees no
+    // other request can sell it; this only links the agreement to the sale.
+    if (claimedOfferIds.length > 0) {
+      await Offer.updateOne(
+        { _id: claimedOfferIds[0], status: 'completed' },
+        { $set: { transaction: createdTransaction._id } },
+      );
+    }
+
+    const creditCents = toUsdCents(accountCreditApplied, currency);
     const cashCents = Math.max(0, orderCents - creditCents);
     let captureResult;
     if (accountCreditApplied > 0 && cashCents === 0) {
@@ -2460,9 +2589,9 @@ router.post('/confirm', auth, async (req, res) => {
           transaction: createdTransaction._id,
           listing: listingId,
           currency: createdTransaction.currency || 'USD',
-          salePrice: breakdown.buyer.itemPrice,
-          commissionRate: breakdown.seller.platformFeePercent / 100,
-          commissionAmount: breakdown.seller.platformFee,
+          salePrice: discountedUnitPrice,
+          commissionRate: discountedBreakdown.seller.platformFeePercent / 100,
+          commissionAmount: lineLedger.platformFee,
           payoutAmount: vendorSplit.primary.amount,
           vendorShareAmount: vendorSplit.vendorShareAmount,
           vendorSplits: vendorSplit.vendors.map((share) => ({
@@ -2478,20 +2607,6 @@ router.post('/confirm', auth, async (req, res) => {
       }
     } catch (pErr) {
       console.error('Auto-payout creation error:', pErr.message);
-    }
-
-    // Consume the negotiated deal (parity with /transactions/offer/:id and
-    // confirm-batch): an accepted offer funds exactly one purchase. Saved only
-    // after every money step succeeded — a rollback before this point leaves
-    // the offer 'accepted', matching the refunded/released payment.
-    if (chosen.offer) {
-      try {
-        chosen.offer.status = 'completed';
-        chosen.offer.transaction = createdTransaction._id;
-        await chosen.offer.save();
-      } catch (e) {
-        console.error('Offer consumption failed:', e.message);
-      }
     }
 
     await createdTransaction.populate(['buyer', 'seller', 'listing']);
@@ -2559,6 +2674,16 @@ router.post('/confirm', auth, async (req, res) => {
       } catch (e) {
         console.error('Transaction/notification cleanup failed:', e.message);
       }
+    }
+    // Hand a claimed deal back: no charge stands, so the buyer must be able to
+    // buy at the negotiated price again.
+    for (const offerId of claimedOfferIds) {
+      try {
+        await Offer.updateOne(
+          { _id: offerId, status: 'completed' },
+          { $set: { status: 'accepted', transaction: null } },
+        );
+      } catch (e) { console.error('Offer claim rollback failed:', e.message); }
     }
 
     // CHECKOUT IDEMPOTENCY: a parallel double-confirm lost the (payment
