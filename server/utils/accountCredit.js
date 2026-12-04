@@ -50,8 +50,15 @@ const restoreReservedCredit = async (userId, amount, currency) => {
  * transaction row is the idempotency marker shared by cancellation, returns
  * and provider-refund webhooks.
  */
-const restoreTransactionCredit = async (transaction, { reason = 'refund' } = {}) => {
-  const credit = normalizeCredit(transaction?.paymentBreakdown?.accountCredit);
+const restoreTransactionCredit = async (transaction, { reason = 'refund', amount } = {}) => {
+  const fullCredit = normalizeCredit(transaction?.paymentBreakdown?.accountCredit);
+  if (fullCredit <= 0) return 0;
+  // A partial refund returns only its own share of the credit. Restoring the
+  // whole amount over-credited the buyer: the un-refunded credit was still on
+  // their balance and had never been returned to cash.
+  const credit = amount === undefined
+    ? fullCredit
+    : Math.min(fullCredit, normalizeCredit(amount));
   if (credit <= 0) return 0;
   const currency = String(transaction?.currency || 'USD').toUpperCase();
   const buyer = await User.findById(transaction.buyer).select('balance.currency');
@@ -77,6 +84,7 @@ const restoreTransactionCredit = async (transaction, { reason = 'refund' } = {})
       $set: {
         'paymentBreakdown.accountCreditRestoredAt': new Date(),
         'paymentBreakdown.accountCreditRestoredReason': reason,
+        'paymentBreakdown.accountCreditRestoredAmount': credit,
       },
     },
     { new: true },

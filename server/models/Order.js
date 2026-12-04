@@ -117,6 +117,9 @@ const orderSchema = new mongoose.Schema({
     status: { type: String, enum: ['pending', 'requires_capture', 'captured', 'refunded', 'failed'], default: 'captured' },
     currency: { type: String, default: 'USD' },
     totalHeld: { type: Number, default: 0 },
+    // Money already returned against this order (cash + restored credit),
+    // accumulated by syncOrderFromTransaction as items are refunded.
+    refundAmount: { type: Number, default: 0 },
   },
   // Cancellation audit trail (set by the order lifecycle when a full or
   // partial refund/cancel settles). refundAmount accumulates across all

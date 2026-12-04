@@ -16,6 +16,7 @@ const User = require('../models/User');
 const Payout = require('../models/Payout');
 const PendingUser = require('../models/PendingUser');
 const Auction = require('../models/Auction');
+const AuctionBidAuthorization = require('../models/AuctionBidAuthorization');
 const Return = require('../models/Return');
 const Offer = require('../models/Offer');
 
@@ -117,7 +118,9 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
     // Card refund covers the cash part only; the account-credit part is
     // restored to the buyer's balance instead of paid out twice.
     const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+    const { markCashRefundIssued } = require('../utils/refunds');
     const creditRefund = splitCreditRefund(claimed, Number(claimed.paymentBreakdown?.totalPaid || 0));
+    let moneyRefunded = false;
     try {
       if (!paymentIntentId) throw new Error('Missing payment provider reference; cancellation requires manual finance reconciliation');
       // Strict lookup: retrievePaymentIntent intentionally fabricates a
@@ -132,6 +135,12 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
       else if (intent.status === 'succeeded') {
         if (creditRefund.cash > 0) {
           await issueRefund(paymentIntentId, creditRefund.cash, claimed.currency || 'USD');
+          // The buyer's money is back even if the local unwind below fails.
+          await markCashRefundIssued(claimed._id, {
+            amount: creditRefund.cash,
+            currency: claimed.currency || 'USD',
+          });
+          moneyRefunded = true;
         }
       }
       else if (!['canceled', 'cancelled', 'refunded'].includes(intent.status)) {
@@ -164,13 +173,25 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
           { $set: { 'balance.pending': { $max: [0, { $subtract: [{ $ifNull: ['$balance.pending', 0] }, sellerEarnings] }] }, 'balance.totalEarned': { $max: [0, { $subtract: [{ $ifNull: ['$balance.totalEarned', 0] }, sellerEarnings] }] } } },
         ]);
       }
+      claimed.refundReconciliationPending = false;
       await claimed.save();
-      await restoreTransactionCredit(claimed, { reason: 'auto_cancel_refund' });
+      await restoreTransactionCredit(claimed, { reason: 'auto_cancel_refund', amount: creditRefund.credit });
       const { reverseBoostFeeOwed, syncOrderFromTransaction } = require('../routes/orderLifecycle');
       await reverseBoostFeeOwed(claimed.listing, claimed.paymentBreakdown?.boostFee || 0);
       await syncOrderFromTransaction(claimed, 'refunded', claimed.paymentBreakdown?.totalPaid || 0);
       cancelled++;
     } catch (error) {
+      if (moneyRefunded) {
+        // The buyer's money is already back. Returning the order to a shippable
+        // state let the seller ship goods nobody paid for; keep it cancelled
+        // and flag the half-applied unwind for reconciliation.
+        await Transaction.updateOne(
+          { _id: claimed._id },
+          { $set: { status: orderStates.AUTO_CANCELLED, refundReconciliationPending: true } },
+        ).catch(() => {});
+        console.error(`[CRON] Auto-cancel refunded but local unwind failed for ${claimed._id}:`, error.message);
+        continue;
+      }
       // Provider failure must never leave a local cancellation that claims a
       // refund happened. Return to the original fulfillment state for retry;
       // inventory and balances have not been touched before this point.
@@ -830,6 +851,7 @@ async function autoProcessReturns() {
 
         const refundAmount = txn.paymentBreakdown?.totalPaid || 0;
         const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+        const { markCashRefundIssued } = require('../utils/refunds');
         const creditRefund = splitCreditRefund(txn, refundAmount);
         const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
 
@@ -848,12 +870,22 @@ async function autoProcessReturns() {
               // credit part goes back to the balance, not to the card.
               if (creditRefund.cash > 0) {
                 await issueRefund(paymentIntentId, creditRefund.cash, txn.currency || 'USD');
+                await markCashRefundIssued(txn._id, {
+                  amount: creditRefund.cash,
+                  currency: txn.currency || 'USD',
+                });
               }
             } else if (pi.status === 'requires_capture') {
               await releaseAuthorization(paymentIntentId);
             }
           } catch (stripeErr) {
+            // The provider did NOT refund. Marking the order refunded here told
+            // the buyer the money was on its way while the seller lost the item
+            // and the platform kept the cash. Leave the row untouched so the
+            // next run retries the refund.
             console.error('[CRON] Stripe refund on auto-return:', stripeErr.message);
+            increment('trenddrop_return_refund_retries_total', { source: 'cron', result: 'failed' });
+            continue;
           }
         }
 
@@ -905,7 +937,7 @@ async function autoProcessReturns() {
         };
         txn.payout = { status: 'refunded', processedAt: new Date() };
         await txn.save();
-        await restoreTransactionCredit(txn, { reason: 'auto_return_refund' });
+        await restoreTransactionCredit(txn, { reason: 'auto_return_refund', amount: creditRefund.credit });
 
         // Sync linked Return doc (Returns Center path)
         try {
@@ -1493,6 +1525,95 @@ async function auditNotificationIntegrity({ audit = auditOrphanNotifications } =
 }
 
 // ──────────────────────────────────────────────
+// JOB 7c: Retry auction hold releases that failed at the provider
+// ──────────────────────────────────────────────
+// Settlement releases every losing bid's card hold. When EasyPost/Stripe is
+// briefly unavailable the hold stays `authorized` — the bidder's money is held
+// until their bank drops it and nothing retries. This job frees those holds.
+async function retryAuctionAuthorizationReleases(limit = 50) {
+  let released = 0;
+  try {
+    const auctions = await Auction.find({ status: { $in: ['closed', 'cancelled'] } })
+      .select('_id winner')
+      .limit(limit);
+    for (const auction of auctions) {
+      const filter = { auction: auction._id, status: 'authorized' };
+      if (auction.winner) filter.bidder = { $ne: auction.winner };
+      const holds = await AuctionBidAuthorization.find(filter).limit(limit);
+      for (const hold of holds) {
+        try {
+          await releaseAuthorization(hold.paymentIntentId);
+          await AuctionBidAuthorization.updateOne(
+            { _id: hold._id, status: 'authorized' },
+            { $set: { status: 'released', releasedAt: new Date() } },
+          );
+          released += 1;
+        } catch (error) {
+          console.error(`[CRON] Auction hold ${hold._id} release retry failed:`, error.message);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('[CRON] Auction hold release retry job failed:', error.message);
+  }
+  return released;
+}
+
+// ──────────────────────────────────────────────
+// JOB 7d: Retry a winner's failed auction charge
+// ──────────────────────────────────────────────
+// A closed auction whose winner's card was declined used to stay pending
+// forever: the listing was sold, every other hold was released, and no job ever
+// came back for the money. This retries the winner's authorization with a
+// back-off. The capture itself is idempotent (collectAuctionPayment refuses a
+// transaction that is already paid).
+async function retryFailedAuctionCharges(limit = 25) {
+  let retried = 0;
+  try {
+    const { collectAuctionPayment } = require('../services/auctionPayment');
+    const pending = await Transaction.find({
+      auction: { $ne: null },
+      status: 'pending',
+      'paymentBreakdown.paymentIntentId': '',
+    }).limit(limit);
+    for (const txn of pending) {
+      try {
+        const auction = await Auction.findById(txn.auction);
+        if (!auction || auction.status !== 'closed' || !auction.winner) continue;
+        const retryAfter = auction.chargeRetriedAt
+          ? new Date(auction.chargeRetriedAt).getTime() + 10 * 60 * 1000
+          : 0;
+        if (Date.now() < retryAfter) continue;
+        const authorization = await AuctionBidAuthorization.findOne({
+          auction: auction._id,
+          bidder: auction.winner,
+          status: 'authorized',
+        }).sort({ createdAt: -1 });
+        if (!authorization) continue;
+        await collectAuctionPayment({
+          auction,
+          transaction: txn,
+          paymentIntentId: authorization.paymentIntentId,
+          shippingAddress: authorization.shippingAddress,
+          buyerId: auction.winner,
+        });
+        await Auction.updateOne({ _id: auction._id }, { $set: { chargeRetriedAt: new Date() } });
+        retried += 1;
+      } catch (error) {
+        console.error(`[CRON] Auction charge retry failed for ${txn._id}:`, error.message);
+        await Auction.updateOne(
+          { _id: txn.auction },
+          { $set: { chargeRetriedAt: new Date() } },
+        ).catch(() => {});
+      }
+    }
+  } catch (error) {
+    console.error('[CRON] Auction charge retry job failed:', error.message);
+  }
+  return retried;
+}
+
+// ──────────────────────────────────────────────
 // Initialize all cron jobs
 // ──────────────────────────────────────────────
 function initCronJobs() {
@@ -1564,6 +1685,13 @@ function initCronJobs() {
   console.log('[CRON] Auction auto-settlement scheduled (every minute)');
   console.log('[CRON] Auction auto-close scheduled (every minute)');
 
+  // Job 7c/7d: Retry failed auction hold releases and winner charges.
+  cron.schedule('*/5 * * * *', () => {
+    retryAuctionAuthorizationReleases();
+    retryFailedAuctionCharges();
+  });
+  console.log('[CRON] Auction hold/charge retries scheduled (every 5 minutes)');
+
   // Job 8: Auto-expire offers every 30 minutes
   // '*/30 * * * *' = every 30 minutes
   cron.schedule('*/30 * * * *', () => {
@@ -1620,6 +1748,8 @@ module.exports = {
   activateAuctions,
   closeAuctions,
   settleClosedAuctions,
+  retryAuctionAuthorizationReleases,
+  retryFailedAuctionCharges,
   expireOffers,
   expireShopBoosts,
   auditNotificationIntegrity,

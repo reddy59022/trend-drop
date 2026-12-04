@@ -884,6 +884,10 @@ router.post('/confirm-batch', auth, async (req, res) => {
   let claimedPromoId = null;
   let claimedPromoCode = '';
   let accountCreditApplied = 0;
+  // The currency the credit was debited in. A rollback must restore it in the
+  // SAME currency: crediting euros onto a dollar balance silently changes the
+  // value of the buyer's money (or fails the guard and loses it).
+  let accountCreditCurrency = 'USD';
 
   try {
     const { paymentIntentId, items } = req.body;
@@ -1472,6 +1476,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
         return failCredit('Not enough account credit for this order.');
       }
       accountCreditApplied = applied;
+      accountCreditCurrency = accountCurrency;
 
       const totalCents = Math.round(orderTotal * 100);
       let remaining = Math.round(applied * 100);
@@ -2000,7 +2005,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
       try { await releaseAuthorization(req.body.paymentIntentId); } catch (e) { console.error('Release rollback failed:', e.message); }
     }
     if (accountCreditApplied > 0) {
-      try { await restoreReservedCredit(req.user._id, accountCreditApplied); } catch (e) { console.error('Credit rollback failed:', e.message); }
+      try { await restoreReservedCredit(req.user._id, accountCreditApplied, accountCreditCurrency); } catch (e) { console.error('Credit rollback failed:', e.message); }
     }
 
     await reverseSellerCredits(sellerCreditsApplied);
@@ -2518,6 +2523,7 @@ router.post('/confirm', auth, async (req, res) => {
         return failCredit('Not enough account credit for this order.');
       }
       accountCreditApplied = applied;
+      accountCreditCurrency = accountCurrency;
     }
     const sellerCredit = postageFunding.sellerEarningsAfterPostage;
     const vendorSplit = await resolveVendorSplit(
@@ -2731,7 +2737,7 @@ router.post('/confirm', auth, async (req, res) => {
       try { await issueRefund(req.body.paymentIntentId); } catch (e) {}
     }
     if (accountCreditApplied > 0) {
-      try { await restoreReservedCredit(req.user._id, accountCreditApplied); } catch (e) { console.error('Credit rollback failed:', e.message); }
+      try { await restoreReservedCredit(req.user._id, accountCreditApplied, accountCreditCurrency); } catch (e) { console.error('Credit rollback failed:', e.message); }
     }
     // Compensate every post-capture failure, not just pre-capture failures.
     // Without this, a seller-credit/notification error after capture leaves a

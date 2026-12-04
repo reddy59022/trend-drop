@@ -82,6 +82,16 @@ const transactionSchema = new mongoose.Schema({
     cashPaid: { type: Number, default: 0, min: 0 },
     accountCreditRestoredAt: { type: Date, default: null },
     accountCreditRestoredReason: { type: String, default: '' },
+    // How much of `accountCredit` a refund actually returned. A partial refund
+    // restores only its share, so the amount (not the original credit) is what
+    // reconciles the balance and the retry-aware acknowledgement.
+    accountCreditRestoredAmount: { type: Number, default: 0 },
+    // Cash already sent back to the card for this transaction. Written right
+    // after the provider accepts, so a retry after a local failure finishes the
+    // settlement instead of issuing a second refund.
+    refundedCash: { type: Number, default: 0 },
+    refundedAt: { type: Date, default: null },
+    refundedCurrency: { type: String, default: '' },
 
     // What the seller receives
     platformFee: { type: Number, default: 0 },
@@ -142,6 +152,9 @@ const transactionSchema = new mongoose.Schema({
   // Claim stamped by resolve-dispute before it moves money, so two clicks
   // cannot both refund and both restock.
   disputeResolutionClaimedAt: { type: Date, default: null, select: false },
+  // Set when the buyer's money is already back but the local unwind failed.
+  // The order must stay cancelled (never shippable) until finance reconciles.
+  refundReconciliationPending: { type: Boolean, default: false },
   // Shipping details
   shipping: {
     carrier: { type: String, default: '' },

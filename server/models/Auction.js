@@ -115,6 +115,19 @@ const auctionSchema = new mongoose.Schema({
     uppercase: true,
     trim: true,
   },
+  // Presence dedupe for the live viewer count. A client polling the stream
+  // endpoint is ONE viewer, not one viewer per request. Bounded, internal only
+  // (`select: false`) so presence keys never reach a buyer/seller payload.
+  streamViewers: {
+    type: [{
+      key: { type: String },
+      seenAt: { type: Date },
+    }],
+    default: [],
+    select: false,
+  },
+  // Back-off marker for the failed-winner-charge retry job.
+  chargeRetriedAt: { type: Date, default: null },
   // Live video streaming info (client-side WebRTC, zero server load)
   streamInfo: {
     streamId: { type: String, default: null },

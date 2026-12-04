@@ -305,7 +305,7 @@ const SELLER_ORDER_SPEC = fields(
   {
     buyer: fields(['_id', 'id', 'name']),
     shippingAddress: fields(ADDRESS_WITHOUT_PHONE),
-    payment: fields(['status', 'currency', 'totalHeld']),
+    payment: fields(['status', 'currency', 'totalHeld', 'refundAmount']),
     totals: fields(['subtotal', 'shipping', 'protectionFees', 'discounts', 'total']),
     sellers: collection(fields(['_id', 'id', 'name', 'avatar'])),
     items: collection(fields(
@@ -321,7 +321,7 @@ const SELLER_ORDER_SPEC = fields(
             'completionClaimedAt', 'completionProcessing', 'createdAt', 'currency',
             'dispute', 'disputeInfo', 'escrow', 'fraudFlag', 'isNegotiated', 'itemPrice',
             'listing', 'negotiatedPrice', 'offer', 'paymentBreakdown', 'payout', 'promoId',
-            'quantity', 'refundClaimedAt', 'refundProcessing', 'returnClaimedAt',
+            'quantity', 'refundClaimedAt', 'refundProcessing', 'refundReconciliationPending', 'returnClaimedAt',
             'returnDetails', 'returnProcessing', 'seller', 'sellerAddress', 'settlementAudit',
             'settlementHold', 'shipping', 'shippingAddress', 'status',
             'stripePaymentIntentId', 'updatedAt', 'vendorSplits', '__v', 'viewerRole',
@@ -338,11 +338,13 @@ const SELLER_ORDER_SPEC = fields(
               'residual', 'reconciled',
             ]),
             paymentBreakdown: fields([
-              'accountCredit', 'accountCreditRestoredAt', 'accountCreditRestoredReason',
+              'accountCredit', 'accountCreditRestoredAt', 'accountCreditRestoredAmount',
+              'accountCreditRestoredReason',
               'boostFee', 'boostTier', 'bundleDiscount', 'buyerProtectionFee',
               'buyerProtectionPercent', 'cashPaid', 'discountAmount', 'discountCurrency',
               'labelCost', 'originalSubtotal', 'platformFee', 'platformFeePercent',
-              'postageVariance', 'promoCode', 'promoDiscount', 'sellerCredit',
+              'postageVariance', 'promoCode', 'promoDiscount', 'refundedAt',
+              'refundedCash', 'refundedCurrency', 'sellerCredit',
               'sellerEarnings', 'sellerPostageSubsidy', 'shippingCost', 'shippingPayout',
               'shippingQuoteAmount', 'shippingQuoteCarrier', 'shippingQuoteService',
               'shippingQuoteSource', 'subtotal', 'tax', 'totalPaid',

@@ -38,6 +38,7 @@ const { sanitizeTransactionForViewer } = require('../utils/transactionView');
 const { orderFieldsForViewer } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
+const { markCashRefundIssued, cashRefundAlreadyIssued, refundedTotal } = require('../utils/refunds');
 
 // ============================================================
 // ITEM-LEVEL BOOST FEE LEDGER (reversal/collection)
@@ -152,6 +153,11 @@ const syncOrderFromTransaction = async (txn, newStatus, refundAmount = 0) => {
         order.cancellation.currency = txn.currency || order.currency || 'USD';
         if (wasPresent) {
           order.cancellation.refundAmount = Math.round(((order.cancellation.refundAmount || 0) + (refundAmount || 0)) * 100) / 100;
+          // The buyer-facing payment record must reconcile to what was returned,
+          // not keep claiming the full amount was still held.
+          if (order.payment) {
+            order.payment.refundAmount = Math.round(((order.payment.refundAmount || 0) + (refundAmount || 0)) * 100) / 100;
+          }
         }
         touched = true;
 
@@ -550,7 +556,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
         message: 'Order was already cancelled and refunded.',
         transaction: txn0,
         alreadyCancelled: true,
-        refundAmount: txn0.cancellation?.refundAmount ?? 0,
+        refundAmount: txn0.cancellation?.refundAmount ?? refundedTotal(txn0),
         refundType: 'full',
       });
     }
@@ -587,7 +593,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
           message: 'Order was already cancelled and refunded.',
           transaction: fresh,
           alreadyCancelled: true,
-          refundAmount: fresh.cancellation?.refundAmount ?? 0,
+          refundAmount: fresh.cancellation?.refundAmount ?? refundedTotal(fresh),
           refundType: 'full',
         });
       }
@@ -649,6 +655,17 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
       );
       return res.status(502).json({
         message: 'Refund could not be processed right now. The order was NOT cancelled — please try again.',
+      });
+    }
+
+    // Record the cash that actually left the platform before the local unwind.
+    // A failure later in this route must not make the retry look like nothing
+    // was refunded (the acknowledgement would report 0 to the buyer).
+    if (creditRefund.cash > 0 && stripeRefundResult
+      && ['succeeded', 'pending'].includes(stripeRefundResult.status)) {
+      await markCashRefundIssued(claimed._id, {
+        amount: creditRefund.cash,
+        currency: claimed.currency || 'USD',
       });
     }
 
@@ -1565,6 +1582,9 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     const refundAmount = responsibility === 'buyer'
       ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
       : totalPaid;
+    // The card was charged only the cash remainder; the account-credit part goes
+    // back to the balance, never to the card.
+    const creditRefund = splitCreditRefund(txn, refundAmount);
     const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
 
     // Issue proper Stripe refund
@@ -1574,12 +1594,20 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
         const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && (responsibility !== 'buyer' || refundAmount > 0)) {
+        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
+          // Only the cash part goes back to the card; refunding the whole
+          // captured amount would pay the credit portion out twice (as cash and
+          // as restored balance), and refunding the whole intent would also
+          // refund other items of a shared batch checkout.
           stripeRefundResult = await issueRefund(
             paymentIntentId,
-            responsibility === 'buyer' ? refundAmount : undefined,
+            creditRefund.cash,
             txn.currency || 'USD',
           );
+          await markCashRefundIssued(txn._id, {
+            amount: creditRefund.cash,
+            currency: txn.currency || 'USD',
+          });
         } else if (pi.status === 'requires_capture') {
           stripeRefundResult = await releaseAuthorization(paymentIntentId);
         }
@@ -1648,6 +1676,9 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     txn.returnProcessing = false;
 
     await txn.save();
+    // After the save, so this document's stale copy of paymentBreakdown cannot
+    // erase the restoration marker.
+    await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
 
     // A Returns Center record must settle with the order it belongs to, so the
     // seller and buyer never see Delivered there but Refunded in the order.
@@ -1659,7 +1690,7 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     }
 
     // Keep the consolidated Enterprise Order in sync after a return refund
-    await syncOrderFromTransaction(txn, 'refunded');
+    await syncOrderFromTransaction(txn, 'refunded', refundAmount);
 
     res.json({
       message: 'Return confirmed. Full refund issued to buyer via original payment method.',
@@ -1730,6 +1761,9 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     const refundAmount = responsibility === 'buyer'
       ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
       : totalPaid;
+    // The card was charged only the cash remainder; the account-credit part goes
+    // back to the balance, never to the card.
+    const creditRefund = splitCreditRefund(txn, refundAmount);
     const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
 
     // Issue proper Stripe refund
@@ -1739,12 +1773,20 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
         const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && (responsibility !== 'buyer' || refundAmount > 0)) {
+        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
+          // Only the cash part goes back to the card; refunding the whole
+          // captured amount would pay the credit portion out twice (as cash and
+          // as restored balance), and refunding the whole intent would also
+          // refund other items of a shared batch checkout.
           stripeRefundResult = await issueRefund(
             paymentIntentId,
-            responsibility === 'buyer' ? refundAmount : undefined,
+            creditRefund.cash,
             txn.currency || 'USD',
           );
+          await markCashRefundIssued(txn._id, {
+            amount: creditRefund.cash,
+            currency: txn.currency || 'USD',
+          });
         } else if (pi.status === 'requires_capture') {
           stripeRefundResult = await releaseAuthorization(paymentIntentId);
         }
@@ -1812,9 +1854,12 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     txn.returnProcessing = false;
 
     await txn.save();
+    // After the save, so this document's stale copy of paymentBreakdown cannot
+    // erase the restoration marker.
+    await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
 
     // Keep the consolidated Enterprise Order in sync after a processed return
-    await syncOrderFromTransaction(txn, 'refunded');
+    await syncOrderFromTransaction(txn, 'refunded', refundAmount);
 
     // The recorded return must not stay 'shipped' now the money is back, or the
     // Returns Center keeps asking the seller to settle a settled return.
@@ -1981,15 +2026,22 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       if (paymentIntentId) {
         try {
           const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
+          if (cashRefundAlreadyIssued(txn, creditRefund.cash, refundCurrency)) {
+            // An earlier attempt already moved the cash; only the local unwind
+            // is left. Never refund the provider twice.
+            stripeRefundResult = { status: 'succeeded', reconciled: true };
+          } else {
           const pi = await retrievePaymentIntent(paymentIntentId);
           if (pi.status === 'succeeded') {
             if (creditRefund.cash > 0) {
               stripeRefundResult = await issueRefund(paymentIntentId, creditRefund.cash, refundCurrency);
+              await markCashRefundIssued(txn._id, { amount: creditRefund.cash, currency: refundCurrency });
             }
           } else if (pi.status === 'requires_capture') {
             stripeRefundResult = await releaseAuthorization(paymentIntentId);
           } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
             throw new Error(`Payment provider returned non-refundable status: ${pi.status}`);
+          }
           }
         } catch (stripeErr) {
           console.error('Stripe refund on dispute resolution:', stripeErr.message);
@@ -2001,7 +2053,11 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
         }
       }
 
-      // Full buyer refund — same robust claw-back as the return flow.
+      // Full buyer refund — same robust claw-back as the return flow. From here
+      // the provider has already refunded, so a local failure must free the
+      // claim and stay retryable instead of stranding the dispute resolved-in-
+      // name-only (the buyer's money is gone but the order still says disputed).
+      try {
       await restoreListingInventory(txn.listing, {
         quantity: txn.quantity || 1,
         quantitySold: -(txn.quantity || 1),
@@ -2046,8 +2102,15 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       await txn.save();
       // After the save, so the idempotency marker is not overwritten by this
       // document's stale copy of paymentBreakdown.
-      await restoreTransactionCredit(txn, { reason: 'dispute_refund' });
-      await syncOrderFromTransaction(txn, 'refunded');
+      await restoreTransactionCredit(txn, { reason: 'dispute_refund', amount: creditRefund.credit });
+      await syncOrderFromTransaction(txn, 'refunded', refundAmount);
+      } catch (settlementError) {
+        console.error('Dispute settlement failed after provider refund:', settlementError.message);
+        await releaseDisputeClaim();
+        return res.status(502).json({
+          message: 'The refund was issued but the order could not be settled. Retry to finish it.',
+        });
+      }
 
       return res.json({
         message: 'Dispute resolved with a full buyer refund.',

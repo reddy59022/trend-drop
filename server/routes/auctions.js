@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const router = express.Router();
 const { auth, optionalAuth } = require('../middleware/auth');
 const Auction = require('../models/Auction');
@@ -941,7 +942,7 @@ router.post('/:id/stream/stop', auth, async (req, res) => {
 });
 
 // GET /api/auctions/:id/stream - Get stream info for viewers
-router.get('/:id/stream', async (req, res) => {
+router.get('/:id/stream', optionalAuth, async (req, res) => {
   try {
     const auction = await Auction.findById(req.params.id);
     if (!auction) {
@@ -952,12 +953,37 @@ router.get('/:id/stream', async (req, res) => {
       return res.status(404).json({ message: 'No active stream' });
     }
     
-    // Increment viewer count
-    auction.streamInfo.viewerCount = (auction.streamInfo.viewerCount || 0) + 1;
-    await auction.save();
+    // A poll is not a new viewer: count each viewer once per 10 minutes. The
+    // old increment-per-request made a single tab polling every few seconds
+    // report thousands of viewers. The presence list is bounded so it cannot
+    // grow without limit.
+    const suppliedId = req.get('x-viewer-id') || (req.user?._id ? String(req.user._id) : '');
+    const viewerKey = suppliedId
+      ? `id:${suppliedId}`
+      : `anon:${crypto.createHash('sha1')
+        .update(`${req.ip || ''}|${req.get('user-agent') || ''}`)
+        .digest('hex').slice(0, 16)}`;
+    const seenAfter = new Date(Date.now() - 10 * 60 * 1000);
+    const counted = await Auction.findOneAndUpdate(
+      {
+        _id: auction._id,
+        streamViewers: { $not: { $elemMatch: { key: viewerKey, seenAt: { $gt: seenAfter } } } },
+      },
+      {
+        $inc: { 'streamInfo.viewerCount': 1 },
+        $push: {
+          streamViewers: {
+            $each: [{ key: viewerKey, seenAt: new Date() }],
+            $slice: -500,
+          },
+        },
+      },
+      { new: true },
+    );
+    const fresh = counted || await Auction.findById(auction._id);
     
     res.json({ 
-      streamInfo: auction.streamInfo,
+      streamInfo: fresh.streamInfo,
       signaling: {
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },

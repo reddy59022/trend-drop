@@ -687,7 +687,7 @@ router.put('/:id/receive', auth, async (req, res) => {
       }
       // Credit is restored only after the provider accepted any cash refund,
       // and the transaction marker makes a retried receive idempotent.
-      await restoreTransactionCredit(txn, { reason: 'return_refund' });
+      await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
     } else {
       // Legacy rows without a provider reference: nothing can be refunded at
       // Stripe, and the response must say so instead of implying it was.

@@ -35,9 +35,16 @@ const releaseLosingAuthorizations = async (auctionId, winnerAuthorizationId) => 
       console.error('Auction losing authorization release failed:', error.message);
       continue;
     }
-    authorization.status = 'released';
-    authorization.releasedAt = new Date();
-    await authorization.save();
+    try {
+      // Update, not save(): one unreadable document must not abort the release
+      // of every other bidder's hold in the same auction.
+      await AuctionBidAuthorization.updateOne(
+        { _id: authorization._id, status: 'authorized' },
+        { $set: { status: 'released', releasedAt: new Date() } },
+      );
+    } catch (error) {
+      console.error('Auction losing authorization record failed:', error.message);
+    }
   }
 };
 
