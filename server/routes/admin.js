@@ -855,6 +855,10 @@ router.post('/transactions/:id/refund', async (req, res) => {
     // a finance reconciliation failure, never permission to perform a local
     // "free refund" that leaves the platform funding the buyer.
     const paymentIntentId = txn.payout?.transactionId || txn.paymentBreakdown?.paymentIntentId || txn.stripePaymentIntentId;
+    // Card refund covers only the cash part; the credit part goes back to the
+    // buyer's balance exactly once (transaction marker).
+    const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+    const creditRefund = splitCreditRefund(txn, Number(txn.paymentBreakdown?.totalPaid || 0));
     try {
       if (!paymentIntentId) throw new Error('Payment provider reference is missing');
       const storedIntent = await findPaymentIntent(paymentIntentId);
@@ -863,8 +867,11 @@ router.post('/transactions/:id/refund', async (req, res) => {
       if (pi.status === 'succeeded') {
         // Refund this order line, not the whole funding intent: a batch
         // checkout shares one intent between several sellers, and only this
-        // transaction's ledger and inventory are reversed below.
-        await issueRefund(paymentIntentId, Number(txn.paymentBreakdown?.totalPaid || 0), txn.currency || 'USD');
+        // transaction's ledger and inventory are reversed below. Cash only —
+        // the credit part is restored to the balance after the save.
+        if (creditRefund.cash > 0) {
+          await issueRefund(paymentIntentId, creditRefund.cash, txn.currency || 'USD');
+        }
       } else if (pi.status === 'requires_capture') {
         await releaseAuthorization(paymentIntentId);
       } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
@@ -907,6 +914,7 @@ router.post('/transactions/:id/refund', async (req, res) => {
       refundAmount: txn.paymentBreakdown?.totalPaid || 0,
     };
     await txn.save();
+    await restoreTransactionCredit(txn, { reason: 'admin_refund' });
     await syncOrderFromTransaction(txn, 'refunded', txn.paymentBreakdown?.totalPaid || 0);
 
     res.json({ message: 'Admin refund processed', transaction: txn });

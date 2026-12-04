@@ -377,6 +377,8 @@ router.post('/resolve-dispute', auth, async (req, res) => {
     const paymentIntentId = transaction.paymentBreakdown?.paymentIntentId
       || transaction.payout?.transactionId;
     const refundAmount = Number(transaction.paymentBreakdown?.totalPaid || 0);
+    const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+    const creditRefund = splitCreditRefund(transaction, refundAmount);
     const sellerEarnings = sellerSaleTotal(transaction.paymentBreakdown);
     const quantity = Number.isInteger(transaction.quantity) && transaction.quantity > 0 ? transaction.quantity : 1;
 
@@ -407,7 +409,9 @@ router.post('/resolve-dispute', auth, async (req, res) => {
           // One escrow hold belongs to one transaction, but the card charge
           // may fund several sellers at once: refund only this line, in the
           // transaction's currency.
-          await issueRefund(paymentIntentId, refundAmount, transaction.currency || 'USD');
+          if (creditRefund.cash > 0) {
+            await issueRefund(paymentIntentId, creditRefund.cash, transaction.currency || 'USD');
+          }
         } else {
           return res.status(502).json({ message: 'Payment provider reference is missing' });
         }
@@ -477,6 +481,9 @@ router.post('/resolve-dispute', auth, async (req, res) => {
     transaction.escrow.resolvedAt = new Date();
     transaction.escrow.resolvedBy = req.user._id;
     await transaction.save();
+    if (resolution === 'release_to_buyer') {
+      await restoreTransactionCredit(transaction, { reason: 'escrow_dispute_refund' });
+    }
 
     // Keep consolidated order state aligned with the underlying transaction
     // through the shared, idempotent sync. Otherwise a refunded escrow item can

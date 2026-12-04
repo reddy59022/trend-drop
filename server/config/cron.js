@@ -114,6 +114,10 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
     if (!claimed) continue;
 
     const paymentIntentId = claimed.payout?.transactionId || claimed.paymentBreakdown?.paymentIntentId || claimed.stripePaymentIntentId;
+    // Card refund covers the cash part only; the account-credit part is
+    // restored to the buyer's balance instead of paid out twice.
+    const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+    const creditRefund = splitCreditRefund(claimed, Number(claimed.paymentBreakdown?.totalPaid || 0));
     try {
       if (!paymentIntentId) throw new Error('Missing payment provider reference; cancellation requires manual finance reconciliation');
       // Strict lookup: retrievePaymentIntent intentionally fabricates a
@@ -125,7 +129,11 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
       if (intent.status === 'requires_capture') await releaseAuthorization(paymentIntentId);
       // totalPaid is in the order's currency; omitting it made a EUR 105
       // order refund USD 105 (an under-refund of the buyer).
-      else if (intent.status === 'succeeded') await issueRefund(paymentIntentId, claimed.paymentBreakdown?.totalPaid || 0, claimed.currency || 'USD');
+      else if (intent.status === 'succeeded') {
+        if (creditRefund.cash > 0) {
+          await issueRefund(paymentIntentId, creditRefund.cash, claimed.currency || 'USD');
+        }
+      }
       else if (!['canceled', 'cancelled', 'refunded'].includes(intent.status)) {
         throw new Error(`Payment provider returned non-refundable status: ${intent.status}`);
       }
@@ -156,6 +164,7 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
         ]);
       }
       await claimed.save();
+      await restoreTransactionCredit(claimed, { reason: 'auto_cancel_refund' });
       const { reverseBoostFeeOwed, syncOrderFromTransaction } = require('../routes/orderLifecycle');
       await reverseBoostFeeOwed(claimed.listing, claimed.paymentBreakdown?.boostFee || 0);
       await syncOrderFromTransaction(claimed, 'refunded', claimed.paymentBreakdown?.totalPaid || 0);
@@ -819,6 +828,8 @@ async function autoProcessReturns() {
         await markPayoutRefunded(txn);
 
         const refundAmount = txn.paymentBreakdown?.totalPaid || 0;
+        const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+        const creditRefund = splitCreditRefund(txn, refundAmount);
         const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
 
         // Issue Stripe refund to original payment method.
@@ -832,8 +843,11 @@ async function autoProcessReturns() {
             const pi = await retrievePaymentIntent(paymentIntentId);
             if (pi.status === 'succeeded') {
               // refundAmount is this transaction's share: refunding the whole
-              // intent would also refund the other sellers in the basket.
-              await issueRefund(paymentIntentId, refundAmount, txn.currency || 'USD');
+              // intent would also refund the other sellers in the basket. The
+              // credit part goes back to the balance, not to the card.
+              if (creditRefund.cash > 0) {
+                await issueRefund(paymentIntentId, creditRefund.cash, txn.currency || 'USD');
+              }
             } else if (pi.status === 'requires_capture') {
               await releaseAuthorization(paymentIntentId);
             }
@@ -890,6 +904,7 @@ async function autoProcessReturns() {
         };
         txn.payout = { status: 'refunded', processedAt: new Date() };
         await txn.save();
+        await restoreTransactionCredit(txn, { reason: 'auto_return_refund' });
 
         // Sync linked Return doc (Returns Center path)
         try {

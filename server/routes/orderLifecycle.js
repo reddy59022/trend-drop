@@ -1966,6 +1966,10 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
       const refundCurrency = txn.currency || 'USD';
       const paymentIntentId = txn.payout?.transactionId || txn.paymentBreakdown?.paymentIntentId;
+      // The card was charged only the cash remainder; the account-credit
+      // portion is restored to the buyer's balance, never refunded as cash.
+      const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+      const creditRefund = splitCreditRefund(txn, refundAmount);
       let stripeRefundResult = null;
 
       // Settle with the provider BEFORE touching local state. Swallowing a
@@ -1979,7 +1983,9 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
           const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
           const pi = await retrievePaymentIntent(paymentIntentId);
           if (pi.status === 'succeeded') {
-            stripeRefundResult = await issueRefund(paymentIntentId, refundAmount, refundCurrency);
+            if (creditRefund.cash > 0) {
+              stripeRefundResult = await issueRefund(paymentIntentId, creditRefund.cash, refundCurrency);
+            }
           } else if (pi.status === 'requires_capture') {
             stripeRefundResult = await releaseAuthorization(paymentIntentId);
           } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
@@ -2038,6 +2044,9 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       };
       txn.payout = { status: 'refunded', processedAt: new Date() };
       await txn.save();
+      // After the save, so the idempotency marker is not overwritten by this
+      // document's stale copy of paymentBreakdown.
+      await restoreTransactionCredit(txn, { reason: 'dispute_refund' });
       await syncOrderFromTransaction(txn, 'refunded');
 
       return res.json({
