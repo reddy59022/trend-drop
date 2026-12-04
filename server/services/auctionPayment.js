@@ -225,6 +225,10 @@ const collectAuctionPayment = async ({
   } else if (order.payment) {
     order.payment.status = 'captured';
     order.payment.paymentIntentId = paymentIntentId;
+    // Keep a re-used order's held amount in the auction currency too, so the
+    // legacy 'USD' default cannot reappear on a euro sale.
+    order.payment.currency = currency;
+    order.payment.totalHeld = paid.paymentBreakdown?.totalPaid || 0;
     await order.save();
   }
 

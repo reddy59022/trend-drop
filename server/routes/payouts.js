@@ -27,7 +27,10 @@ const commissionRateFor = (transaction) => {
 // USD value = amount / rate. Unknown/missing currency → treated as USD.
 const usdNormalized = (amount, currency) => {
   const value = typeof amount === 'number' && isFinite(amount) ? amount : 0;
-  const rate = (currencies[currency] && currencies[currency].rate) || 1;
+  // Normalise before lookup: `currencies` is keyed by upper-case ISO codes, so
+  // a row written as 'eur' was valued at rate 1 and inflated by 8.7%.
+  const key = String(currency || 'USD').toUpperCase();
+  const rate = (currencies[key] && currencies[key].rate) || 1;
   return value / rate;
 };
 

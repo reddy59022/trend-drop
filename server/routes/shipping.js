@@ -529,7 +529,14 @@ async function ensureTransactionLabel(transaction) {
     voidedBy: null,
     labelRefunded: false,
   };
-  await transaction.save();
+  try {
+    await transaction.save();
+  } catch (saveError) {
+    // The label exists (and was paid for), but the order did not record it.
+    // Free the lease so the seller can retry and attach it immediately.
+    await Transaction.updateOne({ _id: transaction._id }, { $unset: { labelPurchasingAt: 1 } });
+    throw saveError;
+  }
   await Transaction.updateOne({ _id: transaction._id }, { $unset: { labelPurchasingAt: 1 } });
   return label;
 }

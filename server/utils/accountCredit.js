@@ -27,12 +27,22 @@ const debitAccountCredit = async (userId, amount, currency) => {
   return user ? value : 0;
 };
 
-/** Give back credit reserved by a checkout that never became an order. */
-const restoreReservedCredit = async (userId, amount) => {
+/** Give back credit reserved by a checkout that never became an order.
+ *  When a currency is supplied, the balance must be denominated in it: adding
+ *  euros to a dollar balance silently changes the value of the money. Returns
+ *  the amount actually credited (0 when the guard refuses).
+ */
+const restoreReservedCredit = async (userId, amount, currency) => {
   const value = normalizeCredit(amount);
   if (value <= 0) return 0;
-  await User.updateOne({ _id: userId }, { $inc: { 'balance.available': value } });
-  return value;
+  const filter = { _id: userId };
+  if (currency) filter['balance.currency'] = String(currency).toUpperCase();
+  const user = await User.findOneAndUpdate(
+    filter,
+    { $inc: { 'balance.available': value } },
+    { new: true },
+  );
+  return user ? value : 0;
 };
 
 /**
@@ -43,6 +53,17 @@ const restoreReservedCredit = async (userId, amount) => {
 const restoreTransactionCredit = async (transaction, { reason = 'refund' } = {}) => {
   const credit = normalizeCredit(transaction?.paymentBreakdown?.accountCredit);
   if (credit <= 0) return 0;
+  const currency = String(transaction?.currency || 'USD').toUpperCase();
+  const buyer = await User.findById(transaction.buyer).select('balance.currency');
+  if (!buyer) return 0;
+  // Never turn €40 into $40. The marker is deliberately left unset: once the
+  // balance currency is corrected, a retry can still make the buyer whole.
+  if (String(buyer.balance?.currency || 'USD').toUpperCase() !== currency) {
+    console.error(
+      `Credit restore skipped: transaction currency ${currency} but buyer ${transaction.buyer} balance is ${buyer.balance?.currency || 'USD'}`,
+    );
+    return 0;
+  }
   const claimed = await Transaction.findOneAndUpdate(
     {
       _id: transaction._id,
@@ -61,7 +82,16 @@ const restoreTransactionCredit = async (transaction, { reason = 'refund' } = {})
     { new: true },
   );
   if (!claimed) return 0;
-  await restoreReservedCredit(claimed.buyer, credit);
+  const restored = await restoreReservedCredit(claimed.buyer, credit, currency);
+  if (restored === 0) {
+    // The balance moved to another currency between the check and the write.
+    // Roll the marker back so the restore stays retryable.
+    await Transaction.updateOne(
+      { _id: claimed._id },
+      { $unset: { 'paymentBreakdown.accountCreditRestoredAt': 1 } },
+    );
+    return 0;
+  }
   return credit;
 };
 

@@ -906,7 +906,10 @@ router.post('/transactions/:id/refund', async (req, res) => {
 
     txn.status = 'refunded';
     txn.refundProcessing = false;
-    txn.payout.status = 'refunded';
+    // Payout is optional on legacy rows; dereferencing it turned a finished
+    // refund into a 500 (with the provider refund already issued).
+    if (txn.payout) txn.payout.status = 'refunded';
+    else txn.payout = { status: 'refunded' };
     txn.cancellation = {
       cancelledBy: 'admin',
       reason: 'Admin forced refund',

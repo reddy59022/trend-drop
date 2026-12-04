@@ -149,7 +149,8 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
         cancelledAt: new Date(now),
         refundAmount: Math.round((claimed.paymentBreakdown?.totalPaid || 0) * 100) / 100,
       };
-      claimed.payout.status = 'refunded';
+      if (claimed.payout) claimed.payout.status = 'refunded';
+      else claimed.payout = { status: 'refunded' };
 
       await Listing.findByIdAndUpdate(claimed.listing, {
         $inc: { quantity: claimed.quantity || 1, quantitySold: -(claimed.quantity || 1) },
@@ -915,7 +916,7 @@ async function autoProcessReturns() {
 
 
         // Keep consolidated Enterprise Order in sync
-        await syncOrderFromTransaction(txn, 'refunded');
+        await syncOrderFromTransaction(txn, 'refunded', refundAmount);
 
         autoRefunded++;
       } catch (txnErr) {

@@ -476,6 +476,7 @@ router.post('/resolve-dispute', auth, async (req, res) => {
       if (transaction.payout) transaction.payout.status = 'completed';
     }
 
+    if (!transaction.escrow) transaction.escrow = {};
     transaction.escrow.status = 'resolved';
     transaction.escrow.resolution = resolution;
     transaction.escrow.resolvedAt = new Date();
