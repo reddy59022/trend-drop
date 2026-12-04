@@ -28,7 +28,12 @@ const releaseLosingAuthorizations = async (auctionId, winnerAuthorizationId) => 
     try {
       await releaseAuthorization(authorization.paymentIntentId);
     } catch (error) {
+      // The hold was NOT released by the provider, so recording it as released
+      // hid a stuck authorization: nothing retried it, the bidder's money
+      // stayed held until the bank dropped it, and support saw "released".
+      // Leave it authorized so a retry can still free it.
       console.error('Auction losing authorization release failed:', error.message);
+      continue;
     }
     authorization.status = 'released';
     authorization.releasedAt = new Date();
