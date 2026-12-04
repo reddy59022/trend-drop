@@ -29,10 +29,21 @@ describe('ProtectedRoute', () => {
     renderRoute();
     expect(screen.getByTestId('child')).toBeInTheDocument();
   });
-  test('a suspended user is redirected to /login', () => {
+  test('a suspended user sees why, not a redirect loop', () => {
+    // Redirecting a suspended session to /login bounced straight back here
+    // (Login redirects any logged-in user), an endless flash loop.
     setAuth(authUser({ role: 'suspended' }));
     renderRoute();
-    expect(screen.getByTestId('login')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/account suspended/i);
+    expect(screen.queryByTestId('login')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('child')).not.toBeInTheDocument();
+  });
+
+  test('a suspended user can sign out from the notice', () => {
+    const auth = setAuth(authUser({ role: 'suspended' }));
+    renderRoute();
+    screen.getByRole('button', { name: /sign out/i }).click();
+    expect(auth.logout).toHaveBeenCalled();
   });
   test('role-restricted routes deny under-privileged users', () => {
     setAuth(authUser({ role: 'user' }));

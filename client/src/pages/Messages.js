@@ -47,7 +47,8 @@ const Messages = () => {
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
     fetchConversations();
-    const iv = setInterval(fetchConversations, 10000);
+    // The 10s poll is a background refresh: it must not toast.
+    const iv = setInterval(() => fetchConversations(true), 10000);
     return () => clearInterval(iv);
   }, [user, navigate]); // eslint-disable-line
 
@@ -82,8 +83,12 @@ const Messages = () => {
         return tb - ta;
       });
       setConversations(merged);
-    } catch (error) { console.error(error);
-    toast.error('Could not load messages'); }
+    } catch (error) {
+      console.error(error);
+      // A dropped connection used to stack a new error toast every 10 seconds
+      // over the thread the user was reading.
+      if (!silent) toast.error('Could not load messages');
+    }
     finally { if (!silent) setLoading(false); }
   };
 

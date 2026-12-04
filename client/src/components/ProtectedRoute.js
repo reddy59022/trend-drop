@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
  * Supports role-based access control via the requiredRole prop.
  */
 const ProtectedRoute = ({ children, requiredRole }) => {
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const location = useLocation();
 
   if (loading) {
@@ -33,9 +33,23 @@ const ProtectedRoute = ({ children, requiredRole }) => {
     }
   }
 
-  // Check if user is suspended
+  // A suspended account is still an authenticated session. Redirecting to
+  // /login made Login bounce it straight back to the protected route, an
+  // endless /login <-> /feed flash loop with no explanation. Show the reason
+  // and the one action that actually helps.
   if (user.role === 'suspended') {
-    return <Navigate to="/login" replace />;
+    return (
+      <div className="page-container" role="alert" style={{ maxWidth: 520, margin: '0 auto', textAlign: 'center', paddingTop: 64 }}>
+        <h1 className="page-title">Account suspended</h1>
+        <p style={{ color: 'var(--td-text-secondary)', lineHeight: 1.6, marginBottom: 24 }}>
+          Your account is suspended, so this page is unavailable. Contact support if you
+          believe this was a mistake.
+        </p>
+        <button className="btn btn-primary" onClick={() => { if (logout) logout(); }}>
+          Sign out
+        </button>
+      </div>
+    );
   }
 
   return children;

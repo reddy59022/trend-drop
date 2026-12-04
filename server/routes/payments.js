@@ -1940,11 +1940,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
     console.error('Confirm batch payment error:', error);
 
     // Rollback
-    if (claimedPromoId) {
-      try {
-        await Promo.updateOne({ _id: claimedPromoId, usageCount: { $gt: 0 } }, { $inc: { usageCount: -1 } });
-      } catch (e) { console.error('Promo usage rollback failed:', e.message); }
-    }
+    await releasePromoUse(claimedPromoId);
     for (const label of purchasedLabels) {
       // Durable refund: if EasyPost is unreachable the shipment id is queued
       // and retried by cron, so a failed purchase cannot leak platform postage.

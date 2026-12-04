@@ -101,6 +101,9 @@ export const CartProvider = ({ children }) => {
     }
   });
   const [synced, setSynced] = useState(false);
+  // Latest cart for async work outside a state updater.
+  const cartRef = useRef(cart);
+  useEffect(() => { cartRef.current = cart; }, [cart]);
 
   // Persist cart changes back to localStorage (always keep a local fallback copy)
   useEffect(() => {
@@ -123,48 +126,42 @@ export const CartProvider = ({ children }) => {
     }
     try {
       const serverItems = await fetchServerCart();
-      setCart(prev => {
-        // Merge: server wins, but preserve local-only negotiated metadata and
-        // push local-only items to the server below.
-        const pricedServerItems = mergeOfferPricing(serverItems, prev);
-        const serverMap = new Map(pricedServerItems.map(i => [i.listingId, i]));
-        const merged = [...pricedServerItems];
-        const localOnly = [];
-        for (const item of prev) {
-          if (!serverMap.has(item.listingId)) localOnly.push(item);
-        }
-        for (const item of localOnly) {
-          merged.push(item);
-        }
-        setSynced(true);
+      // Merge: server wins, but preserve local-only negotiated metadata. The
+      // pure state change happens first; the network side effects happen AFTER
+      // it, outside the updater. Running them inside setCart's updater fired
+      // the POSTs twice under StrictMode (updaters double-invoke) and could
+      // re-fire them from a discarded concurrent render.
+      const prev = cartRef.current || [];
+      const pricedServerItems = mergeOfferPricing(serverItems, prev);
+      const serverMap = new Map(pricedServerItems.map(i => [i.listingId, i]));
+      const localOnly = prev.filter(item => !serverMap.has(item.listingId));
+      const merged = [...pricedServerItems, ...localOnly];
 
-        // Push local-only items up to the server (in background). A listing
-        // deleted or taken down since the cart was stored answers 404/410
-        // forever, so the item is dropped instead of being re-posted on every
-        // page load — and repeated at checkout, where it would fail the order.
-        if (localOnly.length > 0) {
-          localOnly.forEach(item => {
-            api.post('/cart/items', { listingId: item.listingId, quantity: item.quantity })
-              .catch((error) => {
-                const status = error?.response?.status;
-                // A line the server no longer accepts (deleted, sold out,
-                // unavailable) answers 4xx forever, so it is dropped instead of
-                // being re-posted on every page load — and repeated at checkout,
-                // where it would fail the order. Auth problems (401/403) must
-                // never discard the shopper's cart.
-                const rejectedLine = status >= 400 && status < 500 && status !== 401 && status !== 403;
-                if (!rejectedLine) return;
-                setCart(current => current.filter(entry => entry.listingId !== item.listingId));
-                // A cart can hold several dead items and this sync can run more
-                // than once; one toastId keeps it to a single notice.
-                toast.error('An item in your cart is no longer available and was removed.', {
-                  toastId: 'cart-item-unavailable',
-                });
-              });
+      setCart(merged);
+      cartRef.current = merged;
+      setSynced(true);
+
+      // Push local-only items up to the server (in background). A listing
+      // deleted or taken down since the cart was stored answers 404/410
+      // forever, so the item is dropped instead of being re-posted on every
+      // page load — and repeated at checkout, where it would fail the order.
+      for (const item of localOnly) {
+        api.post('/cart/items', { listingId: item.listingId, quantity: item.quantity })
+          .catch((error) => {
+            const status = error?.response?.status;
+            // A line the server no longer accepts (deleted, sold out,
+            // unavailable) answers 4xx forever. Auth problems (401/403) must
+            // never discard the shopper's cart.
+            const rejectedLine = status >= 400 && status < 500 && status !== 401 && status !== 403;
+            if (!rejectedLine) return;
+            setCart(current => current.filter(entry => entry.listingId !== item.listingId));
+            // A cart can hold several dead items and this sync can run more
+            // than once; one toastId keeps it to a single notice.
+            toast.error('An item in your cart is no longer available and was removed.', {
+              toastId: 'cart-item-unavailable',
+            });
           });
-        }
-        return merged;
-      });
+      }
     } catch {
       // Server unavailable — keep local cart and mark unsynced
       setSynced(false);

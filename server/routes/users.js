@@ -1,4 +1,5 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const router = express.Router();
 const User = require('../models/User');
 const Listing = require('../models/Listing');
@@ -355,11 +356,39 @@ router.get('/:id/notifications', auth, async (req, res) => {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
+    // Paginated like GET /api/notifications. The array is unbounded on the
+    // write side ($push from likes/follows/comments/price drops), so this route
+    // used to serialise a seller's entire history in one response.
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 100);
+
+    const counted = await User.aggregate([
+      { $match: { _id: new mongoose.Types.ObjectId(req.params.id) } },
+      { $project: { count: { $size: { $ifNull: ['$notifications', []] } } } },
+    ]);
+    const total = counted[0] ? counted[0].count : 0;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const currentPage = Math.min(page, totalPages);
+
     const user = await User.findById(req.params.id)
+      .slice('notifications', [(currentPage - 1) * limit, limit])
       .populate('notifications.from', 'name avatar')
       .populate('notifications.listing', 'title images price');
 
-    res.json(user.notifications);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({
+      notifications: user.notifications || [],
+      pagination: {
+        total,
+        totalPages,
+        currentPage,
+        limit,
+        hasMore: currentPage < totalPages,
+      },
+    });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });

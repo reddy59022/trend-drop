@@ -1,9 +1,46 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const Report = require('../models/Report');
 const { auth } = require('../middleware/auth');
 const { adminAuth } = require('../middleware/admin');
 const { isValidObjectId } = require('../utils/validators');
+
+// POST /api/reports/client-error - crash telemetry from the client
+// ErrorBoundary. Public by necessity (a render crash can happen before or
+// without a session), rate limited per IP and size capped; the report is
+// written to the server log and never stored, so it cannot become an
+// unbounded write endpoint.
+const CLIENT_ERROR_MESSAGE_MAX = 2000;
+const CLIENT_ERROR_STACK_MAX = 8000;
+const CLIENT_ERROR_URL_MAX = 500;
+
+const clientErrorLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: false,
+  legacyHeaders: false,
+});
+
+router.post('/client-error', clientErrorLimiter, (req, res) => {
+  const { message, stack, componentStack, url, timestamp } = req.body || {};
+  if (typeof message !== 'string' || message.trim().length === 0) {
+    return res.status(400).json({ message: 'message is required' });
+  }
+  if (message.length > CLIENT_ERROR_MESSAGE_MAX
+    || (stack && String(stack).length > CLIENT_ERROR_STACK_MAX)
+    || (url && String(url).length > CLIENT_ERROR_URL_MAX)) {
+    return res.status(400).json({ message: 'Crash report is too large' });
+  }
+  console.error('[client-error]', JSON.stringify({
+    message: message.slice(0, CLIENT_ERROR_MESSAGE_MAX),
+    stack: String(stack || '').slice(0, CLIENT_ERROR_STACK_MAX),
+    componentStack: String(componentStack || '').slice(0, CLIENT_ERROR_STACK_MAX),
+    url: String(url || '').slice(0, CLIENT_ERROR_URL_MAX),
+    timestamp: timestamp || new Date().toISOString(),
+  }));
+  return res.status(204).end();
+});
 
 // POST /api/reports - Report a listing (validated: the listing must exist and
 // the reason must be one of the moderation categories, so no orphan reports

@@ -39,13 +39,21 @@ const CreateAuction = () => {
   const [streamStats, setStreamStats] = useState({ bitrate: 0, fps: 0 });
   const videoRef = useRef(null);
   const statsIntervalRef = useRef(null);
+  // The live stream lives in a ref, not in the callback's dependencies: when
+  // the callback depended on `localStream`, setting the stream changed the
+  // callback identity and React ran the OLD cleanup immediately — stopping the
+  // preview (and leaving the camera tracks live with no preview) the instant
+  // it started.
+  const streamRef = useRef(null);
 
   // Live video streaming functions - defined early for useEffect cleanup
   const stopStreaming = useCallback(() => {
-    if (localStream) {
-      localStream.getTracks().forEach(track => track.stop());
-      setLocalStream(null);
+    const stream = streamRef.current;
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
     }
+    setLocalStream(null);
     setIsStreaming(false);
     if (videoRef.current) {
       videoRef.current.srcObject = null;
@@ -55,7 +63,7 @@ const CreateAuction = () => {
       statsIntervalRef.current = null;
     }
     setStreamStats({ bitrate: 0, fps: 0 });
-  }, [localStream]);
+  }, []);
 
   const startStatsMonitoring = useCallback((stream) => {
     if (statsIntervalRef.current) {
@@ -99,6 +107,7 @@ const CreateAuction = () => {
         }
       });
       
+      streamRef.current = stream;
       setLocalStream(stream);
       setIsStreaming(true);
       

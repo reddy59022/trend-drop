@@ -41,7 +41,9 @@ describe('Notifications', () => {
   test('NOT.1 List notifications', async () => {
     const r = await request(app).get(`/api/users/${user1Id}/notifications`).set('Authorization', `Bearer ${user1Token}`);
     expect(r.status).toBe(200);
-    expect(Array.isArray(r.body)).toBe(true);
+    // Paginated response: the unbounded array was the bug (see r37ServerGaps).
+    expect(Array.isArray(r.body.notifications)).toBe(true);
+    expect(r.body.pagination.total).toBeGreaterThanOrEqual(0);
   });
 
   test('NOT.2 Mark all notifications as read', async () => {

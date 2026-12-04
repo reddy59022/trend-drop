@@ -18,9 +18,13 @@ const { isValidObjectId } = require('../utils/validators');
 const { allocateLineLedger } = require('../criticalRules');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { createPurchaseRollback } = require('../utils/purchaseRollback');
+const { releasePromoUse } = require('../utils/promoUsage');
 const { saleNotification } = require('../utils/saleNotification');
 const { requirePostageFunded } = require('../utils/postageFunding');
-const boostConfig = require('../config/boost');
+// config/boost exports { boostConfig, ... }; requiring the module itself made
+// BOOST_FEE_TIERS undefined, so every cart checkout of a boosted listing threw
+// "Cannot read properties of undefined (reading 'elite')" and answered 500.
+const { boostConfig } = require('../config/boost');
 const { sellerParcelAddress } = require('../services/shippingPurchase');
 const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
 // Viewer-aware transaction shaping: a cart receipt is a BUYER payload.
@@ -183,7 +187,7 @@ const allocateCartDiscounts = (lines, metadata) => {
 // The only thing that may legitimately lower a cart line's charge is an
 // ACCEPTED offer, and it is always resolved SERVER-SIDE for THIS buyer (never
 // from client-supplied price data). Mirrors create-intent / confirm-batch.
-const resolveAcceptedOfferPrice = async (listing, buyerId) => {
+const resolveAcceptedOffer = async (listing, buyerId) => {
   const offer = await Offer.findOne({
     listing: listing._id,
     buyer: buyerId,
@@ -194,7 +198,10 @@ const resolveAcceptedOfferPrice = async (listing, buyerId) => {
     ? offer.acceptedPrice
     : (offer.counterAmount != null ? offer.counterAmount : offer.amount);
   const price = Number(raw);
-  return Number.isFinite(price) && price > 0 ? price : null;
+  if (!Number.isFinite(price) || price <= 0) return null;
+  // The offer id travels with the price so the commit loop can CONSUME it:
+  // leaving it 'accepted' let the agreed price be reused forever.
+  return { price, offerId: offer._id };
 };
 
 // ===================== ABANDONED CART RECOVERY =====================
@@ -403,6 +410,9 @@ router.post('/checkout', auth, async (req, res) => {
   // Declared outside try so the catch can compensate a partially-committed
   // multi-item cart (the tracker is populated after the payment gate passes).
   const rollback = createPurchaseRollback();
+  // A promo use reserved by this request. Every failure after the claim hands
+  // it back, or a failed checkout permanently burns a limited code.
+  let claimedPromoId = null;
   try {
     const { paymentIntentId } = req.body;
     const shippingAddress = req.body.shippingAddress || req.user.shippingAddress || {};
@@ -577,6 +587,7 @@ router.post('/checkout', auth, async (req, res) => {
     // ============================================================
     const plannedLines = [];
     const plannedPriceByListing = new Map();
+    const offerIdByListing = new Map();
     // USD cents: the intent holds USD, each line is priced in its listing currency.
     let listCents = 0;
     let offerCents = 0;
@@ -587,7 +598,9 @@ router.post('/checkout', auth, async (req, res) => {
       const plannedQty = Math.max(1, Math.floor(item.quantity || 1));
       const plannedSeller = await User.findById(plannedListing.seller);
       const plannedSellerCountry = plannedSeller?.country || plannedListing.shipsFrom || 'US';
-      const offerPrice = await resolveAcceptedOfferPrice(plannedListing, req.user._id);
+      const acceptedOffer = await resolveAcceptedOffer(plannedListing, req.user._id);
+      const offerPrice = acceptedOffer ? acceptedOffer.price : null;
+      if (acceptedOffer) offerIdByListing.set(String(plannedListing._id), acceptedOffer.offerId);
 
       const listLine = computeCartLineFinancials(
         plannedListing, plannedSeller, plannedSellerCountry, toCountry, plannedQty, plannedListing.price
@@ -710,6 +723,7 @@ router.post('/checkout', auth, async (req, res) => {
         } catch (e) { console.error('Cart payment release failed:', e.message); }
         return res.status(400).json({ message: 'Promo code usage limit reached or is no longer valid.' });
       }
+      claimedPromoId = appliedPromo._id;
     }
 
     // BUY PLATFORM POSTAGE BEFORE ANY ORDER STATE. All labels are purchased
@@ -770,6 +784,8 @@ router.post('/checkout', auth, async (req, res) => {
         if (labelError.shipmentId && !labelError.labelRefunded) {
           await refundLabelOrQueue(labelError.shipmentId, { reason: 'cart_incomplete_label' });
         }
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
         try {
           if (pi.status === 'succeeded') await issueRefund(pi.id);
           else await releaseAuthorization(pi.id);
@@ -796,6 +812,13 @@ router.post('/checkout', auth, async (req, res) => {
       // TDD-B3: honor cart line quantity (validate stock, scale totals).
       const qty = Math.max(1, Math.floor(item.quantity || 1));
       if (listing.quantity < qty) {
+        // The stock race: another checkout took the unit after the preflight
+        // gate. Lines already committed above must be undone, or the buyer's
+        // hold stays live against a purchase that never completed and the
+        // retry dies on "payment already used".
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
+        await rollback.run();
         return res.status(400).json({ message: `Only ${listing.quantity} left of "${listing.title}"` });
       }
       const seller = sellerByListing.get(String(listing._id)) || await User.findById(listing.seller);
@@ -821,6 +844,8 @@ router.post('/checkout', auth, async (req, res) => {
 
       const label = labelByListing.get(String(listing._id));
       if (!label) {
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
         await rollback.run();
         return res.status(502).json({ code: 'SHIPPING_LABEL_FAILED', message: 'Shipping label missing for an item in your cart.' });
       }
@@ -834,6 +859,8 @@ router.post('/checkout', auth, async (req, res) => {
           sellerEarnings: netEarnings,
         });
       } catch (fundingError) {
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
         await rollback.run();
         return res.status(fundingError.status || 502).json({
           code: fundingError.code || 'SHIPPING_BUDGET_INSUFFICIENT',
@@ -847,7 +874,11 @@ router.post('/checkout', auth, async (req, res) => {
       // Reserve the item's boost fee before the transaction. The rollback below
       // reverses it if any later step fails; without it a cart sale would be
       // the one checkout path that never charges the listing's boost fee.
-      await recordBoostFeeOwed(listing._id, getBoostFee(listing, salePrice), qty);
+      // Record the fee the sale actually charged. `boostFee` is already the
+      // line total and already capped by the line's proceeds; recording
+      // getBoostFee(preDiscountPrice) × qty made the ledger demand money the
+      // seller's credit never withheld.
+      await recordBoostFeeOwed(listing._id, boostFee, 1);
       rollback.track.addBoostFee(listing._id, boostFee);
 
       const transaction = await Transaction.create({
@@ -920,10 +951,31 @@ router.post('/checkout', auth, async (req, res) => {
       );
 
       if (!inventoryUpdate) {
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
         await rollback.run();
         return res.status(400).json({ message: `Sorry, "${listing.title}" just went out of stock` });
       }
       rollback.track.addInventory(listing._id, qty);
+
+      // Consume an accepted offer ATOMICALLY with the sale, exactly like
+      // buy-now and confirm-batch. The conditional update means only one
+      // checkout can spend the agreed price, and a rollback hands it back.
+      const offeredId = offerIdByListing.get(String(listing._id));
+      if (offeredId) {
+        const claimedOffer = await Offer.findOneAndUpdate(
+          { _id: offeredId, status: 'accepted' },
+          { $set: { status: 'completed', transaction: transaction._id } },
+          { new: true },
+        );
+        if (!claimedOffer) {
+          await releasePromoUse(claimedPromoId);
+          claimedPromoId = null;
+          await rollback.run();
+          return res.status(409).json({ message: 'This offer has already been used for another purchase' });
+        }
+        rollback.track.restoreOffer(offeredId, 'accepted', transaction._id);
+      }
       await Vendor.updateOne(
         { listing: listing._id },
         { $set: { sharedInventory: Math.max(0, inventoryUpdate.quantity || 0) } },
@@ -995,7 +1047,10 @@ router.post('/checkout', auth, async (req, res) => {
     console.error('Cart checkout error:', error);
     // Money-only-upon-success: a partially-committed multi-item checkout must
     // be undone entirely — no transactions, no depleted inventory, no phantom
-    // seller earnings/payouts, no live payment hold, and the cart stays usable.
+    // seller earnings/payouts, no live payment hold, no consumed promo use,
+    // and the cart stays usable.
+    await releasePromoUse(claimedPromoId);
+    claimedPromoId = null;
     await rollback.run();
     res.status(500).json({ message: 'Failed to checkout cart' });
   }

@@ -21,8 +21,13 @@ const asText = (value) => {
  * `?minPrice[$gt]=1` landing in a price range filter as NaN).
  */
 const asNumber = (value, fallback) => {
-  if (Array.isArray(value)) value = value[0];
-  if (typeof value === 'object' && value !== null) return fallback;
+  if (Array.isArray(value)) value = value.find((v) => v !== undefined && v !== null && v !== '');
+  // Number('') and Number(null) are 0, not "missing". Returning 0 for an empty
+  // `?limit=` reached Model.find().limit(0), which Mongo treats as NO limit —
+  // the unbounded query this helper exists to prevent.
+  if (value === undefined || value === null) return fallback;
+  if (typeof value === 'object') return fallback;
+  if (typeof value === 'string' && value.trim() === '') return fallback;
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
 };

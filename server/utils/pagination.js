@@ -21,8 +21,49 @@ const paginate = async (Model, {
   if (cursor) {
     // Cursor-based pagination (better for infinite scroll on mobile).
     // NEVER mutate the caller's filter — it is reused across every page of an
-    // infinite scroll. Build a separate query filter with the cursor bound.
-    const cursorFilter = { ...filter, _id: { $gt: cursor } };
+    // infinite scroll.
+    //
+    // The cursor must follow the SORT KEY, not just _id: filtering `_id > cursor`
+    // while sorting by createdAt skipped every row whose createdAt order
+    // disagreed with its ObjectId order (restored, backfilled or seeded rows).
+    // The last row of the previous page supplies both its sort value and its
+    // _id, so the next page resumes exactly after it — with _id as the stable
+    // tie-breaker for equal sort values.
+    const sortEntries = Object.entries(sort || {});
+    const [sortField, sortDirection] = sortEntries[0] || ['_id', -1];
+    const direction = Number(sortDirection) < 0 ? -1 : 1;
+    const comparison = direction < 0 ? '$lt' : '$gt';
+
+    let cursorDoc = null;
+    try {
+      cursorDoc = await Model.findById(cursor).select(sortField === '_id' ? '_id' : `${sortField} _id`).lean();
+    } catch (e) {
+      cursorDoc = null;
+    }
+
+    let cursorFilter;
+    if (!cursorDoc) {
+      // Unknown cursor: return nothing for the cursor window rather than the
+      // whole collection (an invalid cursor must never restart from the top).
+      cursorFilter = { ...filter, _id: { [comparison]: cursor } };
+    } else if (sortField === '_id') {
+      cursorFilter = { $and: [filter, { _id: { [comparison]: cursorDoc._id } }] };
+    } else {
+      const sortValue = cursorDoc[sortField];
+      cursorFilter = {
+        $and: [
+          filter,
+          sortValue === undefined || sortValue === null
+            ? { _id: { [comparison]: cursorDoc._id } }
+            : {
+              $or: [
+                { [sortField]: { [comparison]: sortValue } },
+                { [sortField]: sortValue, _id: { [comparison]: cursorDoc._id } },
+              ],
+            },
+        ],
+      };
+    }
     docs = await Model.find(cursorFilter)
       .sort(sort)
       .limit(safeLimit + 1) // Fetch one extra to check if there are more
@@ -76,8 +117,10 @@ const paginate = async (Model, {
       nextPage: effectivePage < totalPages ? effectivePage + 1 : null,
       prevPage: effectivePage > 1 ? effectivePage - 1 : null,
     },
-    // For cursor-based
-    ...(cursor && { nextCursor: docs.length > 0 ? docs[docs.length - 1]._id : null }),
+    // Always returned: the FIRST page is requested without a cursor, so a
+    // client could never start an infinite scroll if the cursor only existed
+    // on later pages.
+    nextCursor: docs.length > 0 ? docs[docs.length - 1]._id : null,
   };
 };
 

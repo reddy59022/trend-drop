@@ -617,7 +617,8 @@ describe('SELLER DASHBOARD — Complete Business Demonstration', () => {
   test('D5. Sales notification delivered to seller', async () => {
     const r = await request(app).get(`/api/users/${sellerId}/notifications`).set('Authorization', `Bearer ${sellerToken}`);
     expect(r.status).toBe(200);
-    expect(Array.isArray(r.body)).toBe(true);
+    // Paginated response: the unbounded array was the bug (see r37ServerGaps).
+    expect(Array.isArray(r.body.notifications)).toBe(true);
   });
 });
 

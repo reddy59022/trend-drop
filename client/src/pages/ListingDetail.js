@@ -25,6 +25,9 @@ const ListingDetail = () => {
   const [listing, setListing] = useState(null);
   const [similar, setSimilar] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A load failure that is NOT "this item is gone": the page must say so and
+  // offer a retry instead of claiming the listing was deleted.
+  const [loadError, setLoadError] = useState(null);
   const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -143,6 +146,7 @@ const ListingDetail = () => {
   const fetchListing = async () => {
     const seq = ++listingSeqRef.current;
     const isCurrent = () => seq === listingSeqRef.current;
+    setLoadError(null);
     try {
       const res = await api.get(`/listings/${id}`);
       if (!isCurrent()) return;
@@ -185,8 +189,19 @@ const ListingDetail = () => {
       }
     } catch (error) {
       if (!isCurrent()) return;
-      toast.error('Listing not found');
-      navigate('/');
+      // Only a 404/410 means the listing is gone. A timeout, offline state or
+      // 5xx used to tell the buyer the item was deleted and navigate away,
+      // destroying a deep link over a transient failure.
+      const status = error && error.response ? error.response.status : undefined;
+      if (status === 404 || status === 410) {
+        toast.error('Listing not found');
+        navigate('/');
+      } else {
+        setLoadError(
+          (error && error.response && error.response.data && error.response.data.message)
+            || 'We could not load this listing. Check your connection and try again.',
+        );
+      }
     }
     if (isCurrent()) setLoading(false);
   };
@@ -383,6 +398,21 @@ const ListingDetail = () => {
       </div>
     </div>
   );
+
+  if (!listing && loadError) {
+    return (
+      <div className="page-container" role="alert" style={{ maxWidth: 520, margin: '0 auto', textAlign: 'center', paddingTop: 64 }}>
+        <h1 className="page-title">Could not load this listing</h1>
+        <p style={{ color: 'var(--td-text-secondary)', lineHeight: 1.6, marginBottom: 24 }}>{loadError}</p>
+        <button
+          className="btn btn-primary"
+          onClick={() => { setLoading(true); fetchListing(); }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (!listing) return null;
 
