@@ -31,7 +31,9 @@ const Notifications = () => {
   const markAllRead = async () => {
     try {
       await api.put('/notifications/read');
-      setNotifications(notifications.map(n => ({ ...n, read: true })));
+      // Functional update: the render-scope array is stale the moment a delete
+      // or a single "mark read" lands, and writing it back resurrected rows.
+      setNotifications(prev => prev.map(n => ({ ...n, read: true })));
       toast.success('All notifications marked as read');
     } catch (error) { toast.error('Failed to mark as read'); }
   };
@@ -45,12 +47,20 @@ const Notifications = () => {
       danger: true,
     });
     if (!ok) return;
-    const previous = notifications;
+    const previousIndex = Math.max(0, notifications.findIndex((n) => n._id === notification._id));
     setNotifications((prev) => prev.filter((n) => n._id !== notification._id));
     try {
       await api.delete(`/notifications/${notification._id}`);
     } catch (error) {
-      setNotifications(previous);
+      // Restore ONLY the row that failed, at its old position. Restoring a
+      // render-time snapshot resurrected every notification deleted since —
+      // including ones whose DELETE had already succeeded.
+      setNotifications((prev) => {
+        if (prev.some((n) => n._id === notification._id)) return prev;
+        const next = [...prev];
+        next.splice(Math.min(previousIndex, next.length), 0, notification);
+        return next;
+      });
       toast.error('Failed to delete notification');
     }
   };

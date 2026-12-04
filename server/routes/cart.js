@@ -26,6 +26,7 @@ const { requirePostageFunded } = require('../utils/postageFunding');
 // "Cannot read properties of undefined (reading 'elite')" and answered 500.
 const { boostConfig } = require('../config/boost');
 const { sellerParcelAddress } = require('../services/shippingPurchase');
+const { buildShippingGroups, applyGroupShipping, quoteShippingGroup } = require('../utils/shippingGroups');
 const { flagSellerForShipFrom, MISSING_ADDRESS_REASON } = require('../utils/sellerModeration');
 // Viewer-aware transaction shaping: a cart receipt is a BUYER payload.
 const { sanitizeTransactionForViewer, sanitizeTransactionsForViewer } = require('../utils/transactionView');
@@ -58,7 +59,12 @@ const recordBoostFeeOwed = async (listingId, boostFee, saleQuantity = 1) => {
   );
 };
 
-const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qty, price, discountAmount = 0) => {
+// `shippingOverride` is the line's share of its PARCEL quote (same seller +
+// ship-from origin). create-intent and confirm-batch quote one combined-weight
+// charge per parcel and put it on the group's lead line, so the cart must use
+// that same share: charging each line its own rate made the checkout total
+// exceed the authorization and the parity gate rejected the purchase.
+const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qty, price, discountAmount = 0, shippingOverride = null) => {
   const salePrice = price != null ? price : listing.price;
   const combinedWeight = Math.round(((listing.weight || 0.5) * qty) * 1000) / 1000;
   const breakdown = calculatePaymentBreakdown(
@@ -69,6 +75,18 @@ const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qt
     1,
     { freeShipping: !!listing.shipping?.freeShipping },
   );
+  const applyShippingOverride = (bd) => {
+    if (shippingOverride == null || !bd) return;
+    const charge = Math.round(Math.max(0, Number(shippingOverride) || 0) * 100) / 100;
+    if (bd.buyer) {
+      bd.buyer.shippingCost = charge;
+      bd.buyer.totalPaid = Math.round(
+        ((Number(bd.buyer.itemPrice) || 0) + charge + (Number(bd.buyer.buyerProtectionFee) || 0)) * 100,
+      ) / 100;
+    }
+    if (bd.platform) bd.platform.shippingRevenue = charge;
+  };
+  applyShippingOverride(breakdown);
   const itemSubtotal = Math.round(salePrice * qty * 100) / 100;
   const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * qty * 100) / 100;
   const lineTotal = Math.round((itemSubtotal + breakdown.buyer.shippingCost + protectionTotal) * 100) / 100;
@@ -89,6 +107,7 @@ const computeCartLineFinancials = (listing, seller, sellerCountry, toCountry, qt
       },
     )
     : breakdown;
+  applyShippingOverride(discountedBreakdown);
   const ledger = allocateLineLedger({
     discountedSubtotal,
     platformFee: Math.round(discountedBreakdown.seller.platformFee * qty * 100) / 100,
@@ -605,19 +624,84 @@ router.post('/checkout', auth, async (req, res) => {
       const listLine = computeCartLineFinancials(
         plannedListing, plannedSeller, plannedSellerCountry, toCountry, plannedQty, plannedListing.price
       );
-      listCents += toUsdCents(listLine.lineTotal, plannedListing.currency || 'USD');
-
-      if (offerPrice != null) {
-        hasOfferBasis = true;
-        const offerLine = computeCartLineFinancials(
+      const offerLine = offerPrice != null
+        ? computeCartLineFinancials(
           plannedListing, plannedSeller, plannedSellerCountry, toCountry, plannedQty, offerPrice
-        );
-        offerCents += toUsdCents(offerLine.lineTotal, plannedListing.currency || 'USD');
-        plannedLines.push({ listing: plannedListing, offerPrice });
-      } else {
-        offerCents += toUsdCents(listLine.lineTotal, plannedListing.currency || 'USD');
-        plannedLines.push({ listing: plannedListing, offerPrice: null });
+        )
+        : null;
+      if (offerLine) hasOfferBasis = true;
+      plannedLines.push({
+        listing: plannedListing,
+        offerPrice,
+        sellerCountry: plannedSellerCountry,
+        qty: plannedQty,
+        listLine,
+        offerLine,
+      });
+    }
+
+    // ============================================================
+    // ONE PARCEL PER SELLER + SHIP-FROM ORIGIN. create-intent quotes the
+    // combined weight once and confirm-batch captures against those exact
+    // persisted quotes. This route priced every line on its own shipping leg
+    // instead, so a same-seller cart was authorized at the combined rate and
+    // then re-priced higher — the amount-parity gate refused it, and without
+    // the gate the buyer would have paid twice for one parcel.
+    // ============================================================
+    const shippingGroups = buildShippingGroups(plannedLines.map((line) => {
+      const authLine = line.offerLine || line.listLine;
+      return {
+        sellerId: line.listing.seller,
+        shipFrom: line.listing.shipsFrom || line.sellerCountry,
+        toCountry,
+        currency: line.listing.currency || 'USD',
+        weightKg: line.listLine.combinedWeight,
+        itemSubtotal: authLine.itemSubtotal,
+        unitPrice: line.offerPrice != null ? line.offerPrice : line.listing.price,
+        freeShipping: !!line.listing.shipping?.freeShipping,
+        ref: line,
+      };
+    }));
+    // Capture reuses the amounts the buyer actually authorized (persisted one
+    // key per parcel); re-quoting at a later carrier price would change the
+    // order total after authorization.
+    const authorizedQuotes = new Map();
+    const authorizedQuoteCount = Math.min(50, Math.max(0, Number(pi.metadata?.shippingGroupCount) || 0));
+    for (let index = 0; index < authorizedQuoteCount; index += 1) {
+      try {
+        const quote = JSON.parse(pi.metadata[`shippingQuote_${index}`]);
+        if (quote && typeof quote.key === 'string'
+          && Number.isFinite(Number(quote.amount)) && Number(quote.amount) >= 0) {
+          authorizedQuotes.set(quote.key, { ...quote, amount: Math.round(Number(quote.amount) * 100) / 100 });
+        }
+      } catch (e) {
+        // Legacy or malformed metadata falls back to the deterministic quote.
       }
+    }
+    for (const group of shippingGroups) {
+      const quote = authorizedQuotes.get(group.key) || {
+        amount: quoteShippingGroup(group),
+        currency: group.lines[0]?.currency || 'USD',
+        source: 'fallback',
+        carrier: '',
+        service: '',
+        quotedAt: new Date().toISOString(),
+      };
+      group.quote = quote;
+      applyGroupShipping(group, quote.amount);
+    }
+
+    // Expected totals now carry the grouped shipping share, so they equal the
+    // authorization for any number of same-seller lines.
+    for (const line of plannedLines) {
+      const currency = line.listing.currency || 'USD';
+      const shipping = Math.round((Number(line.shippingCostTotal) || 0) * 100) / 100;
+      line.shippingCost = shipping;
+      const listTotal = Math.round((line.listLine.itemSubtotal + line.listLine.protectionTotal + shipping) * 100) / 100;
+      const authLine = line.offerLine || line.listLine;
+      const authTotal = Math.round((authLine.itemSubtotal + authLine.protectionTotal + shipping) * 100) / 100;
+      listCents += toUsdCents(listTotal, currency);
+      offerCents += toUsdCents(authTotal, currency);
     }
 
     // Intent metadata carries both discounts in USD (the settlement currency),
@@ -656,6 +740,7 @@ router.post('/checkout', auth, async (req, res) => {
     }
 
     const expectedCents = priceBasis === 'offer' ? expectedOfferCents : expectedListCents;
+    const plannedByListing = new Map(plannedLines.map((p) => [String(p.listing._id), p]));
     for (const planned of plannedLines) {
       plannedPriceByListing.set(
         String(planned.listing._id),
@@ -755,30 +840,45 @@ router.post('/checkout', auth, async (req, res) => {
       }
     }
 
+    // ONE LABEL PER PARCEL: lines from the same seller at one origin travel in
+    // one shipment, which is exactly how create-intent quoted them. Buying a
+    // label per listing overpaid postage and charged the buyer twice for one
+    // parcel. Each line still gets its own Transaction.
     const labelByListing = new Map();
-    for (const [index, item] of cart.items.entries()) {
-      const planned = plannedLines[index];
-      if (!planned) continue;
-      const qty = Math.max(1, Math.floor(item.quantity || 1));
-      const sellerAddress = sellerAddressByListing.get(String(planned.listing._id));
+    const purchasedLabels = new Map();
+    for (const group of shippingGroups) {
+      const lead = group.lines[0]?.ref;
+      if (!lead) continue;
+      const sellerAddress = sellerAddressByListing.get(String(lead.listing._id));
+      // Declare the whole parcel's weight and value so the carrier never bills
+      // an overweight/short-declared adjustment the platform never collected.
+      const groupWeight = Math.round(group.lines.reduce(
+        (sum, line) => sum + (Number(line.ref.listLine.combinedWeight) || 0), 0,
+      ) * 1000) / 1000;
+      const declaredValue = Math.round(group.lines.reduce((sum, line) => {
+        const ref = line.ref;
+        const price = plannedPriceByListing.get(String(ref.listing._id)) || ref.listing.price;
+        const share = discountByListing.get(String(ref.listing._id)) || { discountAmount: 0 };
+        return sum + Math.max(0, price * ref.qty - (share.discountAmount || 0));
+      }, 0) * 100) / 100;
       try {
         const label = await createShippingLabel({
           fromAddress: sellerAddress,
           toAddress: { fullName: shippingAddress?.fullName || buyer.name, ...shippingAddress },
-          // One label covers the whole line: declare the COMBINED weight so
-          // the carrier does not later bill an overweight adjustment the
-          // platform never collected from the buyer.
-          weightKg: Math.round(((planned.listing.weight || 0.5) * qty) * 1000) / 1000,
-          reference: `cart:${pi.id}:${planned.listing._id}`,
-          declaredValue: (plannedPriceByListing.get(String(planned.listing._id)) || planned.listing.price) * qty,
+          weightKg: groupWeight,
+          reference: `cart:${pi.id}:${group.key}`,
+          declaredValue,
         });
-        labelByListing.set(String(planned.listing._id), label);
+        for (const line of group.lines) {
+          labelByListing.set(String(line.ref.listing._id), label);
+        }
+        purchasedLabels.set(group.key, label);
         rollback.track.addLabel(label.shipmentId);
       } catch (labelError) {
         // Keep the provider's message: logging only the code hid the actual
         // EasyPost rejection reason during production checkout failures.
         console.error('Cart shipping label failed:', labelError.code || 'unknown', labelError.status || '', labelError.message);
-        for (const purchased of labelByListing.values()) {
+        for (const purchased of purchasedLabels.values()) {
           await refundLabelOrQueue(purchased.shipmentId, { reason: 'cart_label_failed' });
         }
         if (labelError.shipmentId && !labelError.labelRefunded) {
@@ -802,6 +902,69 @@ router.post('/checkout', auth, async (req, res) => {
             : {}),
         });
       }
+    }
+
+    // ============================================================
+    // FUND EACH PARCEL ONCE. A same-seller group's postage is one label cost
+    // against the group's combined buyer shipping and seller earnings (parity
+    // with confirm-batch). Making only the lead line responsible meant a cheap
+    // lead item blocked a parcel the group could easily fund, and the subsidy
+    // was capped by that one line's earnings.
+    // ============================================================
+    const postageFundingByListing = new Map();
+    for (const group of shippingGroups) {
+      const groupLabel = labelByListing.get(String(group.lines[0]?.ref?.listing?._id));
+      if (!groupLabel) continue;
+      const plans = group.lines.map((line) => {
+        const ref = line.ref;
+        const listing = ref.listing;
+        const seller = sellerByListing.get(String(listing._id));
+        const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+        const qty = Math.max(1, Math.floor(ref.qty || 1));
+        const salePrice = plannedPriceByListing.get(String(listing._id)) || listing.price;
+        const lineDiscount = discountByListing.get(String(listing._id)) || { discountAmount: 0 };
+        const math = computeCartLineFinancials(
+          listing, seller, sellerCountry, toCountry, qty, salePrice, lineDiscount.discountAmount, ref.shippingCost,
+        );
+        return { listing, math };
+      });
+      let groupFunding;
+      try {
+        groupFunding = requirePostageFunded({
+          labelCost: groupLabel.cost || 0,
+          buyerShipping: plans.reduce((sum, p) => sum + (p.math.breakdown.buyer.shippingCost || 0), 0),
+          // Boost fees are platform revenue and never fund postage.
+          sellerEarnings: plans.reduce((sum, p) => sum + (p.math.netEarnings || 0), 0),
+        });
+      } catch (fundingError) {
+        await releasePromoUse(claimedPromoId);
+        claimedPromoId = null;
+        await rollback.run();
+        return res.status(fundingError.status || 502).json({
+          code: fundingError.code || 'SHIPPING_BUDGET_INSUFFICIENT',
+          message: 'Shipping for this cart could not be funded. Your payment was not captured.',
+          retryable: false,
+        });
+      }
+      // Share the uncovered subsidy across the group's lines by earnings, so a
+      // line never contributes more than it actually earns.
+      const subsidyCents = Math.round(groupFunding.sellerSubsidy * 100);
+      const earningsCents = plans.map((p) => Math.max(0, Math.round((p.math.netEarnings || 0) * 100)));
+      const totalEarningsCents = earningsCents.reduce((sum, cents) => sum + cents, 0) || 1;
+      let remainingSubsidy = subsidyCents;
+      plans.forEach((p, index) => {
+        const proportional = Math.round((subsidyCents * earningsCents[index]) / totalEarningsCents);
+        const share = Math.max(0, Math.min(remainingSubsidy, earningsCents[index], proportional));
+        remainingSubsidy -= share;
+        const subsidy = share / 100;
+        postageFundingByListing.set(String(p.listing._id), {
+          ...groupFunding,
+          labelCost: index === 0 ? groupFunding.labelCost : 0,
+          buyerShipping: p.math.breakdown.buyer.shippingCost,
+          sellerSubsidy: subsidy,
+          sellerEarningsAfterPostage: Math.round((p.math.netEarnings - subsidy) * 100) / 100,
+        });
+      });
     }
 
     // Process each item in cart
@@ -834,12 +997,18 @@ router.post('/checkout', auth, async (req, res) => {
         promoDiscount: 0, bundleDiscount: 0, discountAmount: 0,
         currency: listing.currency || 'USD',
       };
+      // The line's share of its parcel quote (the lead line carries the whole
+      // combined-weight charge; the other lines in the group carry zero).
+      const plannedLine = plannedByListing.get(String(listing._id));
+      const lineShipping = plannedLine ? plannedLine.shippingCost : null;
+
       const {
         combinedWeight, breakdown, itemSubtotal, protectionTotal, lineTotal,
         platformTotal, earningsTotal, boostFee, netEarnings,
         discountAmount, discountedSubtotal, discountedBreakdown,
       } = computeCartLineFinancials(
         listing, seller, sellerCountry, toCountry, qty, salePrice, lineDiscount.discountAmount,
+        lineShipping,
       );
 
       const label = labelByListing.get(String(listing._id));
@@ -850,20 +1019,13 @@ router.post('/checkout', auth, async (req, res) => {
         return res.status(502).json({ code: 'SHIPPING_LABEL_FAILED', message: 'Shipping label missing for an item in your cart.' });
       }
 
-      let postageFunding;
-      try {
-        postageFunding = requirePostageFunded({
-          labelCost: label.cost || 0,
-          buyerShipping: breakdown.buyer.shippingCost,
-          // Boost fees are platform revenue and never fund postage.
-          sellerEarnings: netEarnings,
-        });
-      } catch (fundingError) {
+      const postageFunding = postageFundingByListing.get(String(listing._id));
+      if (!postageFunding) {
         await releasePromoUse(claimedPromoId);
         claimedPromoId = null;
         await rollback.run();
-        return res.status(fundingError.status || 502).json({
-          code: fundingError.code || 'SHIPPING_BUDGET_INSUFFICIENT',
+        return res.status(502).json({
+          code: 'SHIPPING_BUDGET_INSUFFICIENT',
           message: 'Shipping for this cart could not be funded. Your payment was not captured.',
           retryable: false,
         });

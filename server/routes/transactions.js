@@ -670,6 +670,23 @@ router.post('/', auth, async (req, res) => {
     }
     rollback.track.addInventory(listingId, 1);
 
+    // CONSUME THE NEGOTIATED DEAL, atomically with the sale. Leaving the offer
+    // 'accepted' let the same agreed price fund unit after unit (and every new
+    // create-intent resolved it again). The conditional update means exactly
+    // one purchase can spend it, and a rollback hands it back.
+    if (isNegotiated && existingOffer?._id) {
+      const claimedOffer = await Offer.findOneAndUpdate(
+        { _id: existingOffer._id, status: 'accepted' },
+        { $set: { status: 'completed', transaction: transaction._id } },
+        { new: true },
+      );
+      if (!claimedOffer) {
+        await rollback.run();
+        return res.status(409).json({ message: 'This offer has already been used for another purchase' });
+      }
+      rollback.track.restoreOffer(existingOffer._id, 'accepted', transaction._id);
+    }
+
     // Item-level boost fee ledger (this listing only)
     await recordBoostFeeOwed(listing._id, boostFee, 1);
     rollback.track.addBoostFee(listing._id, boostFee);

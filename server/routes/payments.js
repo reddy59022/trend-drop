@@ -2080,6 +2080,18 @@ router.post('/confirm', auth, async (req, res) => {
       });
     }
 
+    // BINDING BEFORE IDEMPOTENCY: the "order already exists" reply used to be
+    // looked up by intent id alone, so presenting someone else's
+    // paymentIntentId returned THEIR transaction payload (items, address,
+    // amounts) with a 200 instead of the 403 the binding check produces.
+    const earlyBinding = verifyIntentBinding(paymentIntent, {
+      buyerId: req.user._id,
+      listingIds: [listingId],
+    });
+    if (!earlyBinding.ok) {
+      return res.status(403).json({ message: earlyBinding.reason });
+    }
+
     const existingTxn = await Transaction.findOne({
       $or: [
         { 'payout.transactionId': paymentIntentId },
@@ -2712,9 +2724,13 @@ router.post('/cancel-payment', auth, async (req, res) => {
       });
     }
 
-    // Ownership gate: the authenticated user must be the buyer who authorized it.
+    // Ownership gate: the authenticated user must be the buyer who authorized
+    // it. Guest intents carry only guestEmail, so the old buyerId-only check
+    // let ANY logged-in user cancel a stranger's guest hold while the guest
+    // themselves (no session) could not.
     const intentBuyerId = intent.metadata?.buyerId;
-    if (intentBuyerId && intentBuyerId !== userId) {
+    const isGuestIntent = !intentBuyerId && Boolean(intent.metadata?.guestEmail);
+    if (intentBuyerId ? intentBuyerId !== userId : isGuestIntent) {
       return res.status(403).json({
         message: 'You are not authorized to cancel this payment',
       });

@@ -15,6 +15,7 @@ const Payout = require('../models/Payout');
 const User = require('../models/User');
 const Offer = require('../models/Offer');
 const Cart = require('../models/Cart');
+const Transaction = require('../models/Transaction');
 const { releaseAuthorization, issueRefund, retrievePaymentIntent } = require('../config/payments');
 const { refundShippingLabel } = require('../services/easypostService');
 const { deleteTransactionsWithNotifications } = require('./transactionNotifications');
@@ -88,6 +89,27 @@ function createPurchaseRollback() {
   // reconciliation can still settle an intent we could not release here.
   const releaseMoney = async () => {
     if (!state.intentId) return;
+
+    // OWNERSHIP CHECK: two requests can share one authorization (a double-tapped
+    // Buy Now, or two tabs racing on the same checkout). The request that lost
+    // the unique-index race must not cancel the hold the WINNER just sold
+    // against — that left a 'paid' transaction and a pending seller credit
+    // funded by an intent that could never be captured. Our own transactions
+    // were already deleted in step 1, so anything still referencing the intent
+    // belongs to another, committed purchase.
+    try {
+      const committedElsewhere = await Transaction.exists({
+        'paymentBreakdown.paymentIntentId': state.intentId,
+      });
+      if (committedElsewhere) {
+        console.error('Purchase rollback: intent still funds a committed transaction; leaving the authorization in place.');
+        return;
+      }
+    } catch (e) {
+      // A failed check must not skip compensation for a genuinely orphaned hold.
+      console.error('Purchase rollback: intent ownership check failed:', e.message);
+    }
+
     const piState = global.__mockPaymentIntents?.[state.intentId];
     let status = piState?.status;
     if (!status) {
