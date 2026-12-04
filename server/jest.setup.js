@@ -67,6 +67,11 @@ TEST_MONGO_URI =
 
 if (!process.env.JWT_SECRET) process.env.JWT_SECRET = 'fallback_secret_change_me';
 if (!process.env.NODE_ENV) process.env.NODE_ENV = 'test';
+// bcryptjs is pure JavaScript: cost 10 costs ~120ms per User.create/password
+// hash, and the suite creates thousands of fixture users. Hash at cost 4 here;
+// config/hashing.js only honours this under NODE_ENV=test, so production stays
+// at cost 10. Override with BCRYPT_ROUNDS=10 when validating hash behaviour.
+if (!process.env.BCRYPT_ROUNDS) process.env.BCRYPT_ROUNDS = '4';
 process.env.MONGODB_URI = TEST_MONGO_URI;
 process.env.MONGO_URI = TEST_MONGO_URI;
 // Skip Stripe SDK initialisation so test-confirm uses the global mock

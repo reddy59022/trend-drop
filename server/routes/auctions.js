@@ -739,6 +739,15 @@ router.post('/:id/bids', auth, async (req, res) => {
         status: 'active',
         endTime: { $gt: new Date() },
         currentBid: { $lt: numericAmount },
+        // THE INCREMENT IS PART OF THE CLAIM, not only of the read-time check.
+        // Two bidders who both read currentBid=100 (increment 5) each pass
+        // ">= 105"; the winner's 105 lands first and the loser's 106.01 is
+        // still greater than 105, so a plain "higher than current" filter
+        // accepted it — advancing the ladder by 1 instead of 5 while demoting
+        // the real leader below the minimum. Compare against the CURRENT row.
+        $expr: {
+          $lte: [{ $add: [{ $ifNull: ['$currentBid', 0] }, increment] }, numericAmount],
+        },
       },
       {
         $push: { bids: bid },

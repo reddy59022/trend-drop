@@ -882,6 +882,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
   const revertedOffers = [];
   let captured = false;
   let claimedPromoId = null;
+  let claimedPromoCode = '';
   let accountCreditApplied = 0;
 
   try {
@@ -1191,6 +1192,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
     const promoSellerId = paymentIntent.metadata?.promoSellerId;
     if (Number(paymentIntent.metadata?.promoDiscount) > 0 && promoSellerId) {
       sources.push({
+        kind: 'promo',
         amount: Number(paymentIntent.metadata.promoDiscount),
         candidates: orderPlans.filter((p) => String(p.seller._id) === String(promoSellerId)),
       });
@@ -1198,15 +1200,18 @@ router.post('/confirm-batch', auth, async (req, res) => {
     for (const [sellerId, amount] of Object.entries(bundleDiscountBySeller)) {
       if (Number(amount) > 0) {
         sources.push({
+          kind: 'bundle',
           amount: Number(amount),
           candidates: orderPlans.filter((p) => String(p.seller._id) === String(sellerId)),
         });
       }
     }
     // Legacy intents did not carry ownership metadata. Keep their historical
-    // behavior, but real create-intent payloads always use the scoped sources.
+    // behavior, but real create-intent payloads always use the scoped sources —
+    // and a legacy intent cannot say which source a discount came from, so it
+    // is never attributed to a promo code.
     if (sources.length === 0 && batchMetaDiscount > 0) {
-      sources.push({ amount: batchMetaDiscount, candidates: orderPlans });
+      sources.push({ kind: 'legacy', amount: batchMetaDiscount, candidates: orderPlans });
     }
     for (const source of sources) {
       const candidates = source.candidates.length ? source.candidates : orderPlans;
@@ -1233,11 +1238,16 @@ router.post('/confirm-batch', auth, async (req, res) => {
         const shareUsdCents = index === candidates.length - 1
           ? Math.min(remaining, capacity)
           : Math.min(remaining, Math.round((sourceCents * planUsdCents[index]) / totalUsdCents), capacity);
-        const shareLocal = Math.min(
+        const shareLocal = Math.round(Math.min(
           convertPrice(shareUsdCents / 100, planCurrency(plan)),
           Math.max(0, plan.itemSubtotal - (plan.discountAmount || 0)),
-        );
-        plan.discountAmount = Math.round(((plan.discountAmount || 0) + Math.round(shareLocal * 100) / 100) * 100) / 100;
+        ) * 100) / 100;
+        plan.discountAmount = Math.round(((plan.discountAmount || 0) + shareLocal) * 100) / 100;
+        // Which part of this line's discount came from the promo code: a code
+        // scoped to one seller must never be stamped on another seller's sale.
+        if (source.kind === 'promo') {
+          plan.promoDiscountAmount = Math.round(((plan.promoDiscountAmount || 0) + shareLocal) * 100) / 100;
+        }
         remaining -= shareUsdCents;
       });
     }
@@ -1300,6 +1310,7 @@ router.post('/confirm-batch', auth, async (req, res) => {
         return releaseAuthOnFailure(res, 400, { message: 'Promo code usage limit reached or is no longer valid.' });
       }
       claimedPromoId = claimedPromo._id;
+      claimedPromoCode = claimedPromo.code || '';
     }
 
     // ========== PHASE 2A: BUY POSTAGE (buyer authorized, not charged) ==========
@@ -1580,7 +1591,8 @@ router.post('/confirm-batch', auth, async (req, res) => {
         quantity: plan.qty,
         itemPrice: discountedSubtotal,
         currency: listing.currency || 'USD',
-        promoId: appliedPromoId,
+        // Only the lines the code actually discounted carry its identity.
+        promoId: (plan.promoDiscountAmount || 0) > 0 ? appliedPromoId : null,
         paymentBreakdown: {
           subtotal: discountedSubtotal,
           originalSubtotal: plan.itemSubtotal,
@@ -1588,6 +1600,9 @@ router.post('/confirm-batch', auth, async (req, res) => {
           // The discount is denominated in the line's own currency, so a
           // receipt never formats a euro saving with a dollar sign.
           discountCurrency: plan.listing.currency || 'USD',
+          promoDiscount: Math.round((plan.promoDiscountAmount || 0) * 100) / 100,
+          bundleDiscount: Math.round(((discountAmount || 0) - (plan.promoDiscountAmount || 0)) * 100) / 100,
+          promoCode: (plan.promoDiscountAmount || 0) > 0 ? claimedPromoCode : '',
           shippingCost: plan.shippingCostTotal,
           buyerProtectionFee: plan.protectionTotal,
           buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,
@@ -2087,6 +2102,7 @@ router.post('/confirm', auth, async (req, res) => {
   let createdLabel = null;
   let accountCreditApplied = 0;
   let claimedPromoId = null;
+  let claimedPromoCode = '';
 
   try {
     const { paymentIntentId, listingId } = req.body;
@@ -2295,6 +2311,14 @@ router.post('/confirm', auth, async (req, res) => {
     // construction: capture exactly the USD value the order page shows.
     const receiptTotal = Math.round((breakdown.buyer.totalPaid - discountLocal) * 100) / 100;
     const receiptTotalCents = toUsdCents(receiptTotal, currency);
+    // Itemise the discount by source in the receipt's own currency (parity with
+    // the cart checkout): the promo share can never exceed the line discount,
+    // and the remainder is the bundle saving.
+    const promoDiscountLocal = Math.min(
+      Math.round(convertPrice(promoDiscountUsd, currency) * 100) / 100,
+      discountLocal,
+    );
+    const bundleDiscountLocal = Math.round((discountLocal - promoDiscountLocal) * 100) / 100;
     // Commission, protection and earnings follow the price the buyer actually
     // pays: crediting list-price earnings against a discounted charge pays out
     // money the platform never collected.
@@ -2389,6 +2413,7 @@ router.post('/confirm', auth, async (req, res) => {
         return failPromo('Promo code usage limit reached or is no longer valid.');
       }
       claimedPromoId = claimedPromo._id;
+      claimedPromoCode = claimedPromo.code || '';
     }
 
     // Platform-purchased postage, before capture. If this fails the buyer's
@@ -2511,6 +2536,10 @@ router.post('/confirm', auth, async (req, res) => {
       seller: listing.seller,
       itemPrice: discountedUnitPrice,
       currency,
+      // The code that priced this sale, so the receipt and audit trail name the
+      // promo exactly like the cart checkout does. Null when this line received
+      // no promo money.
+      promoId: promoDiscountLocal > 0 && isValidObjectId(md.appliedPromoId) ? md.appliedPromoId : null,
       paymentBreakdown: {
         subtotal: discountedUnitPrice,
         originalSubtotal: salePrice,
@@ -2518,6 +2547,9 @@ router.post('/confirm', auth, async (req, res) => {
         // The discount is denominated in the line's own currency, so a receipt
         // never formats a euro saving with a dollar sign.
         discountCurrency: currency,
+        promoDiscount: promoDiscountLocal,
+        bundleDiscount: bundleDiscountLocal,
+        promoCode: promoDiscountLocal > 0 ? claimedPromoCode : '',
         shippingCost: breakdown.buyer.shippingCost,
         buyerProtectionFee: breakdown.buyer.buyerProtectionFee,
         buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,

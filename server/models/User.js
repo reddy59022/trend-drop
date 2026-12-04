@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { bcryptRounds } = require('../config/hashing');
 
 const userSchema = new mongoose.Schema({
   name: {
@@ -452,7 +453,9 @@ userSchema.pre('save', async function (next) {
   if (!this.isModified('password') || !this.password) return next();
   // Defense-in-depth: never hash an already-hashed bcrypt string.
   if (typeof this.password === 'string' && this.password.startsWith('$2')) return next();
-  const salt = await bcrypt.genSalt(10);
+  // Cost is 10 in production; the test suite hashes at a lower cost (see
+  // config/hashing.js) so thousands of fixture users do not dominate runtime.
+  const salt = await bcrypt.genSalt(bcryptRounds());
   this.password = await bcrypt.hash(this.password, salt);
   next();
 });

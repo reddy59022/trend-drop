@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { bcryptRounds } = require('../config/hashing');
 
 // Schema for temporarily storing user registration data before email verification.
 // Once the verification token is validated, a proper User document will be created
@@ -44,7 +45,8 @@ PendingUserSchema.pre('save', async function (next) {
   // Guard: never hash an already-hashed bcrypt string.
   if (typeof this.password === 'string' && this.password.startsWith('$2')) return next();
   try {
-    const salt = await bcrypt.genSalt(10);
+    // Same test-only cost knob as User (config/hashing.js): production is 10.
+    const salt = await bcrypt.genSalt(bcryptRounds());
     this.password = await bcrypt.hash(this.password, salt);
     next();
   } catch (err) {

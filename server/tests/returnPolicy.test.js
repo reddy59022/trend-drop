@@ -69,9 +69,10 @@ describe('return policy — delivery evidence', () => {
     })).toEqual({ at: parcelAt, basis: 'parcel' });
 
     const fromStatus = deliveryFor({ transaction });
-    expect(fromStatus.basis).toBe('status');
-    // `iso()` builds a fresh Date each call, so compare within a frame.
-    expect(Math.abs(fromStatus.at.getTime() - iso(1).getTime())).toBeLessThan(50);
+    // The status basis must be EXACTLY the order's status-write time, not a
+    // wall-clock approximation: a timing window here only measured how busy the
+    // machine was and failed under parallel test load.
+    expect(fromStatus).toEqual({ at: transaction.updatedAt, basis: 'status' });
   });
 
   test('a purchase date is never treated as a delivery date', () => {
