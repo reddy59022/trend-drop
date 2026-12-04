@@ -41,6 +41,15 @@ const sellerLookupStages = () => ([
   { $addFields: { seller: '$_seller' } },
 ]);
 
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 50;
+
+/** A positive integer, or `fallback` for missing/zero/negative/non-numeric. */
+const positiveInt = (value, fallback) => {
+  const n = parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
 /**
  * Fetch listings ordered by their USD value.
  *
@@ -57,14 +66,19 @@ const sortByUsdPrice = async (Model, {
   project = null,
   populateSeller = true,
 } = {}) => {
+  // A raw string in a $limit stage is an aggregation error, and 0 means "no
+  // limit" to Mongo — either one turned a paged read into a 500 or the whole
+  // catalog. Coerce before building the pipeline.
+  const safeLimit = limit === null || limit === undefined ? null : positiveInt(limit, null);
+  const safeSkip = Math.max(0, parseInt(skip, 10) || 0);
   const pipeline = [
     { $match: filter },
     { $addFields: { _priceUsd: usdPriceExpression() } },
     // _id keeps ties in a stable order so paging cannot repeat or skip a row.
     { $sort: { _priceUsd: direction, _id: 1 } },
   ];
-  if (skip > 0) pipeline.push({ $skip: skip });
-  if (limit) pipeline.push({ $limit: limit });
+  if (safeSkip > 0) pipeline.push({ $skip: safeSkip });
+  if (safeLimit) pipeline.push({ $limit: safeLimit });
   if (populateSeller) pipeline.push(...sellerLookupStages());
   pipeline.push({
     $project: project
@@ -82,12 +96,17 @@ const paginateByUsdPrice = async (Model, {
   direction = 1,
   project = null,
 } = {}) => {
+  // Same contract as utils/pagination: limit 1..MAX_LIMIT (default 20) and a
+  // page >= 1. Previously the raw request values flowed straight into the
+  // aggregation and the pagination metadata.
+  const safeLimit = Math.min(positiveInt(limit, DEFAULT_LIMIT), MAX_LIMIT);
+  const safePage = positiveInt(page, 1);
   const total = await Model.countDocuments(filter);
-  const totalPages = Math.ceil(total / limit);
-  const effectivePage = Math.min(Math.max(1, page), Math.max(1, totalPages));
-  const skip = (effectivePage - 1) * limit;
+  const totalPages = Math.ceil(total / safeLimit);
+  const effectivePage = Math.min(safePage, Math.max(1, totalPages));
+  const skip = (effectivePage - 1) * safeLimit;
 
-  const docs = await sortByUsdPrice(Model, { filter, direction, limit, skip, project });
+  const docs = await sortByUsdPrice(Model, { filter, direction, limit: safeLimit, skip, project });
 
   return {
     docs,
@@ -95,7 +114,7 @@ const paginateByUsdPrice = async (Model, {
       total,
       totalPages,
       currentPage: effectivePage,
-      limit,
+      limit: safeLimit,
       hasMore: skip + docs.length < total,
       hasNextPage: effectivePage < totalPages,
       hasPrevPage: effectivePage > 1,

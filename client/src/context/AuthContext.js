@@ -28,9 +28,16 @@ export const AuthProvider = ({ children }) => {
         const res = await api.get('/auth/me');
         setUser(res.data);
       } catch (error) {
-        clearStoredToken();
-        setToken(null);
-        setUser(null);
+        // Only an authentication failure proves the session is dead. A network
+        // blip, an offline start or a 5xx during a cold start used to delete
+        // the token and silently sign the user out; keep it so a reload or
+        // retry can restore the session.
+        const status = error && error.response ? error.response.status : undefined;
+        if (status === 401 || status === 403) {
+          clearStoredToken();
+          setToken(null);
+          setUser(null);
+        }
       }
     }
     setLoading(false);

@@ -400,6 +400,10 @@ const chargeSellerPostage = async (sellerId, amount) => {
  */
 const withdrawAvailable = async (userId, amount, extraInc = {}) => {
   const amt = round2(amount);
+  // A non-positive cash-out is not a cash-out. `$gte: -50` matches every
+  // account and `-amt` then CREDITS the account, i.e. a negative withdrawal
+  // created money. Callers validate too; this is the last line of defence.
+  if (!Number.isFinite(amt) || amt <= 0) return null;
   const inc = { 'balance.available': -amt };
   for (const [k, v] of Object.entries(extraInc)) inc[k] = round2(v);
   return User.findOneAndUpdate(

@@ -94,11 +94,14 @@ router.post('/:listingId', auth, async (req, res) => {
     const { listingId } = req.params;
     const { text, parentId } = req.body;
 
-    if (!text || text.trim().length === 0) {
+    // Type check BEFORE .trim(): a non-string body ({text:123}) threw
+    // "text.trim is not a function" and answered 500 for what is a 400.
+    if (typeof text !== 'string' || text.trim().length === 0) {
       return res.status(400).json({ message: 'Comment text is required' });
     }
 
-    if (text.length > 500) {
+    const trimmedText = text.trim();
+    if (trimmedText.length > 500) {
       return res.status(400).json({ message: 'Comment must be 500 characters or fewer' });
     }
     
@@ -137,7 +140,7 @@ router.post('/:listingId', auth, async (req, res) => {
     const comment = await Comment.create({
       listingId,
       userId: req.user._id,
-      text,
+      text: trimmedText,
       parentId: parentId || null,
     });
     

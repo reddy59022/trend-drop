@@ -191,7 +191,10 @@ export const subscribePreferredCurrency = (listener) => {
 // instead of producing NaN. Result is rounded to the target's decimals.
 export const convertAmount = (amount, fromCurrency, toCurrency) => {
   const value = Number(amount);
-  if (!isFinite(value)) return value;
+  // A non-finite amount is not money. Returning it unchanged made
+  // Intl.NumberFormat print "$NaN" on money screens (helpers.test.js only
+  // covered valid numbers).
+  if (!isFinite(value)) return 0;
   const from = currencies[fromCurrency] || currencies.USD;
   const to = currencies[toCurrency] || currencies.USD;
   const usd = value / from.rate;
@@ -251,7 +254,8 @@ export const formatPrice = (amount, fromCurrency = 'USD', legacyFromCurrency = n
 // a user types is submitted in that currency, so hints must not convert.
 export const formatPriceRaw = (amount, currencyCode = 'USD') => {
   const code = normalizeCurrencyCode(currencyCode) || 'USD';
-  const finalAmount = amount == null ? 0 : Number(amount);
+  const numeric = Number(amount);
+  const finalAmount = Number.isFinite(numeric) ? numeric : 0;
 
   try {
     const curr = currencies[code];

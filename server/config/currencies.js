@@ -129,6 +129,19 @@ const countryCurrencyMap = {
 // any non-configured key fall back exactly like an unknown key.
 Object.setPrototypeOf(countryCurrencyMap, null);
 
+// Normalize a currency/country code from request or stored data. Every helper
+// below reads the same canonical key, so `user.currency` = 'eur' converts and
+// formats exactly like 'EUR' (toUsdCents already normalized while these did
+// not, so a lowercase code silently priced EUR 100 as USD 100).
+const normalizeCode = (code) => String(code == null ? '' : code).trim().toUpperCase();
+
+// A non-finite amount (undefined, '', 'abc', NaN) is not money. Rendering it
+// used to leak "$NaN" into receipts, notifications and PDFs.
+const finiteAmount = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+};
+
 // Convert price from USD to target currency.
 // TDD R26: rounded onto the TARGET currency's own decimal grid. Zero-decimal
 // currencies (JPY, KRW, IDR, HUF, ...) must never yield fractional units
@@ -136,34 +149,37 @@ Object.setPrototypeOf(countryCurrencyMap, null);
 // BHD, ...) keep their fraction digits — parity with the client engine
 // (client/src/utils/helpers.js convertAmount).
 const convertPrice = (usdAmount, targetCurrency) => {
-  const curr = currencies[targetCurrency];
-  if (!curr) return usdAmount;
+  const amount = finiteAmount(usdAmount);
+  const curr = currencies[normalizeCode(targetCurrency)];
+  if (!curr) return amount;
   const decimals = curr.decimals != null ? curr.decimals : 2;
   const factor = Math.pow(10, decimals);
-  return Math.round(usdAmount * curr.rate * factor) / factor;
+  return Math.round(amount * curr.rate * factor) / factor;
 };
 
 // Format price with currency symbol using Intl.NumberFormat
 // If fromCurrency is provided, converts from that currency to target currency
 const formatPrice = (amount, currencyCode = 'USD', fromCurrency = null) => {
-  const curr = currencies[currencyCode];
-  if (!curr) return '$' + Number(amount).toFixed(2);
+  const code = normalizeCode(currencyCode) || 'USD';
+  const fromCode = fromCurrency ? normalizeCode(fromCurrency) : null;
+  const curr = currencies[code];
+  if (!curr) return '$' + finiteAmount(amount).toFixed(2);
   
   // Convert from another currency if provided
-  let finalAmount = amount;
-  if (fromCurrency && fromCurrency !== currencyCode) {
-    const fromCurr = currencies[fromCurrency];
+  let finalAmount = finiteAmount(amount);
+  if (fromCode && fromCode !== code) {
+    const fromCurr = currencies[fromCode];
     if (fromCurr) {
       // Convert: fromCurrency -> USD -> targetCurrency
-      const usdAmount = amount / fromCurr.rate;
-      finalAmount = usdAmount * curr.rate;
+      const usdAmount = finalAmount / fromCurr.rate;
+      finalAmount = finiteAmount(usdAmount * curr.rate);
     }
   }
   
   try {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: currencyCode,
+      currency: code,
       minimumFractionDigits: curr.decimals,
       maximumFractionDigits: curr.decimals,
     }).format(finalAmount);
@@ -175,7 +191,9 @@ const formatPrice = (amount, currencyCode = 'USD', fromCurrency = null) => {
 
 // Get currency by country code
 const getCurrencyByCountry = (countryCode) => {
-  const code = countryCurrencyMap[countryCode];
+  // Locale-derived and stored country codes arrive lowercase ('en-gb' -> 'gb');
+  // indexing the map raw priced UK visitors in USD.
+  const code = countryCurrencyMap[normalizeCode(countryCode)];
   return code ? currencies[code] : currencies.USD;
 };
 
@@ -208,9 +226,8 @@ const toUsdAmount = (amount, currency) => toUsdCents(amount, currency) / 100;
 // tiny epsilon absorbs binary-float representation of exact grid values
 // (0.79 * 100 = 78.99999999999999) without ever rounding up.
 const convertPriceFloor = (usdAmount, targetCurrency) => {
-  const value = Number(usdAmount);
-  if (!Number.isFinite(value)) return 0;
-  const curr = currencies[targetCurrency];
+  const value = finiteAmount(usdAmount);
+  const curr = currencies[normalizeCode(targetCurrency)];
   if (!curr) return value;
   const decimals = curr.decimals != null ? curr.decimals : 2;
   const factor = Math.pow(10, decimals);

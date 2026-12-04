@@ -31,10 +31,27 @@ const hasValidPrecision = (amount, currency) => {
 /** Smallest representable step: 1 for whole-unit currencies, 0.01 for 2dp. */
 const minorUnit = (currency) => 1 / Math.pow(10, currencyDecimals(currency));
 
-/** Round to the currency's grid (used when deriving an amount, never for input). */
+/**
+ * Round half AWAY FROM ZERO onto the currency's grid (used when deriving an
+ * amount, never for input).
+ *
+ * `Math.round(amount * factor)` rounds the wrong way on binary-float
+ * boundaries: 1.005 * 100 is 100.49999999999999, so a derived cent was lost
+ * while 2.675 rounded up — two boundary amounts, two different answers, and
+ * utils/balances.round2 (which adds Number.EPSILON) disagreed with this one.
+ * A relative epsilon proportional to the scaled value snaps the representable
+ * "n.xx5" cases back onto the half before rounding, without affecting genuine
+ * amounts. Non-finite input is not money and rounds to 0.
+ */
 const roundToCurrency = (amount, currency) => {
+  const value = Number(amount);
+  if (!Number.isFinite(value)) return 0;
   const factor = Math.pow(10, currencyDecimals(currency));
-  return Math.round(Number(amount) * factor) / factor;
+  const scaled = value * factor;
+  const sign = scaled < 0 ? -1 : 1;
+  const abs = Math.abs(scaled);
+  const rounded = Math.round(abs + abs * 1e-12 + 1e-9);
+  return (sign * rounded) / factor;
 };
 
 module.exports = {

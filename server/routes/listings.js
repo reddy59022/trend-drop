@@ -754,8 +754,17 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       }
       updateData.quantity = numericQuantity;
     }
-    if (status) {
-      updateData.status = status;
+    if (status !== undefined && status !== null && status !== '') {
+      // Sellers may only move a listing between draft and active. 'sold' is
+      // written exclusively by the purchase flow (PATCH /:id/sold refuses it on
+      // purpose) and 'deleted' only by account deletion/admin removal. Without
+      // this whitelist a raw `{status:'sold'}` produced a sold-but-never-
+      // purchased listing and `{status:'banana'}` hid the row from every
+      // status:'active' query, since findByIdAndUpdate runs no validators.
+      if (!['draft', 'active'].includes(String(status))) {
+        return res.status(400).json({ message: 'Status can only be set to draft or active' });
+      }
+      updateData.status = String(status);
       if (status === 'active') updateData.available = true;
       if (status === 'draft') updateData.available = false;
     }
@@ -809,7 +818,15 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       updateData.originalPrice = numericOriginal;
     }
 
-    if (weight) updateData.weight = Number(weight);
+    if (weight !== undefined && weight !== null && weight !== '') {
+      // The schema's min: 0.1 never runs on this update path, so a negative or
+      // non-numeric weight used to be stored (or 500 as a CastError).
+      const numericWeight = Number(weight);
+      if (!Number.isFinite(numericWeight) || numericWeight < 0.1) {
+        return res.status(400).json({ message: 'Weight must be a number of at least 0.1' });
+      }
+      updateData.weight = numericWeight;
+    }
     if (weightUnit) updateData.weightUnit = weightUnit;
     if (shipsFrom) updateData.shipsFrom = shipsFrom;
 
@@ -826,7 +843,16 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       }
     }
     if (freeShipping !== undefined) shippingUpdate.freeShipping = freeShipping === 'true' || freeShipping === true;
-    if (shippingCost !== undefined) shippingUpdate.shippingCost = Number(shippingCost);
+    if (shippingCost !== undefined && shippingCost !== null && shippingCost !== '') {
+      // A negative cost becomes a discount funded by the platform, and Infinity
+      // makes every downstream total Infinity; 'abc' used to 500 as a
+      // CastError. Reject both as client errors before they reach the DB.
+      const numericShipping = Number(shippingCost);
+      if (!Number.isFinite(numericShipping) || numericShipping < 0) {
+        return res.status(400).json({ message: 'Shipping cost must be a non-negative number' });
+      }
+      shippingUpdate.shippingCost = numericShipping;
+    }
     
     if (Object.keys(shippingUpdate).length > 0) {
       updateData.shipping = { ...(listing.shipping ? listing.shipping.toObject() : {}), ...shippingUpdate };
@@ -1252,10 +1278,13 @@ router.post('/:id/like', auth, async (req, res) => {
 router.post('/:id/comment', auth, async (req, res) => {
   try {
     const { text } = req.body;
-    if (!text) {
+    // Type before trim: a non-string body used to be stored, and a
+    // whitespace-only text rendered as a blank comment bubble.
+    if (typeof text !== 'string' || text.trim().length === 0) {
       return res.status(400).json({ message: 'Comment text is required' });
     }
-    if (typeof text !== 'string' || text.length > 1000) {
+    const trimmedText = text.trim();
+    if (trimmedText.length > 1000) {
       return res.status(400).json({ message: 'Comment text must be at most 1000 characters' });
     }
 
@@ -1264,7 +1293,7 @@ router.post('/:id/comment', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    listing.comments.unshift({ user: req.user._id, text });
+    listing.comments.unshift({ user: req.user._id, text: trimmedText });
     await listing.save();
 
     if (listing.seller.toString() !== req.user._id.toString()) {

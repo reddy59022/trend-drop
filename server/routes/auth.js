@@ -602,9 +602,9 @@ async function verifyFacebookToken(accessToken) {
 // ============================================================
 router.post('/apple', async (req, res) => {
   try {
-    const { identityToken, name, email } = req.body;
+    const { identityToken, name } = req.body;
 
-    if (!identityToken || !email) {
+    if (!identityToken) {
       return res.status(400).json({ message: 'Apple identity token and email required' });
     }
 
@@ -613,30 +613,49 @@ router.post('/apple', async (req, res) => {
       return res.status(401).json({ message: appleError || 'Invalid Apple token' });
     }
 
-    // Apple provides email only on first sign-in
-    const userEmail = payload.email || email;
+    // Identity comes ONLY from the verified token. A body-supplied email is
+    // never proof of anything: the old `payload.email || email` fallback let a
+    // caller holding a valid Apple token for their own Apple ID name any
+    // address, match that account below and be handed its session. Apple omits
+    // `email` from the identity token on every authorization after the first,
+    // so the body value was normally the one in use — a one-request account
+    // takeover. Apple reports that it has already verified the address, which
+    // is why the claim may be trusted for linking and creation.
+    const tokenEmail = typeof payload.email === 'string' && payload.email.trim()
+      ? payload.email.trim().toLowerCase()
+      : null;
 
-    // Check if user exists by appleId or email
-    let user = await User.findOne({
-      $or: [
-        { appleId: payload.sub },
-        { email: userEmail.toLowerCase() },
-      ],
-    });
+    // Resolve by the token subject first: a returning Apple user has no email
+    // claim and must still get a session.
+    let user = await User.findOne({ appleId: payload.sub });
+
+    if (!user && tokenEmail) {
+      user = await User.findOne({ email: tokenEmail });
+      if (user && user.appleId && user.appleId !== payload.sub) {
+        return res.status(409).json({ message: 'This email is already linked to a different Apple account' });
+      }
+    }
 
     if (user) {
-      // Link Apple account to existing user if not already linked
+      // Link Apple account to existing user if not already linked. Only the
+      // token's own verified email may authorise the link.
       if (!user.appleId) {
+        if (!tokenEmail || String(user.email).toLowerCase() !== tokenEmail) {
+          return res.status(401).json({ message: 'Apple did not confirm this account\'s email address' });
+        }
         user.appleId = payload.sub;
         user.authProvider = 'apple';
         user.emailVerified = true;
         await user.save();
       }
     } else {
+      if (!tokenEmail) {
+        return res.status(401).json({ message: 'Apple did not share an email address. Sign in with email or re-authorize Apple.' });
+      }
       // Create new user from Apple
       user = await User.create({
         name: name || (payload.name && (payload.name.firstName || payload.name.lastName) && `${payload.name.firstName || ''} ${payload.name.lastName || ''}`.trim()) || 'Apple User',
-        email: userEmail.toLowerCase(),
+        email: tokenEmail,
         appleId: payload.sub,
         authProvider: 'apple',
         emailVerified: true,
