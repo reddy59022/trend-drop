@@ -20,6 +20,11 @@ const { boostConfig } = require('../config/boost');
 const { createPurchaseRollback } = require('../utils/purchaseRollback');
 const { saleNotification } = require('../utils/saleNotification');
 const { requirePostageFunded } = require('../utils/postageFunding');
+const {
+  buildShippingGroups,
+  applyGroupShipping,
+  quoteShippingGroup,
+} = require('../utils/shippingGroups');
 // Viewer-aware transaction shaping: sellers get the canonical, self-closing
 // earnings column; buyers never receive the seller's boost fee.
 const { sanitizeTransactionForViewer, sanitizeTransactionsForViewer } = require('../utils/transactionView');
@@ -123,6 +128,7 @@ router.post('/batch', auth, async (req, res) => {
 
     let totalAmount = 0;
     const breakdowns = [];
+    const itemData = [];
 
     for (const item of items) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -156,14 +162,45 @@ router.post('/batch', auth, async (req, res) => {
         listing.price, sellerCountry, toCountry, combinedWeight, 1,
         { freeShipping: !!listing.shipping?.freeShipping },
       );
-      const itemTotal = Math.round((
-        breakdown.buyer.itemPrice * quantity
-        + breakdown.buyer.shippingCost
-        + breakdown.buyer.buyerProtectionFee * quantity
-      ) * 100) / 100;
-      totalAmount += itemTotal;
+      const itemSubtotal = Math.round(listing.price * quantity * 100) / 100;
+      const protectionTotal = Math.round(breakdown.buyer.buyerProtectionFee * quantity * 100) / 100;
       breakdowns.push(breakdown);
+      itemData.push({
+        listing, seller, sellerCountry, toCountry, quantity, combinedWeight,
+        itemSubtotal, protectionTotal, breakdown,
+        currency: listing.currency || 'USD',
+      });
     }
+
+    // ONE PARCEL PER SELLER + ORIGIN (parity with /payments/create-intent and
+    // confirm-batch): quote the combined weight once and put the single charge
+    // on the group's lead line. Quoting every listing line bought two carrier
+    // charges for one shipment.
+    const shippingGroups = buildShippingGroups(itemData.map((d) => ({
+      sellerId: d.seller?._id || d.listing.seller,
+      shipFrom: d.listing.shipsFrom || d.sellerCountry,
+      toCountry: d.toCountry,
+      currency: d.currency,
+      weightKg: d.combinedWeight,
+      itemSubtotal: d.itemSubtotal,
+      unitPrice: d.listing.price,
+      freeShipping: !!d.listing.shipping?.freeShipping,
+      ref: d,
+    })));
+    for (const group of shippingGroups) {
+      applyGroupShipping(group, quoteShippingGroup(group));
+    }
+
+    // CURRENCY (parity with create-intent): the card is charged in USD, so
+    // authorize the USD value of every line in integer cents. Summing the face
+    // values of EUR/GBP/MXN/JPY lines held the wrong amount of money — 8% short
+    // on euros (every confirm then failed the amount gate) and up to 1300x
+    // over on yen.
+    const chargeCents = itemData.reduce(
+      (sum, d) => sum + toUsdCents(d.totalPaidTotal, d.currency),
+      0,
+    );
+    totalAmount = chargeCents / 100;
 
     // Phase 1: Authorize payment FIRST (no money moves, just hold)
     const paymentIntent = await authorizePaymentIntent(
@@ -183,9 +220,18 @@ router.post('/batch', auth, async (req, res) => {
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
       totalAmount,
+      // The authorization (and therefore the receipt) is in USD.
+      currency: 'USD',
       items: items.map((item, i) => ({
         listingId: item.listingId,
         breakdown: breakdowns[i],
+        totalPaid: itemData[i]?.totalPaidTotal,
+        currency: itemData[i]?.currency || 'USD',
+      })),
+      shippingGroups: shippingGroups.map((group) => ({
+        key: group.key,
+        shippingCost: group.shippingCost || 0,
+        currency: group.lines[0]?.currency || 'USD',
       })),
     });
   } catch (error) {

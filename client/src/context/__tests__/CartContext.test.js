@@ -42,7 +42,10 @@ test('sends the canonical resulting quantity when adding to an existing server c
   let cartReads = 0;
   api.get.mockImplementation(async () => {
     cartReads += 1;
-    if (cartReads <= 2) return { data: { cart: { items: [] } } };
+    // Read 1 is the mount sync; read 2 is the re-pull after addToCart's single
+    // POST (a double-invoked updater used to add a third read) and is the one
+    // that must already show the canonical server quantity.
+    if (cartReads <= 1) return { data: { cart: { items: [] } } };
     return { data: { cart: { items: [{
       listing: { _id: 'listing1', title: 'Existing item', price: 40, images: [], available: true, quantity: 10, seller: 'seller1' },
       quantity: 3,

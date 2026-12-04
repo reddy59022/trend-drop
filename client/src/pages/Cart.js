@@ -63,6 +63,12 @@ const Cart = () => {
     if (showForm) shippingHeadingRef.current?.focus();
   }, [showForm]);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  // The post-order redirect is delayed by 1.5s so the success toast can be
+  // read; it must never fire after the buyer has left the page.
+  const navigateTimerRef = useRef(null);
+  useEffect(() => () => {
+    if (navigateTimerRef.current) clearTimeout(navigateTimerRef.current);
+  }, []);
   const [shippingInfo, setShippingInfo] = useState({
     fullName: '', street1: '', city: '', state: '', postalCode: '', country: 'US', phone: ''
   });
@@ -333,7 +339,7 @@ const Cart = () => {
         // (capacitor://localhost/orders/... is not a real URL).
         const orderId = confirmRes.data.orders?.[0]?._id || confirmRes.data.transactions?.[0]?._id;
         if (orderId) {
-          setTimeout(() => navigate(`/orders/${orderId}`), 1500);
+          navigateTimerRef.current = setTimeout(() => navigate(`/orders/${orderId}`), 1500);
         }
       } catch (orderError) {
         // R32.2 FIX: order placement failed AFTER the card was authorized.
@@ -401,7 +407,7 @@ const Cart = () => {
 
       const orderId = confirmRes.data.orders?.[0]?._id || confirmRes.data.transactions?.[0]?._id;
       if (orderId) {
-        setTimeout(() => navigate(`/orders/${orderId}`), 1500);
+        navigateTimerRef.current = setTimeout(() => navigate(`/orders/${orderId}`), 1500);
       }
       return true;
     } catch (error) {
@@ -551,6 +557,10 @@ const Cart = () => {
   }, [cart]);
 
   useEffect(() => {
+    // A stale quote run must not overwrite the receipts of the cart the buyer
+    // is looking at now (or set state after the page is gone): every slow
+    // loop of awaits checks this flag before writing.
+    let cancelled = false;
     const fetchBreakdowns = async () => {
       const breakdowns = {};
       for (const item of cart) {
@@ -576,6 +586,7 @@ const Cart = () => {
           };
         }
       }
+      if (cancelled) return;
       setItemBreakdowns(breakdowns);
 
       // Quote ONE parcel per seller + origin on the combined weight/subtotal.
@@ -598,6 +609,7 @@ const Cart = () => {
       }
       const quotes = {};
       await Promise.all(Object.values(groups).map(async (group) => {
+        if (cancelled) return;
         try {
           const res = await api.post('/payments/breakdown', {
             itemPrice: Math.round(group.itemPrice * 100) / 100,
@@ -611,12 +623,14 @@ const Cart = () => {
           // Fallback is applied while rendering; the server remains authoritative.
         }
       }));
+      if (cancelled) return;
       setShippingGroupQuotes(quotes);
     };
     if (cart.length > 0) {
       fetchBreakdowns();
       fetchBundleDiscounts();
     }
+    return () => { cancelled = true; };
   }, [cart, shippingInfo.country, fetchBundleDiscounts]);
 
   // Ask the server for one live carrier rate per seller + origin parcel.

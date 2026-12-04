@@ -46,6 +46,9 @@ const AuctionDetail = () => {
   const socketRef = useRef(null);
   const peerConnectionsRef = useRef(new Map()); // For seller: viewerId -> RTCPeerConnection
   const remotePeerRef = useRef(null); // For viewer: RTCPeerConnection to seller
+  // [event, handler] pairs registered on the SHARED socket, so they can be
+  // detached when the stream stops, a new stream starts, or the page leaves.
+  const streamListenersRef = useRef([]);
   const localStreamRef = useRef(null);
   const { dialogProps } = useDialogA11y({
     isOpen: showBidModal,
@@ -106,6 +109,7 @@ const AuctionDetail = () => {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      detachStreamListeners();
       stopAllStreams();
       if (socketRef.current) {
         socketRef.current.disconnect();
@@ -283,6 +287,25 @@ const AuctionDetail = () => {
     return socket;
   };
 
+  // Register a stream listener AND remember it: connectSocket reuses one
+  // shared socket, so a rejoin/restart used to stack a second handler for
+  // every event (one offer answered twice, viewer counts drifting) and the
+  // handlers kept firing setState for a stream the page had left.
+  const onStreamEvent = (socket, event, handler) => {
+    socket.on(event, handler);
+    streamListenersRef.current.push([event, handler]);
+  };
+
+  const detachStreamListeners = () => {
+    const socket = socketRef.current;
+    if (socket) {
+      streamListenersRef.current.forEach(([event, handler]) => {
+        try { socket.off(event, handler); } catch (e) { /* transport without off */ }
+      });
+    }
+    streamListenersRef.current = [];
+  };
+
   // ============ SELLER STREAM LOGIC ============
   const handleStartStream = async () => {
     if (!user || String(user._id) !== String(auction?.seller?._id)) return;
@@ -310,6 +333,7 @@ const AuctionDetail = () => {
       
       // Connect to socket for signaling
       const socket = connectSocket();
+      detachStreamListeners();
       
       // Notify server stream started
       const streamRes = await api.post(`/auctions/${id}/stream/start`, {
@@ -333,7 +357,7 @@ const AuctionDetail = () => {
       socket.emit('stream:join', { auctionId: id });
       
       // ===== Handle viewers joining - create peer connection per viewer =====
-      socket.on('stream:viewer-joined', ({ auctionId, userId, userName }) => {
+      onStreamEvent(socket, 'stream:viewer-joined', ({ auctionId, userId, userName }) => {
         if (auctionId !== id) return;
         console.debug(`Viewer ${userName} joined stream room`);
         setViewerCount(prev => prev + 1);
@@ -341,7 +365,7 @@ const AuctionDetail = () => {
       });
       
       // Viewer answers our offer
-      socket.on('stream:answer', ({ auctionId, answer, viewerId }) => {
+      onStreamEvent(socket, 'stream:answer', ({ auctionId, answer, viewerId }) => {
         if (auctionId !== id) return;
         console.debug('Received answer from viewer:', viewerId);
         const pc = peerConnectionsRef.current.get(String(viewerId));
@@ -352,7 +376,7 @@ const AuctionDetail = () => {
       });
       
       // ICE candidates from viewers
-      socket.on('stream:ice-candidate', ({ auctionId, candidate, fromUserId }) => {
+      onStreamEvent(socket, 'stream:ice-candidate', ({ auctionId, candidate, fromUserId }) => {
         if (auctionId !== id) return;
         console.debug('Received ICE from viewer:', fromUserId);
         const pc = peerConnectionsRef.current.get(String(fromUserId));
@@ -363,7 +387,7 @@ const AuctionDetail = () => {
       });
       
       // Viewer disconnected
-      socket.on('stream:viewer-left', ({ userId }) => {
+      onStreamEvent(socket, 'stream:viewer-left', ({ userId }) => {
         const pc = peerConnectionsRef.current.get(String(userId));
         if (pc) {
           pc.close();
@@ -440,13 +464,14 @@ const AuctionDetail = () => {
       
       // Connect to socket
       const socket = connectSocket();
+      detachStreamListeners();
       
       // Setup viewer peer connection
       setupViewerPeerConnection();
       
       // IMPORTANT: Register socket listeners BEFORE emitting stream:join
       // to avoid race condition where seller's SDP offer arrives before listener is ready
-      socket.on('stream:offer', async ({ auctionId, offer, sellerId }) => {
+      onStreamEvent(socket, 'stream:offer', async ({ auctionId, offer, sellerId }) => {
         if (auctionId !== id) return;
         console.debug('Received offer from seller');
         
@@ -473,7 +498,7 @@ const AuctionDetail = () => {
       });
       
       // ICE candidates from seller
-      socket.on('stream:ice-candidate', ({ auctionId, candidate, fromUserId }) => {
+      onStreamEvent(socket, 'stream:ice-candidate', ({ auctionId, candidate, fromUserId }) => {
         if (auctionId !== id) return;
         console.debug('Received ICE from seller');
         if (remotePeerRef.current) {
@@ -483,7 +508,7 @@ const AuctionDetail = () => {
       });
       
       // Stream ended
-      socket.on('stream:ended', ({ auctionId }) => {
+      onStreamEvent(socket, 'stream:ended', ({ auctionId }) => {
         if (auctionId !== id) return;
         toast.info('Live stream has ended');
         setIsViewingStream(false);
@@ -563,6 +588,8 @@ const AuctionDetail = () => {
   };
   
   const stopAllStreams = () => {
+    // Leaving the stream must also stop listening to it.
+    detachStreamListeners();
     // Close all seller peer connections
     peerConnectionsRef.current.forEach(pc => {
       try { pc.close(); } catch (e) {}

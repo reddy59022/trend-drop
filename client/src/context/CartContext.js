@@ -186,37 +186,41 @@ export const CartProvider = ({ children }) => {
     if (!item?.listingId) return;
 
     const qtyToAdd = Math.max(1, item.quantity || 1);
-    setCart((prev) => {
-      const existing = prev.find((i) => i.listingId === item.listingId);
-      const next = existing
-        ? prev.map((i) =>
-            i.listingId === item.listingId
-              ? { ...i, quantity: Math.min(stockCap(i.available), i.quantity + qtyToAdd) }
-              : i
-          )
-        : [...prev, { ...item, quantity: Math.min(qtyToAdd, stockCap(item.available)) }];
+    // Compute the next cart OUTSIDE the updater and run the network side
+    // effect after it. React.StrictMode double-invokes updaters in
+    // development, so posting from inside one sent the same quantity twice —
+    // and a discarded concurrent render could re-fire it in production.
+    const prev = cartRef.current || [];
+    const existing = prev.find((i) => i.listingId === item.listingId);
+    const next = existing
+      ? prev.map((i) =>
+          i.listingId === item.listingId
+            ? { ...i, quantity: Math.min(stockCap(i.available), i.quantity + qtyToAdd) }
+            : i
+        )
+      : [...prev, { ...item, quantity: Math.min(qtyToAdd, stockCap(item.available)) }];
+    setCart(next);
+    cartRef.current = next;
 
-      // The server treats POST /cart/items quantity as the canonical total,
-      // not an increment. Send the resulting quantity so local and server
-      // carts cannot silently diverge when an existing item is increased.
-      if (isAuthed) {
-        const resultingItem = next.find((entry) => entry.listingId === item.listingId);
-        api.post('/cart/items', { listingId: item.listingId, quantity: resultingItem.quantity })
-          .then(async () => {
-            // Re-pull the canonical cart so quantities stay correct
-            try {
-              const serverItems = await fetchServerCart();
-              setCart(current => mergeOfferPricing(serverItems, [...current, ...next]));
-            } catch { /* ignore */ }
-          })
-          .catch(err => {
-            toast.error(err.response?.data?.message || 'Could not add item to cart');
-            // Roll back to server state
-            syncCartFromServer();
-          });
-      }
-      return next;
-    });
+    // The server treats POST /cart/items quantity as the canonical total,
+    // not an increment. Send the resulting quantity so local and server
+    // carts cannot silently diverge when an existing item is increased.
+    if (isAuthed) {
+      const resultingItem = next.find((entry) => entry.listingId === item.listingId);
+      api.post('/cart/items', { listingId: item.listingId, quantity: resultingItem.quantity })
+        .then(async () => {
+          // Re-pull the canonical cart so quantities stay correct
+          try {
+            const serverItems = await fetchServerCart();
+            setCart(current => mergeOfferPricing(serverItems, [...current, ...next]));
+          } catch { /* ignore */ }
+        })
+        .catch(err => {
+          toast.error(err.response?.data?.message || 'Could not add item to cart');
+          // Roll back to server state
+          syncCartFromServer();
+        });
+    }
   };
 
   // Remove an item completely from the cart

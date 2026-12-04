@@ -2086,6 +2086,7 @@ router.post('/confirm', auth, async (req, res) => {
   let boostFee = 0;
   let createdLabel = null;
   let accountCreditApplied = 0;
+  let claimedPromoId = null;
 
   try {
     const { paymentIntentId, listingId } = req.body;
@@ -2201,11 +2202,15 @@ router.post('/confirm', auth, async (req, res) => {
 
     const metaDiscount = (Number(paymentIntent.metadata?.promoDiscount) || 0)
       + (Number(paymentIntent.metadata?.bundleDiscount) || 0);
-    // Discounts and totals are in the listing's currency; the intent is in
-    // USD cents, so convert before comparing.
-    const expectedCentsFor = (bd) => toUsdCents(
-      bd.buyer.totalPaid - metaDiscount,
-      listing.currency || 'USD',
+    // The order total is in the listing's currency but the discount is a USD
+    // settlement amount (promo values, bundle percentages and thresholds are
+    // all authored in USD). Convert the total first and subtract the USD cents
+    // second: "€117 - $20" mixed the units and produced a parity/capture figure
+    // that disagreed with the receipt, which converts the discount first
+    // ("€117 - €18.40").
+    const expectedCentsFor = (bd) => Math.max(
+      0,
+      toUsdCents(bd.buyer.totalPaid, listing.currency || 'USD') - Math.round(metaDiscount * 100),
     );
 
     const freeShipping = !!listing.shipping?.freeShipping;
@@ -2264,9 +2269,13 @@ router.post('/confirm', auth, async (req, res) => {
     } catch (e) { bundleDiscountBySeller = {}; }
     const sellerKey = String(listing.seller);
     let discountUsd = 0;
+    // Tracked separately from the bundle share: only a promo that actually
+    // discounted THIS line may reserve a promo use below.
+    let promoDiscountUsd = 0;
     if (Number(md.promoDiscount) > 0
       && (!md.promoSellerId || String(md.promoSellerId) === sellerKey)) {
-      discountUsd += Number(md.promoDiscount);
+      promoDiscountUsd = Number(md.promoDiscount);
+      discountUsd += promoDiscountUsd;
     }
     if (Number(md.bundleDiscount) > 0) {
       const sellerBundle = Number(bundleDiscountBySeller[sellerKey]) || 0;
@@ -2282,6 +2291,10 @@ router.post('/confirm', auth, async (req, res) => {
       breakdown.buyer.itemPrice,
     );
     const discountedUnitPrice = Math.round((salePrice - discountLocal) * 100) / 100;
+    // The receipt total and the card capture are the same number by
+    // construction: capture exactly the USD value the order page shows.
+    const receiptTotal = Math.round((breakdown.buyer.totalPaid - discountLocal) * 100) / 100;
+    const receiptTotalCents = toUsdCents(receiptTotal, currency);
     // Commission, protection and earnings follow the price the buyer actually
     // pays: crediting list-price earnings against a discounted charge pays out
     // money the platform never collected.
@@ -2307,8 +2320,8 @@ router.post('/confirm', auth, async (req, res) => {
     // orderCents > 0 guard keeps a fully-discounted order from producing a
     // negative partial capture.
     const orderCents = expectedCentsFor(breakdown);
-    const captureAmount = (Number.isFinite(authorizedCents) && orderCents > 0 && authorizedCents > orderCents)
-      ? orderCents
+    const captureAmount = (Number.isFinite(authorizedCents) && orderCents > 0 && authorizedCents > receiptTotalCents)
+      ? receiptTotalCents
       : null;
     // A fully-discounted order cannot be charged: capturing the full hold would
     // over-charge the buyer. Release the authorization and refuse.
@@ -2384,6 +2397,52 @@ router.post('/confirm', auth, async (req, res) => {
       await refundOrReleaseIntent(paymentIntent, paymentIntentId);
       return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
     }
+    // PROMO USAGE IS CLAIMED ATOMICALLY (parity with confirm-batch and the cart
+    // checkout): create-intent only ADVISED that the code was still valid, and
+    // this endpoint honoured the discount without ever reserving a use. Two
+    // checkouts could both take the last use of a limited code while usageCount
+    // never moved past 0. Reserve before capture; every failure below hands the
+    // use back.
+    if (promoDiscountUsd > 0) {
+      const appliedPromoId = md.appliedPromoId;
+      const failPromo = async (message) => {
+        await refundLabelWithRetry(label.shipmentId);
+        createdLabel = null;
+        await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+        return res.status(400).json({ message, paymentReleased: true });
+      };
+      if (!isValidObjectId(appliedPromoId)) {
+        return failPromo('Invalid promo code reference.');
+      }
+      const claimedPromo = await Promo.findOneAndUpdate(
+        {
+          _id: appliedPromoId,
+          isActive: true,
+          $and: [
+            {
+              $or: [
+                { expiresAt: { $exists: false } },
+                { expiresAt: null },
+                { expiresAt: { $gt: new Date() } },
+              ],
+            },
+            {
+              $or: [
+                { usageLimit: 0 },
+                { $expr: { $lt: ['$usageCount', '$usageLimit'] } },
+              ],
+            },
+          ],
+        },
+        { $inc: { usageCount: 1 } },
+        { new: true },
+      );
+      if (!claimedPromo) {
+        return failPromo('Promo code usage limit reached or is no longer valid.');
+      }
+      claimedPromoId = claimedPromo._id;
+    }
+
     // OFFER CONSUMPTION IS ATOMIC (parity with the buy-now path and
     // confirm-batch): an accepted offer funds exactly ONE purchase. A
     // read-then-save let two confirms racing on the same deal both sell at the
@@ -2399,6 +2458,7 @@ router.post('/confirm', auth, async (req, res) => {
       if (!claimedOffer) {
         await refundLabelWithRetry(label.shipmentId);
         createdLabel = null;
+        await releasePromoUse(claimedPromoId);
         await refundOrReleaseIntent(paymentIntent, paymentIntentId);
         return res.status(409).json({
           message: 'This offer has already been used for another purchase.',
@@ -2411,6 +2471,7 @@ router.post('/confirm', auth, async (req, res) => {
     if (requestedCredit > 0) {
       const failCredit = async (message) => {
         await refundLabelWithRetry(label.shipmentId);
+        await releasePromoUse(claimedPromoId);
         await refundOrReleaseIntent(paymentIntent, paymentIntentId);
         return res.status(400).json({ message });
       };
@@ -2504,7 +2565,7 @@ router.post('/confirm', auth, async (req, res) => {
     }
 
     const creditCents = toUsdCents(accountCreditApplied, currency);
-    const cashCents = Math.max(0, orderCents - creditCents);
+    const cashCents = Math.max(0, receiptTotalCents - creditCents);
     let captureResult;
     if (accountCreditApplied > 0 && cashCents === 0) {
       await releaseAuthorization(paymentIntentId);
@@ -2545,6 +2606,8 @@ router.post('/confirm', auth, async (req, res) => {
       createdTransaction.payout.status = 'refunded';
       await createdTransaction.save();
       await restoreTransactionCredit(createdTransaction, { reason: 'inventory_unavailable' });
+      // No sale stands, so the promo use it reserved goes back to the code.
+      await releasePromoUse(claimedPromoId);
       return res.status(400).json({ message: 'Item sold out between authorization and capture. Full refund issued.' });
     }
     inventoryClaimed = true;
@@ -2685,6 +2748,8 @@ router.post('/confirm', auth, async (req, res) => {
         );
       } catch (e) { console.error('Offer claim rollback failed:', e.message); }
     }
+    // A reserved promo use never funds a failed checkout.
+    await releasePromoUse(claimedPromoId);
 
     // CHECKOUT IDEMPOTENCY: a parallel double-confirm lost the (payment
     // intent, listing) unique-index race after the read-then-write guard above
