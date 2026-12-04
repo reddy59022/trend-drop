@@ -384,11 +384,17 @@ router.get('/:id', auth, async (req, res) => {
       .populate('listing', 'title images price').populate('buyer', 'name avatar').populate('seller', 'name avatar');
     if (!returnRequest) return res.status(404).json({ message: 'Return not found' });
     const userId = req.user._id.toString();
-    if (returnRequest.buyer._id.toString() !== userId && returnRequest.seller._id.toString() !== userId) {
+    // A deleted counterparty populates to null; dereferencing it turned the
+    // detail screen (and the only way to settle the return) into a 500.
+    const buyerRef = returnRequest.buyer && (returnRequest.buyer._id || returnRequest.buyer);
+    const sellerRef = returnRequest.seller && (returnRequest.seller._id || returnRequest.seller);
+    const isBuyer = Boolean(buyerRef) && String(buyerRef) === userId;
+    const isSeller = Boolean(sellerRef) && String(sellerRef) === userId;
+    if (!isBuyer && !isSeller) {
       return res.status(403).json({ message: 'Not authorized' });
     }
     const obj = returnRequest.toObject ? returnRequest.toObject() : returnRequest;
-    if (returnRequest.buyer._id.toString() !== userId) {
+    if (!isBuyer) {
       obj.returnLabel = undefined; // seller must not see the buyer's label URL
     }
     res.json(obj);
@@ -543,7 +549,12 @@ router.put('/:id/receive', auth, async (req, res) => {
     if (returnRequest.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
-    if (returnRequest.status !== 'shipped') {
+    // A carrier scan advances the document past 'shipped' (in_transit,
+    // out_for_delivery, delivered) the moment the parcel moves, so requiring
+    // exactly 'shipped' made every tracked return unreceivable — no refund,
+    // no restock, and the seller could never settle it.
+    const RECEIVABLE_RETURN_STATUSES = ['shipped', 'in_transit', 'out_for_delivery', 'delivered'];
+    if (!RECEIVABLE_RETURN_STATUSES.includes(returnRequest.status)) {
       return res.status(400).json({ message: 'Return must be shipped before receiving' });
     }
 
@@ -551,7 +562,7 @@ router.put('/:id/receive', auth, async (req, res) => {
     // mutating inventory. Two seller clicks/retries must not both issue a
     // refund and restore the same unit.
     const claimedReturn = await Return.findOneAndUpdate(
-      { _id: returnRequest._id, seller: req.user._id, status: 'shipped' },
+      { _id: returnRequest._id, seller: req.user._id, status: { $in: RECEIVABLE_RETURN_STATUSES } },
       { $set: { status: 'received' } },
       { new: true },
     );

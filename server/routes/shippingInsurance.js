@@ -328,6 +328,7 @@ router.post('/:id/refund', auth, async (req, res) => {
     // Claim the insurance payout atomically. The previous read/check/save
     // sequence allowed two concurrent requests to both credit the seller.
     const paidAt = new Date();
+    const settlementCurrency = String(insurance.currency || 'USD').toUpperCase();
     const claimed = await ShippingInsurance.findOneAndUpdate(
       {
         _id: insurance._id,
@@ -341,7 +342,9 @@ router.post('/:id/refund', auth, async (req, res) => {
           refunded: true,
           status: 'claimed',
           'claim.paidAt': paidAt,
-          'claim.payoutCurrency': insurance.currency,
+          // Normalised, like every amount computed below: storing the raw
+          // lower-case code made the ledger disagree with the payout itself.
+          'claim.payoutCurrency': settlementCurrency,
         },
       },
       { new: true }
@@ -352,7 +355,6 @@ router.post('/:id/refund', auth, async (req, res) => {
 
     // New approvals store the net (premium-deducted) amount. Legacy approvals
     // stored the gross coverage, so deduct the premium unless already done.
-    const settlementCurrency = String(claimed.currency || 'USD').toUpperCase();
     let payoutAmount = claimed.claim?.payoutAmount;
     if (payoutAmount === undefined || payoutAmount === null) {
       // Legacy approvals stored no payout; rebuild it in the policy currency.

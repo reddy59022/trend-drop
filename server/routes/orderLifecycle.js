@@ -1937,7 +1937,64 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       return res.status(400).json({ message: "resolution must be 'refund', 'release', or 'reject'" });
     }
 
+    // Claim the dispute before any money moves. Two clicks (or a retry racing
+    // the first request) both passed the status read above and both issued a
+    // refund plus an inventory restore. Every other money-moving step in this
+    // file claims the row the same way.
+    const claimedDispute = await Transaction.findOneAndUpdate(
+      {
+        _id: txn._id,
+        status: orderStates.DISPUTED,
+        $or: [
+          { disputeResolutionClaimedAt: { $exists: false } },
+          { disputeResolutionClaimedAt: null },
+        ],
+      },
+      { $set: { disputeResolutionClaimedAt: new Date() } },
+      { new: true },
+    );
+    if (!claimedDispute) {
+      return res.status(409).json({ message: 'This dispute is already being resolved.' });
+    }
+    const releaseDisputeClaim = () => Transaction.updateOne(
+      { _id: txn._id },
+      { $unset: { disputeResolutionClaimedAt: 1 } },
+    );
+
     if (normalized === 'refund') {
+      const refundAmount = Number(txn.paymentBreakdown?.totalPaid || 0);
+      const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
+      const refundCurrency = txn.currency || 'USD';
+      const paymentIntentId = txn.payout?.transactionId || txn.paymentBreakdown?.paymentIntentId;
+      let stripeRefundResult = null;
+
+      // Settle with the provider BEFORE touching local state. Swallowing a
+      // provider rejection marked the order refunded, told the buyer the
+      // money was on its way, and made the dispute unresolvable for good
+      // (only a disputed order can be resolved). Refund exactly this
+      // transaction's total, in its own currency: a batch checkout funds
+      // several sellers from one intent.
+      if (paymentIntentId) {
+        try {
+          const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
+          const pi = await retrievePaymentIntent(paymentIntentId);
+          if (pi.status === 'succeeded') {
+            stripeRefundResult = await issueRefund(paymentIntentId, refundAmount, refundCurrency);
+          } else if (pi.status === 'requires_capture') {
+            stripeRefundResult = await releaseAuthorization(paymentIntentId);
+          } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
+            throw new Error(`Payment provider returned non-refundable status: ${pi.status}`);
+          }
+        } catch (stripeErr) {
+          console.error('Stripe refund on dispute resolution:', stripeErr.message);
+          // Free the claim so the seller can retry the failed refund.
+          await releaseDisputeClaim();
+          return res.status(502).json({
+            message: 'Refund could not be processed. The dispute remains open.',
+          });
+        }
+      }
+
       // Full buyer refund — same robust claw-back as the return flow.
       await restoreListingInventory(txn.listing, {
         quantity: txn.quantity || 1,
@@ -1945,25 +2002,6 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       });
       await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
       await markPayoutRefunded(txn);
-
-      const refundAmount = txn.paymentBreakdown.totalPaid || 0;
-      const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
-
-      let stripeRefundResult = null;
-      const paymentIntentId = txn.payout?.transactionId || txn.paymentBreakdown?.paymentIntentId;
-      if (paymentIntentId) {
-        try {
-          const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
-          const pi = await retrievePaymentIntent(paymentIntentId);
-          if (pi.status === 'succeeded') {
-            stripeRefundResult = await issueRefund(paymentIntentId);
-          } else if (pi.status === 'requires_capture') {
-            stripeRefundResult = await releaseAuthorization(paymentIntentId);
-          }
-        } catch (stripeErr) {
-          console.error('Stripe refund on dispute resolution:', stripeErr.message);
-        }
-      }
 
       const buyer = await User.findById(txn.buyer);
       if (buyer) {

@@ -133,6 +133,15 @@ const transactionSchema = new mongoose.Schema({
     ],
     default: 'pending',
   },
+  // Short lease claimed while the platform buys postage for this order, so
+  // two concurrent label requests cannot both purchase (one sale, one label).
+  // Both are internal concurrency guards, never part of a seller/buyer
+  // payload: `select: false` keeps them out of every order screen while the
+  // atomic filters that use them still work on the stored value.
+  labelPurchasingAt: { type: Date, default: null, select: false },
+  // Claim stamped by resolve-dispute before it moves money, so two clicks
+  // cannot both refund and both restock.
+  disputeResolutionClaimedAt: { type: Date, default: null, select: false },
   // Shipping details
   shipping: {
     carrier: { type: String, default: '' },

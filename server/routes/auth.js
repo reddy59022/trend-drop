@@ -161,6 +161,14 @@ router.post('/register', upload.single('avatar'), validateUploadedImages, async 
     const existingPending = await PendingUser.findOne({ email: normalizedEmail });
     if (existingPending) {
       const verificationToken = crypto.randomBytes(32).toString('hex');
+      // The person re-registering may be the owner retrying with a password
+      // they actually typed, or an attacker who seeded the pending row first.
+      // Keeping the OLD password (and name) means the first registrant owns the
+      // account the moment the real owner clicks the link: the attacker signs
+      // in to the victim's verified account. The latest registration wins.
+      existingPending.password = password;
+      existingPending.name = normalizedName;
+      if (country) existingPending.country = country;
       existingPending.verificationToken = verificationToken;
       existingPending.verificationTokenExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
       existingPending.expiresAt = existingPending.verificationTokenExpires;
@@ -443,6 +451,12 @@ router.post('/google', async (req, res) => {
     // Verify the email matches the token
     if (payload.email !== email) {
       return res.status(400).json({ message: 'Email mismatch in Google token' });
+    }
+    // An unverified email claim is not proof of ownership. Linking such a token
+    // to an existing local account (and forcing emailVerified = true) would let
+    // anyone holding a Google-issued token for the address take it over.
+    if (payload.email_verified === false) {
+      return res.status(401).json({ message: 'Google token email is not verified' });
     }
 
     // Check if user exists by googleId or email

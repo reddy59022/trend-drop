@@ -745,8 +745,14 @@ router.post('/:id/bids', auth, async (req, res) => {
         // still greater than 105, so a plain "higher than current" filter
         // accepted it — advancing the ladder by 1 instead of 5 while demoting
         // the real leader below the minimum. Compare against the CURRENT row.
+        // The 1e-6 tolerance matches the read-time check (and utils/money):
+        // 0.2 + 0.1 is 0.30000000000000004 in double math, and a raw compare
+        // would reject the legal 0.3 minimum bid the route just accepted.
         $expr: {
-          $lte: [{ $add: [{ $ifNull: ['$currentBid', 0] }, increment] }, numericAmount],
+          $lte: [
+            { $add: [{ $ifNull: ['$currentBid', 0] }, increment, -1e-6] },
+            numericAmount,
+          ],
         },
       },
       {

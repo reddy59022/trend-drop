@@ -123,7 +123,9 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
       if (!storedIntent) throw new Error('Payment provider reference was not found');
       const intent = await retrievePaymentIntent(paymentIntentId);
       if (intent.status === 'requires_capture') await releaseAuthorization(paymentIntentId);
-      else if (intent.status === 'succeeded') await issueRefund(paymentIntentId, claimed.paymentBreakdown?.totalPaid || 0);
+      // totalPaid is in the order's currency; omitting it made a EUR 105
+      // order refund USD 105 (an under-refund of the buyer).
+      else if (intent.status === 'succeeded') await issueRefund(paymentIntentId, claimed.paymentBreakdown?.totalPaid || 0, claimed.currency || 'USD');
       else if (!['canceled', 'cancelled', 'refunded'].includes(intent.status)) {
         throw new Error(`Payment provider returned non-refundable status: ${intent.status}`);
       }
@@ -829,7 +831,9 @@ async function autoProcessReturns() {
             const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
             const pi = await retrievePaymentIntent(paymentIntentId);
             if (pi.status === 'succeeded') {
-              await issueRefund(paymentIntentId);
+              // refundAmount is this transaction's share: refunding the whole
+              // intent would also refund the other sellers in the basket.
+              await issueRefund(paymentIntentId, refundAmount, txn.currency || 'USD');
             } else if (pi.status === 'requires_capture') {
               await releaseAuthorization(paymentIntentId);
             }

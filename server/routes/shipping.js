@@ -467,6 +467,28 @@ async function ensureTransactionLabel(transaction) {
   if (transaction.shipping?.trackingNumber && !transaction.shipping?.voided) {
     return transaction.shipping;
   }
+  // Buying postage is a purchase, so it needs a claim: two concurrent clicks
+  // both passed the check above, both bought a label, and the second save
+  // discarded the first one's tracking number — the platform paid twice for
+  // one order and the first label was unreachable. The lease expires so a
+  // crashed request cannot block the order forever.
+  const lease = await Transaction.findOneAndUpdate(
+    {
+      _id: transaction._id,
+      $or: [
+        { labelPurchasingAt: { $exists: false } },
+        { labelPurchasingAt: null },
+        { labelPurchasingAt: { $lt: new Date(Date.now() - 60 * 1000) } },
+      ],
+    },
+    { $set: { labelPurchasingAt: new Date() } },
+    { new: true },
+  );
+  if (!lease) {
+    throw new ShippingProviderError('A shipping label is already being purchased for this order.', {
+      code: 'SHIPPING_LABEL_IN_PROGRESS', status: 409, retryable: true,
+    });
+  }
   let sellerName = transaction.seller?.name;
   if (!sellerName && transaction.seller) {
     const seller = await User.findById(transaction.seller).select('name');
@@ -483,14 +505,20 @@ async function ensureTransactionLabel(transaction) {
       : await User.findById(transaction.seller || transaction.seller?._id).select('name shippingAddress');
     sellerAddress = sellerParcelAddress(seller, transaction.shippingAddress?.country);
   }
-  const label = await createShippingLabel({
-    // sellerAddress stores the parcel origin, not the display name.
-    fromAddress: { ...sellerAddress, name: sellerAddress.fullName || sellerName },
-    toAddress: transaction.shippingAddress || {},
-    weightKg: transaction.shipping?.weight || 0.5,
-    reference: `transaction:${transaction._id}`,
-    declaredValue: transaction.itemPrice || 0,
-  });
+  let label;
+  try {
+    label = await createShippingLabel({
+      // sellerAddress stores the parcel origin, not the display name.
+      fromAddress: { ...sellerAddress, name: sellerAddress.fullName || sellerName },
+      toAddress: transaction.shippingAddress || {},
+      weightKg: transaction.shipping?.weight || 0.5,
+      reference: `transaction:${transaction._id}`,
+      declaredValue: transaction.itemPrice || 0,
+    });
+  } catch (labelError) {
+    await Transaction.updateOne({ _id: transaction._id }, { $unset: { labelPurchasingAt: 1 } });
+    throw labelError;
+  }
   transaction.sellerAddress = sellerAddress;
   transaction.shipping = {
     ...transaction.shipping,
@@ -502,6 +530,7 @@ async function ensureTransactionLabel(transaction) {
     labelRefunded: false,
   };
   await transaction.save();
+  await Transaction.updateOne({ _id: transaction._id }, { $unset: { labelPurchasingAt: 1 } });
   return label;
 }
 

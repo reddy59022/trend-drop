@@ -214,7 +214,10 @@ const collectAuctionPayment = async ({
       payment: {
         paymentIntentId,
         status: 'captured',
-        currency: 'USD',
+        // The amount held is the order's own (auction) currency. Labelling it
+        // USD while storing euros misstates every receipt and every later
+        // refund/reconciliation that reads payment.currency.
+        currency,
         totalHeld: paid.paymentBreakdown?.totalPaid || 0,
       },
       shippingAddress: paid.shippingAddress,

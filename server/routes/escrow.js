@@ -404,7 +404,10 @@ router.post('/resolve-dispute', auth, async (req, res) => {
           if (transaction.payout) transaction.payout.status = 'refunded';
           else transaction.payout = { status: 'refunded' };
           await transaction.save();
-          await issueRefund(paymentIntentId);
+          // One escrow hold belongs to one transaction, but the card charge
+          // may fund several sellers at once: refund only this line, in the
+          // transaction's currency.
+          await issueRefund(paymentIntentId, refundAmount, transaction.currency || 'USD');
         } else {
           return res.status(502).json({ message: 'Payment provider reference is missing' });
         }

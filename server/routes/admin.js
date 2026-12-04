@@ -385,6 +385,18 @@ router.put('/users/:id/role', async (req, res) => {
       return res.status(400).json({ message: 'You cannot demote your own admin account' });
     }
 
+    const targetUser = await User.findById(req.params.id).select('role');
+    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+    // A suspended account is not a role you can edit around: writing `role`
+    // alone silently un-suspends it while its listings stay hidden and its
+    // strikes stay at 3, so the strike backfill re-suspends it later. The
+    // unsuspend endpoint is the only path that restores an account.
+    if (targetUser.role === 'suspended') {
+      return res.status(409).json({
+        message: 'This account is suspended. Unsuspend it before changing its role.',
+      });
+    }
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
       { $set: { role } },
@@ -402,6 +414,12 @@ router.put('/users/:id/role', async (req, res) => {
 // POST /api/admin/users/:id/suspend - Suspend user (set strikes to 3)
 router.post('/users/:id/suspend', async (req, res) => {
   try {
+    // Self-suspension revokes the admin's own tokens and hides their account
+    // from the panel that could undo it — the same lockout the self-demotion
+    // guard above prevents, reached through a different button.
+    if (String(req.params.id) === String(req.user._id)) {
+      return res.status(400).json({ message: 'You cannot suspend your own admin account' });
+    }
     const user = await User.findById(req.params.id);
     if (!user || user.deletedAt) return res.status(404).json({ message: 'User not found' });
 
@@ -843,7 +861,10 @@ router.post('/transactions/:id/refund', async (req, res) => {
       if (!storedIntent) throw new Error('Payment provider reference was not found');
       const pi = await retrievePaymentIntent(paymentIntentId);
       if (pi.status === 'succeeded') {
-        await issueRefund(paymentIntentId);
+        // Refund this order line, not the whole funding intent: a batch
+        // checkout shares one intent between several sellers, and only this
+        // transaction's ledger and inventory are reversed below.
+        await issueRefund(paymentIntentId, Number(txn.paymentBreakdown?.totalPaid || 0), txn.currency || 'USD');
       } else if (pi.status === 'requires_capture') {
         await releaseAuthorization(paymentIntentId);
       } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {

@@ -1,4 +1,15 @@
 const express = require('express');
+// One item may carry only ONE binding accepted price. A later acceptance (a
+// renegotiated deal, or a second buyer claiming the same bulk offer) supersedes
+// the older one, so purchase/reporting code can never read two live prices.
+const supersedeOtherAcceptedOffers = async (listingId, keepOfferId) => {
+  if (!listingId) return;
+  await Offer.updateMany(
+    { listing: listingId, _id: { $ne: keepOfferId }, status: 'accepted' },
+    { $set: { status: 'expired', expiredAt: new Date() } },
+  );
+};
+
 const router = express.Router();
 const Offer = require('../models/Offer');
 const Listing = require('../models/Listing');
@@ -93,7 +104,10 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ message: 'Listing is no longer available' });
     }
 
-    // Check if buyer already has an active offer on this listing
+    // Check if buyer already has an active offer on this listing. Accepted
+    // offers are handled at the accept boundary (a newer acceptance supersedes
+    // the older one), so a buyer can still renegotiate after a deal fell
+    // through without holding two binding prices at once.
     const existingActiveOffer = await Offer.findOne({
       listing: listingId,
       buyer: req.user._id,
@@ -533,6 +547,7 @@ router.post('/to-likers/:offerId/claim', auth, async (req, res) => {
       acceptedUntil: new Date(Date.now() + 24 * 60 * 60 * 1000),
       currency: offer.currency, expiresAt: offer.expiresAt,
     });
+    await supersedeOtherAcceptedOffers(claimedOffer.listing, claimedOffer._id);
 
     res.status(201).json({ message: 'Offer claimed! You can now purchase at the discounted price.', offer: claimedOffer });
   } catch (error) {
@@ -553,9 +568,12 @@ router.get('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Offer not found' });
     }
 
-    // Only buyer or seller can view the offer
-    if (offer.buyer._id.toString() !== req.user._id.toString() &&
-        offer.seller._id.toString() !== req.user._id.toString()) {
+    // Only buyer or seller can view the offer. A deleted counterparty
+    // populates to null, so read the surviving ids defensively.
+    const buyerRef = offer.buyer && (offer.buyer._id || offer.buyer);
+    const sellerRef = offer.seller && (offer.seller._id || offer.seller);
+    const viewer = req.user._id.toString();
+    if (String(buyerRef || '') !== viewer && String(sellerRef || '') !== viewer) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
@@ -628,6 +646,7 @@ router.patch('/:id/accept', auth, async (req, res) => {
       return res.status(400).json({ message: 'Only pending offers can be accepted' });
     }
     offer = claimedOffer;
+    await supersedeOtherAcceptedOffers(offer.listing, offer._id);
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -929,6 +948,7 @@ router.patch('/:id/accept-counter', auth, async (req, res) => {
       });
     }
     offer = acceptedOffer;
+    await supersedeOtherAcceptedOffers(offer.listing, offer._id);
 
     // Notify seller
     const seller = await User.findById(offer.seller);
@@ -998,6 +1018,7 @@ router.patch('/:id/seller-accept-buyer-counter', auth, async (req, res) => {
       });
     }
     offer = acceptedOffer;
+    await supersedeOtherAcceptedOffers(offer.listing, offer._id);
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -1065,6 +1086,7 @@ router.patch('/:id/seller-accept', auth, async (req, res) => {
       return res.status(400).json({ message: 'Only pending offers can be accepted' });
     }
     offer = claimedOffer;
+    await supersedeOtherAcceptedOffers(offer.listing, offer._id);
 
     // Notify buyer
     const buyer = await User.findById(offer.buyer);
@@ -1162,6 +1184,14 @@ router.patch('/:id/complete', auth, async (req, res) => {
 
     if (offer.status !== 'accepted') {
       return res.status(400).json({ message: 'Only accepted offers can be completed' });
+    }
+    // `acceptedUntil` is the purchase window the accept paths set; ignoring it
+    // let a buyer complete a negotiation that died days ago.
+    if (offer.acceptedUntil && new Date(offer.acceptedUntil).getTime() < Date.now()) {
+      return res.status(409).json({
+        message: 'This offer expired. The purchase window has closed.',
+        code: 'OFFER_EXPIRED',
+      });
     }
 
     let transaction = null;
