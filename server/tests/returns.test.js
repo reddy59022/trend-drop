@@ -160,6 +160,42 @@ describe('Returns & Refund Management', () => {
     expect(Array.isArray(res.body)).toBe(true);
   });
 
+  test('RET.5b - Seller sees each photo capture time and live source, never the label', async () => {
+    const created = await createReturnWithEvidence(app, {
+      token: buyerToken,
+      transactionId,
+      reason: 'Defective',
+      photos: 2,
+    });
+    const res = await request(app)
+      .get(`/api/returns/${created.body._id}`)
+      .set('Authorization', `Bearer ${sellerToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.evidence).toHaveLength(2);
+    res.body.evidence.forEach((photo) => {
+      expect(new Date(photo.capturedAt).getTime()).not.toBeNaN();
+      expect(new Date(photo.receivedAt).getTime()).not.toBeNaN();
+      expect(['camera', 'camera-fallback']).toContain(photo.source);
+      expect(photo.sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(typeof photo.url).toBe('string');
+      expect(photo.url.length).toBeGreaterThan(0);
+    });
+    expect(res.body.evidenceIntegrity.photos).toBe(2);
+    expect(res.body.evidenceIntegrity.liveWindowSeconds).toBeGreaterThan(0);
+    // The proof travels with the return, the buyer's label still does not.
+    expect(res.body.returnLabel).toBeUndefined();
+
+    const list = await request(app)
+      .get('/api/returns')
+      .set('Authorization', `Bearer ${sellerToken}`);
+    const row = list.body.find((r) => String(r._id) === String(created.body._id));
+    expect(row).toBeTruthy();
+    expect(row.evidence).toHaveLength(2);
+    expect(row.evidence[0].capturedAt).toBeTruthy();
+    expect(row.returnLabel).toBeUndefined();
+  });
+
   test('RET.6 - Seller should approve a return request', async () => {
     const created = await createReturnWithEvidence(app, {
         token: buyerToken,

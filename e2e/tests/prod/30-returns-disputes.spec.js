@@ -87,6 +87,22 @@ test.describe('30 · Returns + disputes full journey', () => {
     expect(r.status, JSON.stringify(r.data)).toBe(200);
   });
 
+  test('S30.A2b seller sees when each photo was captured and that it was live', async () => {
+    const txnId = state.txns.S30_return.id;
+    const list = await api.req('get', '/api/returns', { token: sellerToken });
+    expect(list.status).toBe(200);
+    const ret = list.data.find((r) => String(r.transaction) === String(txnId));
+    expect(ret, 'seller cannot see the return').toBeTruthy();
+    expect(ret.evidence.length).toBeGreaterThanOrEqual(1);
+    ret.evidence.forEach((photo) => {
+      expect(new Date(photo.capturedAt).getTime(), `capturedAt ${photo.capturedAt}`).not.toBeNaN();
+      expect(['camera', 'camera-fallback']).toContain(photo.source);
+      expect(photo.sha256).toMatch(/^[a-f0-9]{64}$/);
+    });
+    expect(ret.evidenceIntegrity.photos).toBe(ret.evidence.length);
+    expect(ret.returnLabel).toBeUndefined();
+  });
+
   test('S30.A3 seller accepts the return', async () => {
     const txnId = state.txns.S30_return.id;
     const r = await api.req('post', `/api/orders/${txnId}/accept-return`, { token: sellerToken });

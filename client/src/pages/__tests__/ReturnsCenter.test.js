@@ -1,12 +1,13 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 
 jest.mock('../../services/api');
 jest.mock('../../context/AuthContext', () => ({ __esModule: true, useAuth: () => globalThis.__tdAuth }));
 
 import api from '../../services/api';
 import { setAuth, resetTestState, resetApiMock, renderPage, authUser } from '../../test-utils';
+import { formatDateTime } from '../../utils/helpers';
 
 import ReturnsCenter from '../ReturnsCenter';
 
@@ -139,6 +140,90 @@ describe('ReturnsCenter - return card interaction', () => {
     await waitFor(() => expect(screen.getByText(/Cool Shirt/i)).toBeInTheDocument());
     fireEvent.click(screen.getByText(/Cool Shirt/i));
     await waitFor(() => expect(screen.getByText(/1ZRETURN/i)).toBeInTheDocument());
+  });
+});
+
+describe('ReturnsCenter - seller sees the capture proof', () => {
+  const capturedAt = '2026-12-01T09:15:00.000Z';
+  const later = '2026-12-01T09:15:48.000Z';
+
+  beforeEach(() => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') {
+        return Promise.resolve({
+          data: [{
+            _id: 'ret-proof', status: 'pending', reason: 'Item not as described',
+            listing: { title: 'Wool Coat', images: [] },
+            buyer: { _id: 'buyer-1', name: 'Buyer' },
+            seller: { _id: authUser()._id, name: 'Seller' },
+            returnLabel: 'https://example.com/label.pdf',
+            description: 'Coat arrived stained',
+            images: ['https://cdn.test/one.jpg', 'https://cdn.test/two.jpg'],
+            evidence: [
+              { url: 'https://cdn.test/one.jpg', sha256: 'a'.repeat(64), capturedAt, receivedAt: capturedAt, source: 'camera' },
+              { url: 'https://cdn.test/two.jpg', sha256: 'b'.repeat(64), capturedAt: later, receivedAt: later, source: 'camera' },
+            ],
+            evidenceIntegrity: { photos: 2, liveWindowSeconds: 120, firstCapturedAt: capturedAt, lastCapturedAt: later },
+          }],
+        });
+      }
+      if (url === '/returns/eligible') {
+        return Promise.resolve({ data: { eligible: [], ineligible: [], returnWindowDays: 3 } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+  });
+
+  test('shows each photo with its capture time and a live-session badge', async () => {
+    renderPage(<ReturnsCenter />);
+    await waitFor(() => expect(screen.getByText(/Wool Coat/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Show details for the return of Wool Coat/i }));
+
+    const proof = await screen.findByTestId('return-capture-proof');
+    expect(proof).toHaveTextContent(/Live capture proof \(2\)/i);
+    expect(proof).toHaveTextContent(/return session/i);
+    expect(proof).toHaveTextContent(`Captured ${formatDateTime(capturedAt)}`);
+    expect(proof).toHaveTextContent(`Captured ${formatDateTime(later)}`);
+    expect(within(proof).getAllByText('Live')).toHaveLength(2);
+    expect(proof).toHaveTextContent(/All 2 photos fall inside one 2-minute window/i);
+  });
+
+  test('does not leak the buyer label to the seller while showing the proof', async () => {
+    renderPage(<ReturnsCenter />);
+    await waitFor(() => expect(screen.getByText(/Wool Coat/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Show details for the return of Wool Coat/i }));
+
+    expect(await screen.findByTestId('return-capture-proof')).toBeInTheDocument();
+    expect(screen.queryByText(/Prepaid Return Label/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/View \/ Print Return Label/i)).not.toBeInTheDocument();
+  });
+
+  test('labels photos without a capture record as unverified', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/returns') {
+        return Promise.resolve({
+          data: [{
+            _id: 'ret-legacy', status: 'pending', reason: 'Defective',
+            listing: { title: 'Old Boots', images: [] },
+            buyer: { _id: 'buyer-2', name: 'Buyer' },
+            seller: { _id: authUser()._id, name: 'Seller' },
+            images: ['https://cdn.test/legacy.jpg'],
+          }],
+        });
+      }
+      if (url === '/returns/eligible') {
+        return Promise.resolve({ data: { eligible: [], ineligible: [], returnWindowDays: 3 } });
+      }
+      return Promise.resolve({ data: {} });
+    });
+    renderPage(<ReturnsCenter />);
+    await waitFor(() => expect(screen.getByText(/Old Boots/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Show details for the return of Old Boots/i }));
+
+    const proof = await screen.findByTestId('return-capture-proof');
+    expect(proof).toHaveTextContent(/Attached photos \(1\)/i);
+    expect(proof).toHaveTextContent(/Not verified/);
+    expect(proof).not.toHaveTextContent(/Live capture proof/i);
   });
 });
 

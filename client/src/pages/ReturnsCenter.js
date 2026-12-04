@@ -7,6 +7,7 @@ import { FaUndoAlt, FaCheckCircle, FaTimesCircle, FaTruck, FaInfoCircle, FaBoxOp
 import { formatPrice, timeAgo } from '../utils/helpers';
 import { promptText } from '../services/native';
 import ReturnEvidenceCapture, { RETURN_EVIDENCE_SHOTS, evidenceFileName } from '../components/ReturnEvidenceCapture';
+import ReturnCaptureProof from '../components/ReturnCaptureProof';
 
 const RETURN_REASONS = [
   'Item not as described',
@@ -383,7 +384,8 @@ const ReturnsCenter = () => {
             const canReceive = !buyerSide && r.status === 'shipped';
             const expanded = expandedId === r._id;
             const hasDetail = !!(r.returnLabel || r.returnTrackingNumber || r.trackingNumber ||
-              (r.images && r.images.length > 0) || r.denialReason || r.description ||
+              (r.images && r.images.length > 0) || (r.evidence && r.evidence.length > 0) ||
+              r.denialReason || r.description ||
               r.labelCarrier || (r.refundAmount > 0));
 
             return (
@@ -487,19 +489,14 @@ const ReturnsCenter = () => {
                         <code style={{ background: 'rgba(0,0,0,0.04)', padding: '2px 8px', borderRadius: 4 }}>{r.returnTrackingNumber || r.trackingNumber}</code>
                       </div>
                     )}
-                    {/* Attached photos */}
-                    {r.images && r.images.length > 0 && (
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>Attached photos ({r.images.length})</div>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          {r.images.map((img, i) => (
-                            <a key={i} href={img} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>
-                              <img src={img} alt={`Return evidence ${i + 1}`} style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 'var(--td-radius-sm)' }} />
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {/* Buyer's photos, each with the capture time and whether
+                        the server recorded it as a live capture. The seller
+                        sees the same proof the fraud check used. */}
+                    <ReturnCaptureProof
+                      evidence={r.evidence}
+                      images={r.images}
+                      integrity={r.evidenceIntegrity}
+                    />
                     {r.denialReason && (
                       <div style={{ fontSize: 13, color: 'var(--td-error)' }}>
                         <span style={{ fontWeight: 600 }}>Denial reason: </span>{r.denialReason}
