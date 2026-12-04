@@ -37,6 +37,21 @@ TEST_MONGO_URI =
   process.env.MONGO_URI ||
   'mongodb://localhost:27017/trend-drop-test';
 
+// PARALLEL WORKERS: the afterAll hook below empties every collection once per
+// test file, so two workers sharing one database would delete each other's
+// fixtures mid-test. Each worker gets its own database on the same in-memory
+// mongod: every file keeps its "starts empty" contract, and jest can run files
+// in parallel instead of strictly one after another.
+{
+  const workerId = process.env.JEST_WORKER_ID;
+  if (workerId) {
+    TEST_MONGO_URI = TEST_MONGO_URI.replace(
+      /\/trend-drop-test(\?|$)/,
+      `/trend-drop-test-w${workerId}$1`,
+    );
+  }
+}
+
 // A shell with the production MONGO_URI exported must never run the suite: the
 // cleanup hook below deletes every collection in whatever database it opens, and
 // several suites connect directly with this URI.

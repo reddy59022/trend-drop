@@ -219,6 +219,52 @@ describe('R40.1 — /payments/confirm claims a promo use atomically', () => {
     expect(global.__mockPaymentIntents[pi].status).toBe('canceled');
     expect((await Listing.findById(listing._id)).quantity).toBe(10);
   });
+
+  test('an exhausted promo is rejected before any shipping label is bought', async () => {
+    const seller = await makeUser('R40.6 seller', `r40_6_seller_${Date.now()}@test.com`);
+    const buyer = await makeUser('R40.6 buyer', `r40_6_buyer_${Date.now()}@test.com`);
+    const listing = await makeListing(seller.user, 100);
+    // The buyer authorized while the code was still available (create-intent's
+    // check is advisory); a parallel checkout takes the last use first.
+    const promo = await Promo.create({
+      code: `R40X${Date.now()}`,
+      seller: seller.user._id,
+      discountType: 'fixed',
+      discountValue: 20,
+      usageLimit: 1,
+      usageCount: 1,
+      isActive: true,
+    });
+
+    const bd = calculatePaymentBreakdown(100, 'US', 'US', 0.5, 1);
+    const pi = mockIntent(buyer.user._id, [listing._id.toString()], {
+      amount: toUsdCents(round2(bd.buyer.totalPaid - 20), 'USD'),
+      extraMeta: {
+        appliedPromoId: promo._id.toString(),
+        promoSellerId: seller.user._id.toString(),
+        promoDiscount: '20',
+        bundleDiscount: '0',
+      },
+    });
+
+    const easypost = require('../services/easypostService');
+    easypost.createShippingLabel.mockClear();
+
+    const res = await request(app).post('/api/payments/confirm')
+      .set('Authorization', `Bearer ${buyer.token}`)
+      .send({ paymentIntentId: pi, listingId: listing._id.toString(), shippingAddress: { ...US } });
+
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/usage limit/i);
+    expect(res.body.paymentReleased).toBe(true);
+    // The reservation happens BEFORE postage: an order that can never be
+    // discounted must not buy (and immediately refund) a carrier label.
+    expect(easypost.createShippingLabel).not.toHaveBeenCalled();
+    expect(await Transaction.countDocuments({ 'paymentBreakdown.paymentIntentId': pi })).toBe(0);
+    expect(global.__mockPaymentIntents[pi].status).toBe('canceled');
+    expect((await Promo.findById(promo._id).lean()).usageCount).toBe(1);
+    expect((await Listing.findById(listing._id)).quantity).toBe(10);
+  });
 });
 
 describe('R40.3 — a non-USD promo receipt agrees with the captured amount', () => {

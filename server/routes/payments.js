@@ -2346,68 +2346,16 @@ router.post('/confirm', auth, async (req, res) => {
       });
     }
 
-    // Platform-purchased postage, before capture. If this fails the buyer's
-    // authorization is released below and no order is written.
-    try {
-      createdLabel = await purchaseSingleLabel({
-        sellerAddress,
-        buyerAddress: shippingAddress,
-        buyerName: req.user.name,
-        weightKg: listing.weight,
-        reference: `single:${paymentIntentId}:${listing._id}`,
-        declaredValue: salePrice,
-      });
-    } catch (labelError) {
-      console.error('Single-order shipping label failed:', labelError.code || 'unknown', labelError.status || '', labelError.message);
-      // EasyPost may have purchased (and failed to refund) a label before its
-      // response was unusable. Retry that exact shipment; otherwise the
-      // platform absorbs postage for an order that never existed.
-      await compensateFailedLabels(labelError);
-      if (paymentIntent.status === 'succeeded') await issueRefund(paymentIntentId);
-      else await releaseAuthorization(paymentIntentId);
-      return res.status(502).json({
-        code: labelError.code,
-        message: 'Shipping label could not be created. Your payment was not captured.',
-        retryable: labelError.retryable,
-        ...(['sandbox', 'test'].includes(String(process.env.EASYPOST_MODE || '').trim().toLowerCase())
-          ? { detail: labelError.message }
-          : {}),
-      });
-    }
-    const label = createdLabel;
-
-    // Boost fee: flat % of the discounted sale price, charged only upon a
-    // successful sale (offer purchases: the negotiated sale price, not list
-    // price) and capped by the line's own proceeds.
-    boostFee = lineLedger.boostFee;
-
-    // Postage funding gate: free shipping and carrier rates above the buyer's
-    // shipping charge are funded from this sale's seller earnings. If even that
-    // cannot cover the label, abort before capture and refund the postage.
-    let postageFunding;
-    try {
-      postageFunding = requirePostageFunded({
-        labelCost: label.cost || 0,
-        buyerShipping: breakdown.buyer.shippingCost,
-        sellerEarnings: lineLedger.sellerEarnings,
-      });
-    } catch (fundingError) {
-      console.error('Single-order postage funding failed:', fundingError.message);
-      await refundLabelWithRetry(label.shipmentId);
-      await refundOrReleaseIntent(paymentIntent, paymentIntentId);
-      return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
-    }
     // PROMO USAGE IS CLAIMED ATOMICALLY (parity with confirm-batch and the cart
     // checkout): create-intent only ADVISED that the code was still valid, and
     // this endpoint honoured the discount without ever reserving a use. Two
     // checkouts could both take the last use of a limited code while usageCount
-    // never moved past 0. Reserve before capture; every failure below hands the
-    // use back.
+    // never moved past 0. Reserve BEFORE postage: an exhausted code must reject
+    // the order without buying (and then refunding) a carrier label, and every
+    // failure below hands the use back.
     if (promoDiscountUsd > 0) {
       const appliedPromoId = md.appliedPromoId;
       const failPromo = async (message) => {
-        await refundLabelWithRetry(label.shipmentId);
-        createdLabel = null;
         await refundOrReleaseIntent(paymentIntent, paymentIntentId);
         return res.status(400).json({ message, paymentReleased: true });
       };
@@ -2443,6 +2391,60 @@ router.post('/confirm', auth, async (req, res) => {
       claimedPromoId = claimedPromo._id;
     }
 
+    // Platform-purchased postage, before capture. If this fails the buyer's
+    // authorization is released below and no order is written.
+    try {
+      createdLabel = await purchaseSingleLabel({
+        sellerAddress,
+        buyerAddress: shippingAddress,
+        buyerName: req.user.name,
+        weightKg: listing.weight,
+        reference: `single:${paymentIntentId}:${listing._id}`,
+        declaredValue: salePrice,
+      });
+    } catch (labelError) {
+      console.error('Single-order shipping label failed:', labelError.code || 'unknown', labelError.status || '', labelError.message);
+      // EasyPost may have purchased (and failed to refund) a label before its
+      // response was unusable. Retry that exact shipment; otherwise the
+      // platform absorbs postage for an order that never existed.
+      await compensateFailedLabels(labelError);
+      // The promo use was reserved before postage: this order never happens.
+      await releasePromoUse(claimedPromoId);
+      if (paymentIntent.status === 'succeeded') await issueRefund(paymentIntentId);
+      else await releaseAuthorization(paymentIntentId);
+      return res.status(502).json({
+        code: labelError.code,
+        message: 'Shipping label could not be created. Your payment was not captured.',
+        retryable: labelError.retryable,
+        ...(['sandbox', 'test'].includes(String(process.env.EASYPOST_MODE || '').trim().toLowerCase())
+          ? { detail: labelError.message }
+          : {}),
+      });
+    }
+    const label = createdLabel;
+
+    // Boost fee: flat % of the discounted sale price, charged only upon a
+    // successful sale (offer purchases: the negotiated sale price, not list
+    // price) and capped by the line's own proceeds.
+    boostFee = lineLedger.boostFee;
+
+    // Postage funding gate: free shipping and carrier rates above the buyer's
+    // shipping charge are funded from this sale's seller earnings. If even that
+    // cannot cover the label, abort before capture and refund the postage.
+    let postageFunding;
+    try {
+      postageFunding = requirePostageFunded({
+        labelCost: label.cost || 0,
+        buyerShipping: breakdown.buyer.shippingCost,
+        sellerEarnings: lineLedger.sellerEarnings,
+      });
+    } catch (fundingError) {
+      console.error('Single-order postage funding failed:', fundingError.message);
+      await refundLabelWithRetry(label.shipmentId);
+      await releasePromoUse(claimedPromoId);
+      await refundOrReleaseIntent(paymentIntent, paymentIntentId);
+      return res.status(postageFundingFailure(fundingError).status).json(postageFundingFailure(fundingError));
+    }
     // OFFER CONSUMPTION IS ATOMIC (parity with the buy-now path and
     // confirm-batch): an accepted offer funds exactly ONE purchase. A
     // read-then-save let two confirms racing on the same deal both sell at the

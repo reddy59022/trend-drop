@@ -243,19 +243,19 @@ export const CartProvider = ({ children }) => {
 
   // Empty the entire cart (local) + remove each server item
   const clearCart = () => {
-    setCart((prev) => {
-      // Snapshot the items being removed INSIDE the state updater so it's
-      // always the latest list — no stale render-scope closure (the cart may
-      // have just been mutated by checkout/promo flows).
-      const itemsToRemove = prev;
-      if (isAuthed && itemsToRemove.length > 0) {
-        // No bulk DELETE endpoint — remove each item individually
-        itemsToRemove.forEach((item) => {
-          api.delete(`/cart/items/${item.listingId}`).catch(() => {});
-        });
-      }
-      return [];
-    });
+    // Snapshot the removed lines BEFORE the state change and fire the DELETEs
+    // afterwards, outside the updater: React.StrictMode double-invokes
+    // updaters in development, so a DELETE issued from inside one ran twice per
+    // line — and a discarded concurrent render could re-fire it in production.
+    const itemsToRemove = cartRef.current || [];
+    setCart([]);
+    cartRef.current = [];
+    if (isAuthed && itemsToRemove.length > 0) {
+      // No bulk DELETE endpoint — remove each item individually
+      itemsToRemove.forEach((item) => {
+        api.delete(`/cart/items/${item.listingId}`).catch(() => {});
+      });
+    }
   };
 
   // Explicit refresh from the server (used after checkout / promotions)
