@@ -38,6 +38,7 @@ const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = re
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
+const { markCashRefundIssued, cashRefundAlreadyIssued } = require('../utils/refunds');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { approveReturn } = require('../services/returnApproval');
 const { issueCaptureTicket, consumeCaptureEvidence, MIN_PHOTOS, MAX_PHOTOS } = require('../services/returnEvidence');
@@ -625,46 +626,59 @@ router.put('/:id/receive', auth, async (req, res) => {
     if (paymentIntentId) {
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
-        const pi = await retrievePaymentIntent(paymentIntentId);
-        // One intent can fund several items from different sellers, and a
-        // refund on one of them can leave the intent marked refunded while the
-        // others' money is still captured. Only the returned item's own amount
-        // is refunded, so any remaining cash is refunded even then — settling
-        // as "already refunded" would close the return without paying it.
-        if (pi.status === 'requires_capture') {
-          await releaseAuthorization(paymentIntentId);
-          recordProviderSettlement(returnRequest, 'authorization_released');
-        } else if (creditRefund.cash > 0) {
-          // ONE INTENT CAN FUND SEVERAL TRANSACTIONS (batch checkout). Omitting
-          // the amount tells Stripe to refund the WHOLE intent, so returning a
-          // single item refunded every other item in that cart while only the
-          // returned item was unwound locally — the buyer kept the rest for
-          // free and those sellers stayed credited. Refund this transaction's
-          // own amount; only a legacy row with no recorded amount falls back to
-          // a full-intent refund.
-          //
-          // CLAIM THE REFUND BEFORE CALLING STRIPE. Stripe emits
-          // `charge.refunded` the moment it accepts the refund, which can be
-          // while this request is still unwinding the order. The webhook
-          // treats payout.status === 'refunded' as already settled, so this
-          // marker stops it from restoring inventory and reversing escrow a
-          // second time (this route does both exactly once, below). The marker
-          // is rolled back if the provider refund fails.
-          priorPayoutStatus = txn.payout?.status || 'pending';
-          if (txn.payout) txn.payout.status = 'refunded';
-          else txn.payout = { status: 'refunded' };
-          await txn.save();
-          // buyerRefund is in the transaction's currency; Stripe refunds the USD charge.
-          const refund = await issueRefund(paymentIntentId, creditRefund.cash, txn.currency || 'USD');
-          // Stripe can accept the call and still reject the refund. Only a
-          // provider-accepted result may settle the return.
-          applyProviderRefundResult(returnRequest, refund, paymentIntentId);
-        } else if (pi.status === 'refunded') {
+        const refundCurrency = txn.currency || 'USD';
+        if (cashRefundAlreadyIssued(txn, creditRefund.cash, refundCurrency)) {
+          // The cash already left on an earlier attempt whose local unwind
+          // failed; finish that settlement instead of refunding twice.
           recordProviderSettlement(returnRequest, 'already_refunded');
-        } else if (pi.status === 'succeeded') {
-          recordProviderSettlement(returnRequest, 'account_credit_restored');
         } else {
-          recordProviderSettlement(returnRequest, 'nothing_to_refund');
+          const pi = await retrievePaymentIntent(paymentIntentId);
+          // One intent can fund several items from different sellers, and a
+          // refund on one of them can leave the intent marked refunded while the
+          // others' money is still captured. Only the returned item's own amount
+          // is refunded, so any remaining cash is refunded even then — settling
+          // as "already refunded" would close the return without paying it.
+          if (pi.status === 'requires_capture') {
+            await releaseAuthorization(paymentIntentId);
+            recordProviderSettlement(returnRequest, 'authorization_released');
+          } else if (creditRefund.cash > 0) {
+            // ONE INTENT CAN FUND SEVERAL TRANSACTIONS (batch checkout). Omitting
+            // the amount tells Stripe to refund the WHOLE intent, so returning a
+            // single item refunded every other item in that cart while only the
+            // returned item was unwound locally — the buyer kept the rest for
+            // free and those sellers stayed credited. Refund this transaction's
+            // own amount; only a legacy row with no recorded amount falls back
+            // to a full-intent refund.
+            //
+            // CLAIM THE REFUND BEFORE CALLING STRIPE. Stripe emits
+            // `charge.refunded` the moment it accepts the refund, which can be
+            // while this request is still unwinding the order. The webhook
+            // treats payout.status === 'refunded' as already settled, so this
+            // marker stops it from restoring inventory and reversing escrow a
+            // second time (this route does both exactly once, below). The marker
+            // is rolled back if the provider refund fails.
+            priorPayoutStatus = txn.payout?.status || 'pending';
+            if (txn.payout) txn.payout.status = 'refunded';
+            else txn.payout = { status: 'refunded' };
+            await txn.save();
+            // buyerRefund is in the transaction's currency, which is what Stripe refunds.
+            const refund = await issueRefund(paymentIntentId, creditRefund.cash, refundCurrency);
+            // Stripe can accept the call and still reject the refund. Only a
+            // provider-accepted result may settle the return.
+            applyProviderRefundResult(returnRequest, refund, paymentIntentId);
+            // Stamp the cash before the local unwind so a retry reconciles
+            // against it instead of issuing a second provider refund.
+            await markCashRefundIssued(txn._id, {
+              amount: creditRefund.cash,
+              currency: refundCurrency,
+            });
+          } else if (pi.status === 'refunded') {
+            recordProviderSettlement(returnRequest, 'already_refunded');
+          } else if (pi.status === 'succeeded') {
+            recordProviderSettlement(returnRequest, 'account_credit_restored');
+          } else {
+            recordProviderSettlement(returnRequest, 'nothing_to_refund');
+          }
         }
       } catch (stripeErr) {
         // No inventory, payout, or balance mutation has happened yet. Keep

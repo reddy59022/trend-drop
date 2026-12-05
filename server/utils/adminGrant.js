@@ -46,20 +46,37 @@ const grantAdminOnce = async ({ email, key, source = 'startup' } = {}) => {
   if (isSuspendedRole(user.role)) return { status: 'skipped_suspended' };
 
   const promoted = user.role !== 'admin';
-  if (promoted) {
-    // updateOne rather than save(): a legacy account may not satisfy every
-    // current schema validator, and a role change must not fail on that.
-    await User.updateOne({ _id: user._id }, { $set: { role: 'admin' } });
-  }
 
+  // Claim the one-shot marker BEFORE the role write; the unique key is the
+  // authority. Writing the role first let two racing boots interleave so that
+  // each read the role the other had already changed: the boot that promoted
+  // then lost the marker (already_granted) while the other reported
+  // already_admin — no boot ever reported the grant it had just performed.
+  let claimed = true;
   try {
-    await AdminGrant.create({ key: marker, email: normalized, userId: user._id, source });
+    const existing = await AdminGrant.findOneAndUpdate(
+      { key: marker },
+      { $setOnInsert: { key: marker, email: normalized, userId: user._id, source } },
+      { upsert: true, new: false },
+    ).lean();
+    claimed = !existing;
   } catch (error) {
-    // Two boots racing: the unique key decides, and the role is already set.
-    if (error && error.code === 11000) {
-      return { status: 'already_granted', userId: String(user._id) };
+    if (error && error.code === 11000) claimed = false;
+    else throw error;
+  }
+  if (!claimed) return { status: 'already_granted', userId: String(user._id) };
+
+  if (promoted) {
+    try {
+      // updateOne rather than save(): a legacy account may not satisfy every
+      // current schema validator, and a role change must not fail on that.
+      await User.updateOne({ _id: user._id }, { $set: { role: 'admin' } });
+    } catch (error) {
+      // Do not leave a marker that would block the retry after a failed
+      // promotion.
+      await AdminGrant.deleteOne({ key: marker }).catch(() => {});
+      throw error;
     }
-    throw error;
   }
 
   return { status: promoted ? 'granted' : 'already_admin', promoted, userId: String(user._id) };

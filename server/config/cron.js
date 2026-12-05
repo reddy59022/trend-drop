@@ -851,7 +851,7 @@ async function autoProcessReturns() {
 
         const refundAmount = txn.paymentBreakdown?.totalPaid || 0;
         const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
-        const { markCashRefundIssued } = require('../utils/refunds');
+        const { markCashRefundIssued, cashRefundAlreadyIssued } = require('../utils/refunds');
         const creditRefund = splitCreditRefund(txn, refundAmount);
         const sellerEarnings = sellerSaleTotal(txn.paymentBreakdown);
 
@@ -860,7 +860,9 @@ async function autoProcessReturns() {
         // paymentBreakdown.paymentIntentId (payout.transactionId is only set
         // by batch confirm) — resolve BOTH or the refund is silently skipped.
         const paymentIntentId = txn.payout?.transactionId || txn.paymentBreakdown?.paymentIntentId;
-        if (paymentIntentId) {
+        // A previous run may have refunded the card and then failed during the
+        // local unwind. Skip the provider and finish the ledger instead.
+        if (paymentIntentId && !cashRefundAlreadyIssued(txn, creditRefund.cash, txn.currency || 'USD')) {
           try {
             const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
             const pi = await retrievePaymentIntent(paymentIntentId);

@@ -114,6 +114,33 @@ const buildSellerBreakdown = (txn) => {
 // Stored boost ledger fields that must never reach a non-seller payload.
 const SELLER_ONLY_BREAKDOWN_FIELDS = ['boostFee', 'boostTier'];
 
+// Internal settlement bookkeeping. Claims, reconciliation flags and audit
+// evidence exist so the platform can retry a half-applied refund exactly once;
+// they are never facts a seller acts on, and publishing them invites a client
+// to read `refundedCash` as "what I earned". Stripped from every seller payload
+// (transaction screens and the transaction embedded in an order).
+const INTERNAL_RECONCILIATION_FIELDS = [
+  'refundReconciliationPending',
+  'refundProcessing',
+  'returnProcessing',
+  'completionProcessing',
+  'refundClaimedAt',
+  'returnClaimedAt',
+  'completionClaimedAt',
+  'disputeResolutionClaimedAt',
+  'labelPurchasingAt',
+  'settlementAudit',
+];
+
+const INTERNAL_RECONCILIATION_BREAKDOWN_FIELDS = [
+  'refundedCash',
+  'refundedAt',
+  'refundedCurrency',
+  'accountCreditRestoredAt',
+  'accountCreditRestoredAmount',
+  'accountCreditRestoredReason',
+];
+
 /** Deep-enough clone: never mutate the caller's document (lean or hydrated). */
 const toPlainTransaction = (txn) => {
   const base = txn && typeof txn.toObject === 'function' ? txn.toObject() : { ...(txn || {}) };
@@ -158,10 +185,14 @@ const sanitizeTransactionForViewer = (txn, viewerId) => {
     }
     // The buyer's provider reference is buyer-only everywhere else (order
     // payment), so it is withheld inside the money breakdown too.
-    if (doc.paymentBreakdown && typeof doc.paymentBreakdown === 'object' && 'paymentIntentId' in doc.paymentBreakdown) {
+    if (doc.paymentBreakdown && typeof doc.paymentBreakdown === 'object') {
       doc.paymentBreakdown = { ...doc.paymentBreakdown };
       delete doc.paymentBreakdown.paymentIntentId;
+      for (const field of INTERNAL_RECONCILIATION_BREAKDOWN_FIELDS) {
+        delete doc.paymentBreakdown[field];
+      }
     }
+    for (const field of INTERNAL_RECONCILIATION_FIELDS) delete doc[field];
     return doc;
   }
 

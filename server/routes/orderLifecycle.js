@@ -754,7 +754,7 @@ router.post('/:transactionId/cancel', auth, validateOrderAccess, async (req, res
 
     res.json({
       message: `Order cancelled. Full refund of ${refundAmount} ${claimed.currency} has been processed to your account credit and original payment method.`,
-      transaction: claimed,
+      transaction: sanitizeTransactionForViewer(claimed, req.user._id),
       refundAmount,
       refundType: 'full',
       stripeRefund: stripeRefundResult,
@@ -811,7 +811,7 @@ router.post('/:transactionId/confirm-received', auth, validateOrderAccess, async
 
     res.json({
       message: 'Receipt confirmed. Payment will be released in 3 days.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       releaseDate: new Date(Date.now() + timeWindows.AUTO_COMPLETE).toISOString(),
     });
   } catch (error) {
@@ -1026,7 +1026,7 @@ router.post('/:transactionId/auto-complete', auth, validateOrderAccess, async (r
 
     res.json({
       message: 'Order completed. Funds released to seller.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       sellerEarnings,
     });
   } catch (error) {
@@ -1211,7 +1211,7 @@ router.post('/:transactionId/request-return', auth, validateOrderAccess, capture
 
     res.json({
       message: 'Return requested. Seller has 3 days to respond.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       returnRequest,
       sellerDeadline: new Date(Date.now() + timeWindows.SELLER_RESPOND_RETURN).toISOString(),
     });
@@ -1289,7 +1289,7 @@ router.post('/:transactionId/accept-return', auth, validateOrderAccess, async (r
 
     res.json({
       message: 'Return accepted. Buyer has 7 days to ship the item back.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       shipDeadline: new Date(Date.now() + timeWindows.RETURN_SHIP_WINDOW).toISOString(),
     });
   } catch (error) {
@@ -1360,7 +1360,7 @@ router.post('/:transactionId/return-shipped', auth, validateOrderAccess, async (
 
     res.json({
       message: 'Return marked as shipped. Seller will confirm receipt.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
     });
   } catch (error) {
     console.error(error);
@@ -1516,7 +1516,7 @@ router.post('/:transactionId/reject-return', auth, validateOrderAccess, async (r
 
     res.json({
       message: 'Return rejected. Buyer can file a dispute within 14 days.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
     });
   } catch (error) {
     console.error(error);
@@ -1593,23 +1593,30 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     if (paymentIntentId) {
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
-        const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
-          // Only the cash part goes back to the card; refunding the whole
-          // captured amount would pay the credit portion out twice (as cash and
-          // as restored balance), and refunding the whole intent would also
-          // refund other items of a shared batch checkout.
-          stripeRefundResult = await issueRefund(
-            paymentIntentId,
-            creditRefund.cash,
-            txn.currency || 'USD',
-          );
-          await markCashRefundIssued(txn._id, {
-            amount: creditRefund.cash,
-            currency: txn.currency || 'USD',
-          });
-        } else if (pi.status === 'requires_capture') {
-          stripeRefundResult = await releaseAuthorization(paymentIntentId);
+        const refundCurrency = txn.currency || 'USD';
+        if (cashRefundAlreadyIssued(txn, creditRefund.cash, refundCurrency)) {
+          // An earlier attempt already moved the cash; only the local unwind is
+          // left. Never refund the provider twice.
+          stripeRefundResult = { status: 'succeeded', reconciled: true };
+        } else {
+          const pi = await retrievePaymentIntent(paymentIntentId);
+          if (pi.status === 'succeeded' && creditRefund.cash > 0) {
+            // Only the cash part goes back to the card; refunding the whole
+            // captured amount would pay the credit portion out twice (as cash
+            // and as restored balance), and refunding the whole intent would
+            // also refund other items of a shared batch checkout.
+            stripeRefundResult = await issueRefund(
+              paymentIntentId,
+              creditRefund.cash,
+              refundCurrency,
+            );
+            await markCashRefundIssued(txn._id, {
+              amount: creditRefund.cash,
+              currency: refundCurrency,
+            });
+          } else if (pi.status === 'requires_capture') {
+            stripeRefundResult = await releaseAuthorization(paymentIntentId);
+          }
         }
       } catch (stripeErr) {
         stripeErr.statusCode = 502;
@@ -1694,7 +1701,7 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
 
     res.json({
       message: 'Return confirmed. Full refund issued to buyer via original payment method.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       refundAmount,
       stripeRefund: stripeRefundResult,
     });
@@ -1772,23 +1779,30 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     if (paymentIntentId) {
       try {
         const { retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
-        const pi = await retrievePaymentIntent(paymentIntentId);
-        if (pi.status === 'succeeded' && creditRefund.cash > 0) {
-          // Only the cash part goes back to the card; refunding the whole
-          // captured amount would pay the credit portion out twice (as cash and
-          // as restored balance), and refunding the whole intent would also
-          // refund other items of a shared batch checkout.
-          stripeRefundResult = await issueRefund(
-            paymentIntentId,
-            creditRefund.cash,
-            txn.currency || 'USD',
-          );
-          await markCashRefundIssued(txn._id, {
-            amount: creditRefund.cash,
-            currency: txn.currency || 'USD',
-          });
-        } else if (pi.status === 'requires_capture') {
-          stripeRefundResult = await releaseAuthorization(paymentIntentId);
+        const refundCurrency = txn.currency || 'USD';
+        if (cashRefundAlreadyIssued(txn, creditRefund.cash, refundCurrency)) {
+          // An earlier attempt already moved the cash; only the local unwind is
+          // left. Never refund the provider twice.
+          stripeRefundResult = { status: 'succeeded', reconciled: true };
+        } else {
+          const pi = await retrievePaymentIntent(paymentIntentId);
+          if (pi.status === 'succeeded' && creditRefund.cash > 0) {
+            // Only the cash part goes back to the card; refunding the whole
+            // captured amount would pay the credit portion out twice (as cash
+            // and as restored balance), and refunding the whole intent would
+            // also refund other items of a shared batch checkout.
+            stripeRefundResult = await issueRefund(
+              paymentIntentId,
+              creditRefund.cash,
+              refundCurrency,
+            );
+            await markCashRefundIssued(txn._id, {
+              amount: creditRefund.cash,
+              currency: refundCurrency,
+            });
+          } else if (pi.status === 'requires_capture') {
+            stripeRefundResult = await releaseAuthorization(paymentIntentId);
+          }
         }
       } catch (stripeErr) {
         stripeErr.statusCode = 502;
@@ -1872,7 +1886,7 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
 
     res.json({
       message: 'Return processed. Full refund issued to buyer via original payment method.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       refundAmount,
       stripeRefund: stripeRefundResult,
     });
@@ -1943,7 +1957,7 @@ router.post('/:transactionId/dispute', auth, validateOrderAccess, async (req, re
 
     res.json({
       message: 'Dispute filed. Other party has 48 hours to respond.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       responseDeadline: txn.dispute.responseDeadline,
     });
   } catch (error) {
@@ -1986,7 +2000,7 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
     // the first request) both passed the status read above and both issued a
     // refund plus an inventory restore. Every other money-moving step in this
     // file claims the row the same way.
-    const claimedDispute = await Transaction.findOneAndUpdate(
+    const disputeClaim = await Transaction.findOneAndUpdate(
       {
         _id: txn._id,
         status: orderStates.DISPUTED,
@@ -1998,7 +2012,7 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       { $set: { disputeResolutionClaimedAt: new Date() } },
       { new: true },
     );
-    if (!claimedDispute) {
+    if (!disputeClaim) {
       return res.status(409).json({ message: 'This dispute is already being resolved.' });
     }
     const releaseDisputeClaim = () => Transaction.updateOne(
@@ -2031,17 +2045,17 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
             // is left. Never refund the provider twice.
             stripeRefundResult = { status: 'succeeded', reconciled: true };
           } else {
-          const pi = await retrievePaymentIntent(paymentIntentId);
-          if (pi.status === 'succeeded') {
-            if (creditRefund.cash > 0) {
-              stripeRefundResult = await issueRefund(paymentIntentId, creditRefund.cash, refundCurrency);
-              await markCashRefundIssued(txn._id, { amount: creditRefund.cash, currency: refundCurrency });
+            const pi = await retrievePaymentIntent(paymentIntentId);
+            if (pi.status === 'succeeded') {
+              if (creditRefund.cash > 0) {
+                stripeRefundResult = await issueRefund(paymentIntentId, creditRefund.cash, refundCurrency);
+                await markCashRefundIssued(txn._id, { amount: creditRefund.cash, currency: refundCurrency });
+              }
+            } else if (pi.status === 'requires_capture') {
+              stripeRefundResult = await releaseAuthorization(paymentIntentId);
+            } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
+              throw new Error(`Payment provider returned non-refundable status: ${pi.status}`);
             }
-          } else if (pi.status === 'requires_capture') {
-            stripeRefundResult = await releaseAuthorization(paymentIntentId);
-          } else if (!['canceled', 'cancelled', 'refunded'].includes(pi.status)) {
-            throw new Error(`Payment provider returned non-refundable status: ${pi.status}`);
-          }
           }
         } catch (stripeErr) {
           console.error('Stripe refund on dispute resolution:', stripeErr.message);
@@ -2058,52 +2072,52 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
       // claim and stay retryable instead of stranding the dispute resolved-in-
       // name-only (the buyer's money is gone but the order still says disputed).
       try {
-      await restoreListingInventory(txn.listing, {
-        quantity: txn.quantity || 1,
-        quantitySold: -(txn.quantity || 1),
-      });
-      await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
-      await markPayoutRefunded(txn);
-
-      const buyer = await User.findById(txn.buyer);
-      if (buyer) {
-        buyer.notifications.unshift({
-          type: 'sale',
-          listing: txn.listing,
-          transaction: txn._id,
-          message: `Dispute resolved in your favor. Refund of ${refundAmount} ${txn.currency} processed.`,
+        await restoreListingInventory(txn.listing, {
+          quantity: txn.quantity || 1,
+          quantitySold: -(txn.quantity || 1),
         });
-        await buyer.save();
-      }
+        await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
+        await markPayoutRefunded(txn);
 
-      const seller = await User.findById(txn.seller);
-      if (seller) {
-        // ATOMIC (round 25): server-side split, no lost updates.
-        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        const buyer = await User.findById(txn.buyer);
+        if (buyer) {
+          buyer.notifications.unshift({
+            type: 'sale',
+            listing: txn.listing,
+            transaction: txn._id,
+            message: `Dispute resolved in your favor. Refund of ${refundAmount} ${txn.currency} processed.`,
+          });
+          await buyer.save();
         }
-        seller.notifications.unshift({
-          type: 'sale',
-          listing: txn.listing,
-          transaction: txn._id,
-          message: `Dispute resolved with a refund. ${refundAmount} ${txn.currency} returned to the buyer.`,
-        });
-        await seller.save();
-      }
 
-      txn.status = orderStates.REFUNDED;
-      txn.dispute = {
-        ...txn.dispute,
-        resolvedAt: new Date(),
-        resolution: 'refund',
-        resolutionNotes: notes || '',
-      };
-      txn.payout = { status: 'refunded', processedAt: new Date() };
-      await txn.save();
-      // After the save, so the idempotency marker is not overwritten by this
-      // document's stale copy of paymentBreakdown.
-      await restoreTransactionCredit(txn, { reason: 'dispute_refund', amount: creditRefund.credit });
-      await syncOrderFromTransaction(txn, 'refunded', refundAmount);
+        const seller = await User.findById(txn.seller);
+        if (seller) {
+          // ATOMIC (round 25): server-side split, no lost updates.
+          for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+            if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+          }
+          seller.notifications.unshift({
+            type: 'sale',
+            listing: txn.listing,
+            transaction: txn._id,
+            message: `Dispute resolved with a refund. ${refundAmount} ${txn.currency} returned to the buyer.`,
+          });
+          await seller.save();
+        }
+
+        txn.status = orderStates.REFUNDED;
+        txn.dispute = {
+          ...txn.dispute,
+          resolvedAt: new Date(),
+          resolution: 'refund',
+          resolutionNotes: notes || '',
+        };
+        txn.payout = { status: 'refunded', processedAt: new Date() };
+        await txn.save();
+        // After the save, so the idempotency marker is not overwritten by this
+        // document's stale copy of paymentBreakdown.
+        await restoreTransactionCredit(txn, { reason: 'dispute_refund', amount: creditRefund.credit });
+        await syncOrderFromTransaction(txn, 'refunded', refundAmount);
       } catch (settlementError) {
         console.error('Dispute settlement failed after provider refund:', settlementError.message);
         await releaseDisputeClaim();
@@ -2114,7 +2128,7 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
 
       return res.json({
         message: 'Dispute resolved with a full buyer refund.',
-        transaction: txn,
+        transaction: sanitizeTransactionForViewer(txn, req.user._id),
         resolution: 'refund',
         refundAmount,
         stripeRefund: stripeRefundResult,
@@ -2145,7 +2159,7 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
 
     return res.json({
       message: 'Dispute resolved in the seller\'s favor.',
-      transaction: txn,
+      transaction: sanitizeTransactionForViewer(txn, req.user._id),
       resolution: 'release',
     });
   } catch (error) {
