@@ -217,6 +217,12 @@ test.describe('42 · page interactions', () => {
     const clear = p.getByRole('button', { name: /Clear History/ });
     if (await clear.count()) {
       await clear.click();
+      // Clearing is destructive and irreversible, so the page asks first (the
+      // same alertdialog pattern as the saved-search delete above).
+      const confirm = p.getByRole('alertdialog');
+      if (await confirm.count()) {
+        await confirm.getByRole('button', { name: /^Clear history$/i }).click();
+      }
       await expect(p.getByText('No recently viewed items')).toBeVisible({ timeout: 15_000 });
     }
   });
