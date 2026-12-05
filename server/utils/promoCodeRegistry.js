@@ -64,12 +64,21 @@ async function reservePromoCode(rawCode, sellerId, { now = Date.now() } = {}) {
   return { ok: true, code, token };
 }
 
-/** Bind the reservation to the promo document that now owns the code. */
+/**
+ * Bind the reservation to the promo document that now owns the code.
+ *
+ * @returns {boolean} false when the reservation was no longer this attempt's,
+ *   i.e. the bind changed nothing. The caller must then free the claim: leaving
+ *   an unbound reservation behind would read as an abandoned create and could
+ *   later be taken over, while the promo it failed to record already owns the
+ *   code.
+ */
 async function bindPromoCode(code, sellerId, token, promoId) {
-  await PromoCodeClaim.updateOne(
+  const result = await PromoCodeClaim.updateOne(
     { _id: code, seller: sellerId, token },
     { $set: { promo: promoId, token: null } },
   );
+  return Boolean(result && (result.matchedCount ?? result.n) === 1);
 }
 
 /**

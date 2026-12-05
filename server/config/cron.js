@@ -36,6 +36,7 @@ const { applyProviderRefundResult, recordProviderSettlement } = require('../util
 const { reverseBoostFeeOwed, markPayoutRefunded } = require('../routes/orderLifecycle');
 const { runReturnStep, clawbackVendorShares, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { auditOrphanNotifications } = require('../utils/notificationAudit');
+const { reconcileReturnSettlements } = require('../utils/returnSettlementAudit');
 const { increment, setGauge } = require('../utils/metrics');
 const { sendOperationalAlert, getOperationalAlertRecipientKey } = require('./email');
 const {
@@ -1637,6 +1638,92 @@ async function retryFailedAuctionCharges(limit = 25) {
 }
 
 // ──────────────────────────────────────────────
+// JOB 13: Return settlement audit (daily, paging operations)
+// ──────────────────────────────────────────────
+// A return settlement claims each step before running it, which is what makes a
+// retry safe. The cost is a blind spot: a worker that dies between the claim and
+// the action leaves a claim every later attempt honours, so the order finishes
+// as refunded while the listing was never restocked and the seller was never
+// clawed back. Nothing else looks for that — the order is settled, so no order
+// job will ever touch it again.
+//
+// The audit must not re-run the step (that is what double-applied it), so it is
+// only able to REPORT. That is why it runs on a schedule with a page attached
+// instead of waiting for someone to remember the script: an undelivered finding
+// is a silent loss. `audit.checkedAt` is stamped per row, so a stall pages when
+// it is discovered rather than every night; a failed delivery clears the stamp
+// so the next run retries it.
+async function auditReturnSettlements() {
+  let report;
+  try {
+    report = await reconcileReturnSettlements({ apply: true });
+  } catch (error) {
+    console.error('[CRON] Return settlement audit failed:', error.message);
+    try {
+      await sendOperationalAlert({
+        subject: '[TrendDrop][ALERT] Return settlement audit failed',
+        text: [
+          `The return-settlement audit failed at ${new Date().toISOString()}.`,
+          `Error: ${error.message}`,
+          'Claimed-but-unapplied return steps are NOT being detected until it runs again.',
+          'Run: node scripts/reconcile-settlements.js',
+        ].join('\n'),
+      });
+    } catch (alertError) {
+      increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'failed' });
+      console.error('[CRON] Return settlement audit failure alert failed:', alertError.message);
+    }
+    return null;
+  }
+
+  setGauge('trenddrop_return_settlement_stalls', report.stalled.length, { source: 'cron' });
+  if (report.stalled.length === 0) {
+    console.log(`[CRON] Return settlement audit clean (${report.scanned} checked).`);
+    return report;
+  }
+
+  const ids = report.stalled.map((row) => row.transactionId);
+  const detail = report.stalled
+    .slice(0, 25)
+    .map((row) => `  ${row.transactionId} status=${row.status} steps=${row.steps.join(',')}`)
+    .join('\n');
+  const text = [
+    `${report.stalled.length} return settlement(s) claimed a step that was never applied.`,
+    'The buyer was refunded, but the matching stock/ledger unwind may not have happened:',
+    'each row needs a human check of inventory, seller balance and payout status.',
+    detail,
+    'Do NOT re-run the step blindly: a claimed step that did apply would be applied twice.',
+    'Run: node scripts/reconcile-settlements.js   (audit only, no money moves)',
+  ].join('\n');
+
+  try {
+    const alert = await sendOperationalAlert({
+      subject: `[TrendDrop][ALERT] ${report.stalled.length} return settlement step(s) claimed but never applied`,
+      text,
+    });
+    if (alert?.skipped) {
+      // No delivery path configured: keep the ids in the log so the finding is
+      // not lost, and leave the rows stamped (re-alerting nightly with no
+      // channel configured would only add noise).
+      increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'skipped' });
+      console.warn('[CRON] Return settlement alert skipped: no alert delivery configured. Affected:', ids.join(','));
+    } else {
+      increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'sent' });
+    }
+  } catch (error) {
+    increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'failed' });
+    console.error('[CRON] Return settlement alert delivery failed:', error.message);
+    // The finding was not delivered, so hand it back to the next run instead of
+    // letting the stamp make a silent loss look reviewed.
+    await Transaction.updateMany(
+      { _id: { $in: ids }, 'returnSettlement.audit.verdict': 'stalled' },
+      { $set: { 'returnSettlement.audit.checkedAt': null } },
+    ).catch((resetError) => console.error('[CRON] Could not re-queue stalled return settlements:', resetError.message));
+  }
+  return report;
+}
+
+// ──────────────────────────────────────────────
 // Initialize all cron jobs
 // ──────────────────────────────────────────────
 function initCronJobs() {
@@ -1754,6 +1841,14 @@ function initCronJobs() {
     }
   });
   console.log('[CRON] Outbound tracking reconciliation scheduled (daily at 1:15 AM)');
+
+  // Job 13: Return settlement audit daily at 3:45 AM. Staggered between the
+  // token cleanup (3:00) and the shop-boost expiry (4:00) so the money jobs
+  // never contend for the same window.
+  cron.schedule('45 3 * * *', () => {
+    auditReturnSettlements();
+  });
+  console.log('[CRON] Return settlement audit scheduled (daily at 3:45 AM)');
 }
 
 module.exports = {
@@ -1776,4 +1871,5 @@ module.exports = {
   expireOffers,
   expireShopBoosts,
   auditNotificationIntegrity,
+  auditReturnSettlements,
 };

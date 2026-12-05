@@ -217,7 +217,10 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
     }
 
     findings.push({ ...audit, action: audit.verdict === verdicts.STALLED ? 'escalated' : 'none' });
-    if (!apply) continue;
+    // `in_progress` is "come back later", not a conclusion. Stamping it would
+    // permanently exclude a settlement that is about to become a stall — the
+    // scheduled audit would review it exactly once, too early, and never again.
+    if (!apply || audit.verdict === verdicts.IN_PROGRESS) continue;
 
     const set = {
       'returnSettlement.audit.verdict': audit.verdict,

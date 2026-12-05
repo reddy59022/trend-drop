@@ -115,7 +115,14 @@ router.post('/', auth, async (req, res) => {
       }
       throw error;
     }
-    await bindPromoCode(reservation.code, req.user._id, reservation.token, promo._id);
+    // The promo already owns the code; the reservation only records that fact.
+    // If the bind cannot happen (its reservation vanished under a takeover) the
+    // claim must be freed rather than left looking like an abandoned create.
+    const bound = await bindPromoCode(reservation.code, req.user._id, reservation.token, promo._id);
+    if (!bound) {
+      await releasePromoCode(reservation.code, req.user._id, reservation.token);
+      console.error(`[promos] Could not bind code ${reservation.code} to promo ${promo._id}; reservation released.`);
+    }
 
     res.status(201).json(promo);
   } catch (error) {
