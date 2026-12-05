@@ -74,6 +74,29 @@ router.post('/accept', auth, async (req, res) => {
     if (termsVersion !== CURRENT_VERSIONS.terms || privacyVersion !== CURRENT_VERSIONS.privacy || ageConfirmed !== true) {
       return res.status(400).json({ message: 'Current Terms and Privacy versions plus age confirmation are required.', code: 'LEGAL_CONSENT_REQUIRED', versions: CURRENT_VERSIONS });
     }
+    // The buyer/seller versions are stored as evidence of what this account was
+    // shown. Accepting an arbitrary string recorded consent to a document that
+    // does not exist, and a non-string reached a String schema path and threw a
+    // CastError (500). Only the current release of each optional document, or
+    // an explicit absence, is accepted.
+    const optionalVersion = (value, key) => {
+      if (value === undefined || value === null || value === '') return { version: null };
+      if (typeof value !== 'string') return { error: `${key}Version must be a string` };
+      const version = value.trim();
+      if (!version || version.length > 40) return { error: `${key}Version must be 1-40 characters` };
+      if (version !== CURRENT_VERSIONS[key]) {
+        return { error: `${key}Version must be the current version (${CURRENT_VERSIONS[key]})` };
+      }
+      return { version };
+    };
+    const buyer = optionalVersion(buyerVersion, 'buyer');
+    if (buyer.error) {
+      return res.status(400).json({ message: buyer.error, code: 'LEGAL_VERSION_MISMATCH', versions: CURRENT_VERSIONS });
+    }
+    const seller = optionalVersion(sellerVersion, 'seller');
+    if (seller.error) {
+      return res.status(400).json({ message: seller.error, code: 'LEGAL_VERSION_MISMATCH', versions: CURRENT_VERSIONS });
+    }
     const user = await User.findById(req.user._id).select('country');
     if (!user) return res.status(404).json({ message: 'User not found' });
     const acceptedAt = new Date();
@@ -83,7 +106,7 @@ router.post('/accept', auth, async (req, res) => {
       { _id: user._id },
       {
         $set: {
-          legalConsent: { termsVersion, privacyVersion, buyerVersion: buyerVersion || null, sellerVersion: sellerVersion || null, acceptedAt, country: user.country },
+          legalConsent: { termsVersion, privacyVersion, buyerVersion: buyer.version, sellerVersion: seller.version, acceptedAt, country: user.country },
           ageConfirmed: true,
         },
       },
@@ -94,8 +117,8 @@ router.post('/accept', auth, async (req, res) => {
       documents: [
         { type: 'terms', version: termsVersion },
         { type: 'privacy', version: privacyVersion },
-        ...(buyerVersion ? [{ type: 'buyer', version: buyerVersion }] : []),
-        ...(sellerVersion ? [{ type: 'seller', version: sellerVersion }] : []),
+        ...(buyer.version ? [{ type: 'buyer', version: buyer.version }] : []),
+        ...(seller.version ? [{ type: 'seller', version: seller.version }] : []),
       ],
       purpose: 'reconsent',
       acceptedAt,

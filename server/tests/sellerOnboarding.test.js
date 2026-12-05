@@ -25,6 +25,9 @@ describe('Seller Onboarding Flow', () => {
       currency: 'USD',
       emailVerified: true,
       authProvider: 'email',
+      // Completing payment setup now requires a saved payout method: the
+      // step means "the seller can be paid", not "the seller clicked next".
+      payoutMethod: { type: 'paypal', paypalEmail: 'seller@test.com' },
       balance: { available: 0, pending: 0, totalEarned: 0, totalPaidOut: 0, currency: 'USD' },
       stats: { totalSales: 0, totalPurchases: 0, strikes: 0 },
     });

@@ -143,9 +143,13 @@ router.post('/purchase', auth, async (req, res) => {
 // GET /api/shipping-insurance/my - Get seller's insurance policies
 router.get('/my', auth, async (req, res) => {
   try {
+    // A long-running seller accumulates policies forever; honour the page size
+    // and keep the populated transaction lookups bounded.
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
     const policies = await ShippingInsurance.find({ seller: req.user._id })
       .populate('transaction', 'status itemPrice')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(limit);
 
     res.json({ policies });
   } catch (error) {
@@ -180,6 +184,26 @@ router.post('/:id/claim', auth, async (req, res) => {
   try {
     const { reason, description, evidence } = req.body;
     const insuranceId = req.params.id;
+    if (!isValidObjectId(insuranceId)) {
+      return res.status(400).json({ message: 'Invalid insurance ID' });
+    }
+    // A claim is a money movement: it must say why the parcel was lost or
+    // damaged, and the free-text/evidence fields are storage the buyer and
+    // seller control, so they are bounded and shape-checked.
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 200) {
+      return res.status(400).json({ message: 'reason is required and must be at most 200 characters' });
+    }
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return res.status(400).json({ message: 'description must be a string' });
+    }
+    if (typeof description === 'string' && description.length > 2000) {
+      return res.status(400).json({ message: 'description must be at most 2000 characters' });
+    }
+    if (evidence !== undefined && evidence !== null
+        && (!Array.isArray(evidence) || evidence.length > 10
+          || evidence.some((url) => typeof url !== 'string' || url.length > 1000))) {
+      return res.status(400).json({ message: 'evidence must be an array of at most 10 URLs' });
+    }
 
     const insurance = await ShippingInsurance.findById(insuranceId);
     if (!insurance) {
@@ -194,6 +218,18 @@ router.post('/:id/claim', auth, async (req, res) => {
     // Check insurance is active and not expired
     if (insurance.status !== 'active') {
       return res.status(400).json({ message: 'Insurance is not active' });
+    }
+
+    // A cancelled or fully refunded sale has already been unwound by the
+    // platform; paying a loss claim against it would reimburse coverage for
+    // money that was never actually at risk.
+    const insuredTransaction = await Transaction.findById(insurance.transaction).select('status');
+    const UNINSURABLE_AFTER_SALE = [
+      'cancelled', 'cancelled_by_buyer', 'cancelled_by_seller', 'auto_cancelled',
+      'refunded', 'chargeback_lost',
+    ];
+    if (insuredTransaction && UNINSURABLE_AFTER_SALE.includes(insuredTransaction.status)) {
+      return res.status(400).json({ message: 'This transaction can no longer be insured' });
     }
 
     if (insurance.expiresAt < new Date()) {
@@ -307,6 +343,9 @@ router.put('/:id/claim/review', auth, adminAuth, async (req, res) => {
 // POST /api/shipping-insurance/:id/refund - Process insurance refund
 router.post('/:id/refund', auth, async (req, res) => {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid insurance ID' });
+    }
     const insurance = await ShippingInsurance.findById(req.params.id);
     if (!insurance) {
       return res.status(404).json({ message: 'Insurance not found' });

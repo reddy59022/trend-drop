@@ -51,7 +51,9 @@ const Pagination = ({ currentPage, totalPages, onPageChange }) => {
           <button
             key={page}
             className={`btn btn-sm ${page === activePage ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => onPageChange(page)}
+            // aria-current already marks the page on screen; re-firing the
+            // callback for it re-runs the fetch and resets scroll.
+            onClick={() => { if (page !== activePage) onPageChange(page); }}
             style={{
               minWidth: 36,
               fontWeight: page === activePage ? 700 : 500,

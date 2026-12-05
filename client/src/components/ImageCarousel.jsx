@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FaChevronLeft, FaChevronRight, FaExpand } from 'react-icons/fa';
 import { defaultListingImage } from '../utils/helpers';
 
@@ -24,6 +24,16 @@ const ImageCarousel = ({ images = [] }) => {
     setLoaded((prev) => ({ ...prev, [index]: true }));
   };
 
+  // The detail page swaps listings without remounting this component, so an
+  // index from the previous item's gallery survived into a shorter one: the
+  // counter read "3 / 1" and the <img> got src=undefined. Clamp during render
+  // (first paint after the prop changes) and keep the state in step.
+  const imageCount = Array.isArray(images) ? images.length : 0;
+  const safeIndex = imageCount > 0 ? Math.min(currentIndex, imageCount - 1) : 0;
+  useEffect(() => {
+    setCurrentIndex((prev) => (imageCount > 0 ? Math.min(prev, imageCount - 1) : 0));
+  }, [imageCount]);
+
   if (!images || images.length === 0) {
     return (
       <div className="carousel">
@@ -38,21 +48,21 @@ const ImageCarousel = ({ images = [] }) => {
     <div className="carousel">
       {/* Main Image */}
       <div className="carousel-main">
-        {!loaded[currentIndex] && (
+        {!loaded[safeIndex] && (
           <div className="skeleton skeleton-image" style={{ position: 'absolute', inset: 0 }} />
         )}
         <img
-          src={images[currentIndex]}
-          alt={`Product image ${currentIndex + 1}`}
+          src={images[safeIndex]}
+          alt={`Product image ${safeIndex + 1}`}
           className="carousel-image"
-          style={{ opacity: loaded[currentIndex] ? 1 : 0 }}
-          onLoad={() => handleImageLoad(currentIndex)}
+          style={{ opacity: loaded[safeIndex] ? 1 : 0 }}
+          onLoad={() => handleImageLoad(safeIndex)}
           onError={(e) => {
             // A broken URL must not leave the skeleton up forever (onLoad
             // never fires on 404) — swap to the placeholder and reveal it.
             e.currentTarget.onerror = null;
             e.currentTarget.src = defaultListingImage;
-            handleImageLoad(currentIndex);
+            handleImageLoad(safeIndex);
           }}
         />
 
@@ -70,7 +80,7 @@ const ImageCarousel = ({ images = [] }) => {
           fontWeight: 600,
           zIndex: 2,
         }}>
-          {currentIndex + 1} / {images.length}
+          {safeIndex + 1} / {images.length}
         </div>
 
         {/* Zoom Hint */}
@@ -112,7 +122,7 @@ const ImageCarousel = ({ images = [] }) => {
           {images.map((_, i) => (
             <button
               key={i}
-              className={`carousel-dot ${i === currentIndex ? 'active' : ''}`}
+              className={`carousel-dot ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
               aria-label={`Go to image ${i + 1}`}
             />
@@ -128,7 +138,7 @@ const ImageCarousel = ({ images = [] }) => {
               key={i}
               src={img}
               alt=""
-              className={`carousel-thumb ${i === currentIndex ? 'active' : ''}`}
+              className={`carousel-thumb ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
               onLoad={() => handleImageLoad(i)}
               onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = defaultListingImage; }}

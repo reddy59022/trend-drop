@@ -90,6 +90,18 @@ router.post('/capture-ticket', auth, async (req, res) => {
     if (await Return.findOne({ transaction: transactionId })) {
       return res.status(400).json({ message: 'Return already exists for this transaction' });
     }
+    // Opening a capture session is the first step of a return, so it must obey
+    // the same delivery/window/condition policy as creating one. Issuing tickets
+    // for an out-of-window purchase let buyers keep live sessions open for
+    // items that can never be returned.
+    const ticketListing = await Listing.findById(transaction.listing);
+    const ticketVerdict = evaluateReturnItem({ transaction, listing: ticketListing });
+    if (!ticketVerdict.eligible) {
+      return res.status(400).json({
+        message: ticketVerdict.reason || 'This item cannot be returned',
+        code: ticketVerdict.code,
+      });
+    }
     const ticket = await issueCaptureTicket({ buyerId: req.user._id, transactionId });
     res.status(201).json(ticket);
   } catch (error) {
@@ -538,6 +550,16 @@ router.put('/:id/ship', auth, async (req, res) => {
     // the generated carrier number is authoritative and must be propagated
     // to the transaction so the return cron can poll it. A buyer who posts the
     // parcel themselves supplies the only number that exists.
+    // A tracking number is a carrier identifier, not free text: an unbounded
+    // or control-character string breaks the parcel timeline and the seller's
+    // tracking view.
+    if (typeof req.body.trackingNumber === 'string'
+        && (req.body.trackingNumber.trim().length > 120
+          || /[\u0000-\u001f]/.test(req.body.trackingNumber))) {
+      return res.status(400).json({
+        message: 'trackingNumber must be at most 120 printable characters',
+      });
+    }
     const suppliedTracking = typeof req.body.trackingNumber === 'string'
       ? req.body.trackingNumber.trim()
       : '';

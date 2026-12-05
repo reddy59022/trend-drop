@@ -90,7 +90,10 @@ const Navbar = () => {
   const { user, logout } = useAuth();
   const { cart } = useCart();
   const { theme, toggleTheme, language, changeLanguage, currency, changeCurrency, country, changeCountry } = useTheme();
-  const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
+  // The cart context can be momentarily null (provider teardown, a stored value
+  // that failed to parse). MobileTabBar already guards this; the header did not
+  // and took the whole shell down with `null.reduce`.
+  const cartCount = (cart || []).reduce((sum, i) => sum + (i?.quantity || 0), 0);
   const navigate = useNavigate();
   const location = useLocation();
   

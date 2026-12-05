@@ -215,6 +215,14 @@ router.post('/breakdown', (req, res) => {
     };
     const price = parseMoneyInput('itemPrice', itemPrice, 0, 1e7);
     const weight = parseMoneyInput('weightKg', weightKg, 0.5, 500);
+    // A parcel always weighs something. A supplied 0 used to price (and later
+    // authorize) the shipping leg at the zero-weight rate, so the platform
+    // absorbed postage the buyer never paid for.
+    if (weight <= 0) {
+      const error = new Error('weightKg must be greater than 0');
+      error.statusCode = 400;
+      throw error;
+    }
     const sellerCountry = typeof fromCountry === 'string' && fromCountry.trim() ? fromCountry.trim() : 'US';
     const buyerCountry = typeof toCountry === 'string' && toCountry.trim() ? toCountry.trim() : 'US';
     const breakdown = calculatePaymentBreakdown(

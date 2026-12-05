@@ -75,6 +75,20 @@ router.post('/initiate', auth, async (req, res) => {
     // 'released'/'resolved'/'disputed' re-opened a settled hold: it wiped the
     // release conditions and gave the same transaction a second settlement /
     // refund path for money that had already moved.
+    // Escrow holds money that has not reached the seller yet. Starting it on a
+    // sale that already completed (`completed` / `buyer_confirmed` are terminal)
+    // claims to hold money that was already released, and the later
+    // release-to-buyer resolution then refunds the buyer out of platform funds
+    // without clawing anything back from the seller.
+    const ESCROW_START_STATUSES = new Set([
+      'paid', 'processing', 'shipped', 'in_transit', 'out_for_delivery', 'delivered',
+    ]);
+    if (!ESCROW_START_STATUSES.has(transaction.status)) {
+      return res.status(400).json({
+        message: 'Escrow must be started before the order completes',
+      });
+    }
+
     const escrowStatus = transaction.escrow?.status || 'inactive';
     if (escrowStatus === 'active') {
       return res.status(400).json({ message: 'Escrow already active for this transaction' });
@@ -328,14 +342,29 @@ router.post('/dispute', auth, async (req, res) => {
       return res.status(400).json({ message: 'Transaction is no longer eligible for an escrow dispute' });
     }
     
-    if (!reason) {
-      return res.status(400).json({ message: 'Dispute reason is required' });
+    // `reason` is stored on a String path and shown to the seller and to
+    // admins: a non-string reached Mongoose and threw a CastError (500); a
+    // blank reason filed a dispute nobody can act on. Evidence is copied into
+    // the transaction document, so an unbounded list grew it without limit.
+    const reasonText = typeof reason === 'string' ? reason.trim() : '';
+    if (reasonText.length < 3 || reasonText.length > 500) {
+      return res.status(400).json({
+        message: 'Dispute reason must be between 3 and 500 characters',
+      });
+    }
+    const evidenceList = evidence === undefined || evidence === null ? [] : evidence;
+    if (!Array.isArray(evidenceList)
+        || evidenceList.length > 10
+        || evidenceList.some((entry) => typeof entry !== 'string' || entry.trim().length === 0 || entry.length > 500)) {
+      return res.status(400).json({
+        message: 'Evidence must be a list of at most 10 links (up to 500 characters each)',
+      });
     }
     
     transaction.escrow.status = 'disputed';
     transaction.escrow.dispute = {
-      reason,
-      evidence: evidence || [],
+      reason: reasonText,
+      evidence: evidenceList.map((entry) => entry.trim()),
       disputedAt: new Date(),
       disputedBy: req.user._id,
     };

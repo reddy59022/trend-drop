@@ -114,6 +114,16 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
       });
     }
 
+    // Payment setup means the seller can be paid. A self-declared checkbox
+    // without a payout destination let onboarding complete for an account no
+    // payout could ever reach, so the step requires a saved method.
+    if (step === 'paymentSetup' && !(user.payoutMethod && user.payoutMethod.type)) {
+      return res.status(428).json({
+        code: 'PAYOUT_METHOD_REQUIRED',
+        message: 'Add a payout method in Settings before completing payment setup.',
+      });
+    }
+
     // Mark step as complete
     user.onboarding.steps[step] = {
       completed: true,

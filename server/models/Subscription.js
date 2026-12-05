@@ -24,4 +24,17 @@ const subscriptionSchema = new mongoose.Schema({
   timestamps: true,
 });
 
+// Exactly one ACTIVE subscription per seller. The activation path reads "no
+// active row" and inserts one, so two concurrent confirmations (or a
+// confirmation racing the read-time free-plan materialisation) used to leave
+// duplicate active rows and duplicate entitlements behind.
+subscriptionSchema.index(
+  { seller: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'active' },
+    name: 'uniq_active_subscription_per_seller',
+  },
+);
+
 module.exports = mongoose.model('Subscription', subscriptionSchema);

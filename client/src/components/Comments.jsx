@@ -123,6 +123,35 @@ const Comments = ({ listingId }) => {
                 </div>
               </div>
             </div>
+            {/* Replies are stored on the parent comment (and posted to the
+                API) but were never rendered, so a reply looked lost the
+                moment it was sent. Render the thread under its parent. */}
+            {Array.isArray(comment.replies) && comment.replies.length > 0 && (
+              <div
+                className="comment-replies"
+                style={{
+                  marginLeft: 48,
+                  marginTop: 'var(--td-space-sm)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 'var(--td-space-xs)',
+                }}
+              >
+                {comment.replies.map((reply) => (
+                  <div
+                    key={reply._id}
+                    className="comment-reply"
+                    data-testid={`reply-${reply._id}`}
+                    style={{ display: 'flex', gap: 'var(--td-space-sm)' }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <strong>{reply.userId?.name || 'Anonymous'}</strong>
+                      <p style={{ margin: '2px 0' }}>{reply.text}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </div>

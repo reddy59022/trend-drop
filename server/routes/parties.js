@@ -195,7 +195,18 @@ router.post('/:id/share', auth, async (req, res) => {
     if (!party) {
       return res.status(404).json({ message: 'Party not found' });
     }
-    
+
+    // Sharing follows the same privacy and lifecycle rules as joining: a
+    // private party must not be confirmed by id to a non-host, and an ended
+    // or cancelled party cannot be promoted.
+    const isHost = String(party.hostId) === String(req.user._id);
+    if (party.isPublic === false && !isHost) {
+      return res.status(404).json({ message: 'Party not found' });
+    }
+    if (['ended', 'cancelled'].includes(party.status)) {
+      return res.status(400).json({ message: 'Party has ended' });
+    }
+
     party.shareCount += 1;
     await party.save();
     

@@ -11,8 +11,15 @@ router.get('/brands', async (req, res) => {
     // Facets are counts of the catalog the viewer can actually see, so they
     // take the same domestic-only scope as the listing endpoints.
     const country = await visibilityCountry(req);
+    // Same scope as GET /api/listings: an out-of-stock item is not
+    // browsable, so it must not inflate a facet count (clicking the facet
+    // then returned an empty list).
     const brands = await Listing.aggregate([
-      { $match: withCountryMatch({ available: true, sold: false, status: 'active' }, country) },
+      {
+        $match: withCountryMatch({
+          available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+        }, country),
+      },
       { $group: { _id: '$brand', count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 50 },
@@ -30,7 +37,9 @@ router.get('/colors', async (req, res) => {
   try {
     const { category } = req.query;
     const match = withCountryMatch(
-      { available: true, sold: false, status: 'active' },
+      {
+        available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+      },
       await visibilityCountry(req),
     );
     if (category) match.category = category;
@@ -54,7 +63,9 @@ router.get('/sizes', async (req, res) => {
   try {
     const { category } = req.query;
     const match = withCountryMatch(
-      { available: true, sold: false, status: 'active' },
+      {
+        available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+      },
       await visibilityCountry(req),
     );
     if (category) match.category = category;
@@ -105,7 +116,14 @@ router.post('/save', auth, async (req, res) => {
       }
     }
 
+    // This older alias writes to the same table as POST /api/saved-searches,
+    // which caps a user at 50 rows. Without the same cap one client could
+    // grow the table without limit (resource exhaustion).
     const AdvancedSearch = require('../models/AdvancedSearch');
+    const count = await AdvancedSearch.countDocuments({ userId: req.user._id, saved: true });
+    if (count >= 50) {
+      return res.status(400).json({ message: 'Maximum of 50 saved searches reached' });
+    }
     const search = await AdvancedSearch.create({
       userId: req.user._id,
       query,

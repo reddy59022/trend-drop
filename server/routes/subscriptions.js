@@ -74,7 +74,22 @@ async function currentSubscription(sellerId) {
   }
 
   if (!subscription) {
-    subscription = await Subscription.create(freeSubscription(sellerId));
+    // GET /api/subscriptions materialises the free plan on read, so the app's
+    // two concurrent reads (header + dashboard) both inserted a row before the
+    // unique index existed. Upsert on the active row and retry the read when
+    // another writer won the insert.
+    try {
+      subscription = await Subscription.findOneAndUpdate(
+        { seller: sellerId, status: 'active' },
+        { $setOnInsert: freeSubscription(sellerId) },
+        { new: true, upsert: true, setDefaultsOnInsert: true },
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      subscription = await Subscription.findOne({ seller: sellerId, status: 'active' })
+        .sort({ updatedAt: -1 });
+    }
+    if (!subscription) throw new Error('Could not materialise the free subscription');
   }
 
   return subscription;
@@ -199,13 +214,19 @@ router.post('/confirm', auth, async (req, res) => {
       currency: 'USD',
     });
 
-    const startDate = new Date();
-    const endDate = new Date(startDate);
-    if (billingCycle === 'annual') endDate.setFullYear(endDate.getFullYear() + 1);
-    else endDate.setMonth(endDate.getMonth() + 1);
-
+    // Prepaid time is paid for and is never discarded. A seller switching plan
+    // (or renewing) mid-period keeps the days already bought: the new period
+    // starts when the current one ends, not at `now`.
     let subscription = await Subscription.findOne({ seller: req.user._id, status: 'active' })
       .sort({ updatedAt: -1 });
+    const existingPaidEnd = subscription && subscription.tier !== 'free'
+      && subscription.paymentIntentId && subscription.endDate
+      ? new Date(subscription.endDate).getTime()
+      : 0;
+    const startDate = new Date();
+    const endDate = new Date(Math.max(Date.now(), existingPaidEnd));
+    if (billingCycle === 'annual') endDate.setFullYear(endDate.getFullYear() + 1);
+    else endDate.setMonth(endDate.getMonth() + 1);
     const fields = {
       tier,
       billingCycle,

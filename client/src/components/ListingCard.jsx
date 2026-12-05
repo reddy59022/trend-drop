@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaHeart, FaShoppingBag, FaCheckCircle, FaPlay, FaEdit } from 'react-icons/fa';
 import api from '../services/api';
@@ -21,9 +21,7 @@ const ListingCard = React.memo(({ listing }) => {
   // User's preferred currency (from context) and item's original currency
   const listingCurrency = listing.currency || 'USD';
   
-  const [liked, setLiked] = useState(
-    listing.likes?.includes(user?.id || user?._id) || false
-  );
+  const [liked, setLiked] = useState(false);
   const [likeCount, setLikeCount] = useState(listing.likes?.length || 0);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [addingToCart, setAddingToCart] = useState(false);
@@ -32,6 +30,18 @@ const ListingCard = React.memo(({ listing }) => {
   // their own item back, no self-like, and an edit action instead.
   const currentUserId = user?.id || user?._id;
   const sellerId = listing.seller?._id || listing.seller;
+
+  // The session resolves AFTER the first paint and cards are memoised, so
+  // seeding `liked` from `listing.likes.includes(user.id)` ran with `user`
+  // still null: the heart stayed unfilled on an item the shopper had already
+  // liked, and the next tap un-liked it. Re-sync whenever the viewer or the
+  // listing's like list changes.
+  const likesKey = (listing.likes || []).join(',');
+  useEffect(() => {
+    const likerIds = likesKey ? likesKey.split(',') : [];
+    setLiked(Boolean(currentUserId) && likerIds.some((id) => String(id) === String(currentUserId)));
+    setLikeCount(likerIds.length);
+  }, [currentUserId, likesKey]);
   const isOwner = Boolean(currentUserId && sellerId && String(currentUserId) === String(sellerId));
 
   const discount = listing.originalPrice
@@ -42,9 +52,16 @@ const ListingCard = React.memo(({ listing }) => {
   // cart quantity limits were unknown. Treat a listing without a quantity as
   // the single-item case.
   const quantityOnHand = Number(listing.quantity);
+  // A declared quantity of 0 means none left — not the "legacy listing without
+  // a count" case. Falling back to 1 put a live add-to-cart button on a
+  // sold-out card and let it be added to the bag.
+  const declaresQuantity = listing.quantity !== undefined
+    && listing.quantity !== null
+    && listing.quantity !== ''
+    && Number.isFinite(quantityOnHand);
   const availableQuantity = (listing.sold || listing.available === false)
     ? 0
-    : (Number.isFinite(quantityOnHand) && quantityOnHand > 0 ? quantityOnHand : 1);
+    : (declaresQuantity ? Math.max(0, quantityOnHand) : 1);
 
   const handleLike = async (e) => {
     e.preventDefault();

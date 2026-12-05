@@ -88,11 +88,24 @@ router.get('/shipping-estimate', async (req, res) => {
     
     // Use existing shipping config for estimates
     const { calculateShipping } = require('../config/shipping');
+    const { getCountry } = require('../config/countries');
+
+    // A quote is only meaningful for a real destination and a real parcel.
+    // A negative or NaN weight produced a negative (credit) price, and an
+    // unknown country silently fell into a default zone.
+    const destination = String(country || 'US').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(destination) || !getCountry(destination)) {
+      return res.status(400).json({ message: 'Unknown destination country' });
+    }
+    const weightKg = weight === undefined ? 0.5 : Number(weight);
+    if (!Number.isFinite(weightKg) || weightKg <= 0 || weightKg > 70) {
+      return res.status(400).json({ message: 'weight must be between 0.01 and 70 kg' });
+    }
     
-    const estimate = calculateShipping('US', country || 'US', parseFloat(weight) || 0.5);
+    const estimate = calculateShipping('US', destination, weightKg);
     
     res.json({
-      country: country || 'US',
+      country: destination,
       shippingCost: estimate.cost,
       estimatedDays: estimate.estimatedDays,
       zone: estimate.zone,

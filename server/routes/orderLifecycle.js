@@ -2255,11 +2255,15 @@ router.post('/auto-process', async (req, res) => {
     // an internal job endpoint, not a public API: production must configure a
     // dedicated secret so arbitrary callers cannot trigger early payouts.
     const configuredJobSecret = process.env.ORDER_AUTO_PROCESS_SECRET;
-    if (process.env.NODE_ENV === 'production' && !configuredJobSecret) {
-      console.error('Order auto-process disabled: ORDER_AUTO_PROCESS_SECRET is not configured');
-      return res.status(503).json({ message: 'Order auto-process is not configured' });
-    }
-    if (process.env.NODE_ENV === 'production' && req.get('x-order-auto-process-secret') !== configuredJobSecret) {
+    if (!configuredJobSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('Order auto-process disabled: ORDER_AUTO_PROCESS_SECRET is not configured');
+        return res.status(503).json({ message: 'Order auto-process is not configured' });
+      }
+    } else if (req.get('x-order-auto-process-secret') !== configuredJobSecret) {
+      // Whenever the secret is configured, every environment requires it: a
+      // staging/demo deployment with the secret set still accepted anonymous
+      // calls that released seller funds early.
       return res.status(403).json({ message: 'Invalid order auto-process secret' });
     }
 

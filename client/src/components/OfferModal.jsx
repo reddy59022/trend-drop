@@ -58,13 +58,30 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
 
   if (!isOpen || !listing) return null;
 
-  const isBuyer = user?._id === listing?.buyer?._id || user?._id !== listing?.seller?._id;
-  const minOffer = listing.price * 0.5;
+  // Money is submitted in the listing's currency and the server stores it on
+  // that currency's minor unit. A percentage of a price lands on fractions of
+  // a cent (49.99 * 0.75 = 37.4925), so round every amount before it is
+  // displayed or posted.
+  const roundMoney = (value) => {
+    const code = (offerCurrency || 'USD').toUpperCase();
+    const decimals = currencies[code]?.decimals != null ? currencies[code].decimals : 2;
+    const factor = Math.pow(10, decimals);
+    return Math.round(Number(value) * factor) / factor;
+  };
+
+  // `isBuyer` used to be "not the seller", which is also true for a signed-
+  // out visitor: a guest shown a countered offer got Accept/Counter controls
+  // that can only 401. Only a signed-in viewer who is not the seller is the
+  // buyer in this negotiation.
+  const sellerId = listing?.seller?._id || listing?.seller;
+  const viewerId = user?._id || user?.id;
+  const isBuyer = Boolean(viewerId) && String(viewerId) !== String(sellerId || '');
+  const minOffer = roundMoney(listing.price * 0.5);
   const maxOffer = listing.price;
   const suggestions = [
-    { label: '25% off', value: listing.price * 0.75 },
-    { label: '15% off', value: listing.price * 0.85 },
-    { label: '10% off', value: listing.price * 0.9 },
+    { label: '25% off', value: roundMoney(listing.price * 0.75) },
+    { label: '15% off', value: roundMoney(listing.price * 0.85) },
+    { label: '10% off', value: roundMoney(listing.price * 0.9) },
   ];
 
   // Determine what actions are available
@@ -88,7 +105,7 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
       toast.error('Please login to make an offer');
       return;
     }
-    const offerAmount = parseFloat(amount);
+    const offerAmount = roundMoney(parseFloat(amount));
     if (!offerAmount || offerAmount <= 0) {
       toast.error('Please enter a valid offer amount');
       return;
@@ -123,7 +140,7 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
   // Handle buyer countering seller's counter
   const handleBuyerCounter = async (e) => {
     e.preventDefault();
-    const counterVal = parseFloat(counterAmount);
+    const counterVal = roundMoney(parseFloat(counterAmount));
     if (!counterVal || counterVal <= 0) {
       toast.error('Please enter a valid counter amount');
       return;
@@ -415,7 +432,7 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
                       key={s.label}
                       type="button"
                       className={`btn btn-sm ${amount === s.value.toString() ? 'btn-primary' : 'btn-outline'}`}
-                      onClick={() => setAmount(s.value.toString())}
+                      onClick={() => setAmount(String(s.value))}
                     >
                       <FaMoneyBillWave size={12} /> {s.label}
                     </button>

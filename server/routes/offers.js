@@ -220,10 +220,14 @@ router.post('/', auth, async (req, res) => {
 // GET /api/offers/received
 router.get('/received', auth, async (req, res) => {
   try {
+    // A busy seller accumulates offers forever; honour the caller's page size
+    // (bounded) instead of loading and populating the whole inbox.
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
     const offers = await Offer.find({ seller: req.user._id })
       .populate('buyer', 'name avatar')
       .populate('listing', 'title images price')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(limit);
 
     res.json(offers);
   } catch (error) {
@@ -235,10 +239,12 @@ router.get('/received', auth, async (req, res) => {
 // GET /api/offers/sent
 router.get('/sent', auth, async (req, res) => {
   try {
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
     const offers = await Offer.find({ buyer: req.user._id })
       .populate('seller', 'name avatar')
       .populate('listing', 'title images price')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(limit);
 
     res.json(offers);
   } catch (error) {

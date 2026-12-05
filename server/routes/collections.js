@@ -160,12 +160,13 @@ router.put('/:id', auth, async (req, res) => {
       if (!Array.isArray(listings)) {
         return res.status(400).json({ message: 'Listings must be an array of listing ids' });
       }
-      const mongoose = require('mongoose');
       const ids = [];
       const seen = new Set();
       for (const raw of listings) {
         const id = String(raw);
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        // mongoose.Types.ObjectId.isValid accepts numbers and 12-character
+        // strings, which Listing.find cannot cast (CastError -> 500).
+        if (!isValidObjectId(id)) {
           return res.status(400).json({ message: 'Invalid listing id in listings array' });
         }
         // A repeated id is the same listing, not a second one: comparing

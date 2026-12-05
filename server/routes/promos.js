@@ -134,7 +134,10 @@ router.post('/', auth, async (req, res) => {
 // GET /api/promos - List seller's promo codes
 router.get('/', auth, async (req, res) => {
   try {
-    const promos = await Promo.find({ seller: req.user._id }).sort({ createdAt: -1 });
+    // A seller with years of campaigns must not receive every document in one
+    // response; honour the caller's page size up to a hard cap.
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
+    const promos = await Promo.find({ seller: req.user._id }).sort({ createdAt: -1 }).limit(limit);
     res.json(promos);
   } catch (error) {
     console.error(error);
@@ -252,6 +255,15 @@ router.post('/validate', auth, async (req, res) => {
 
     // Resolve against this cart's sellers: a code issued by another seller must
     // not apply, and legacy duplicate codes must never pick a seller by chance.
+    // Every line costs a listing lookup, so an unbounded array let one public
+    // request force an arbitrary fan-out against the database.
+    const MAX_CART_LINES = 100;
+    if (Array.isArray(items) && items.length > MAX_CART_LINES) {
+      return res.status(400).json({
+        message: `Cart has too many lines for promo validation (max ${MAX_CART_LINES})`,
+        code: 'TOO_MANY_ITEMS',
+      });
+    }
     const cartListingIds = (items && Array.isArray(items) ? items : [])
       .filter((item) => item && typeof item === 'object' && !Array.isArray(item) && isValidObjectId(item.listingId))
       .map((item) => item.listingId);
@@ -267,6 +279,14 @@ router.post('/validate', auth, async (req, res) => {
     }
     const promo = resolved.promo;
     if (!promo) return res.status(400).json({ message: 'Invalid promo code' });
+
+    // A deactivated campaign must stop discounting immediately. The `use`
+    // endpoint already refuses inactive codes; validation used to keep telling
+    // the buyer the code was valid, so a seller could only switch a campaign
+    // off by deleting it.
+    if (promo.isActive === false) {
+      return res.status(400).json({ message: 'Promo code is not active' });
+    }
 
     // Check expiration
     if (promo.expiresAt && promo.expiresAt < new Date()) {

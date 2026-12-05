@@ -13,11 +13,13 @@ router.post('/:listingId', auth, async (req, res) => {
       return res.status(400).json({ message: 'Invalid listingId' });
     }
 
-    // The listing must exist AND be publicly visible: drafts and deleted
-    // listings must not leak into a viewer's history.
+    // The listing must exist AND be publicly available: drafts, deleted and
+    // sold/unavailable listings must not leak into a viewer's history (the
+    // history grid renders exactly what the catalog serves).
     const Listing = require('../models/Listing');
-    const listing = await Listing.findById(listingId).select('_id status');
-    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
+    const listing = await Listing.findById(listingId).select('_id status sold available');
+    if (!listing || ['draft', 'deleted'].includes(listing.status)
+      || listing.sold || listing.available === false) {
       return res.status(404).json({ message: 'Listing not found' });
     }
 

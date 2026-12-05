@@ -81,10 +81,14 @@ router.post('/', auth, async (req, res) => {
 // GET /api/reports - Moderation queue (admin only: contains reporter PII)
 router.get('/', auth, adminAuth, async (req, res) => {
   try {
+    // The queue grows forever; without a bounded page size one admin request
+    // materialised (and populated) every report ever filed.
+    const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
     const reports = await Report.find()
       .populate('reporter', 'name email')
       .populate('listing', 'title')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .limit(limit);
     res.json(reports);
   } catch (error) {
     console.error(error);

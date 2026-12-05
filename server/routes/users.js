@@ -20,9 +20,12 @@ router.get('/search', async (req, res) => {
     // A soft-deleted account is anonymized (name "Deleted User") but its row
     // still exists, so an unfiltered search offered it as a followable person.
     // `deletedAt: null` also matches legacy documents without the field.
+    // A suspended account is not a person a shopper can follow or message;
+    // listing it let suspended sellers keep recruiting from search.
     const users = await User.find({
       name: { $regex: escapeRegex(q), $options: 'i' },
       deletedAt: null,
+      role: { $ne: 'suspended' },
     })
       .select('name avatar bio')
       .lean()
@@ -150,7 +153,13 @@ router.get('/:id', async (req, res) => {
     // A deleted account keeps its row (historical orders reference it) but has
     // no public profile: serving one advertised an anonymized shell as a
     // seller and exposed the account's follow graph.
-    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
+    // Suspended accounts are not public profiles: serving one advertised a
+    // seller buyers can never follow, open or buy from.
+    const user = await User.findOne({
+      _id: req.params.id,
+      deletedAt: null,
+      role: { $ne: 'suspended' },
+    })
       .select(PUBLIC_PROFILE_FIELDS)
       .populate('followers', 'name avatar')
       .populate('following', 'name avatar');
@@ -192,7 +201,11 @@ router.post('/:id/follow', auth, async (req, res) => {
 
     // Following a deleted account wrote a follower onto an anonymized row and
     // a "Deleted User" entry into the follower's following list.
-    const targetUser = await User.findOne({ _id: req.params.id, deletedAt: null });
+    const targetUser = await User.findOne({
+      _id: req.params.id,
+      deletedAt: null,
+      role: { $ne: 'suspended' },
+    });
     if (!targetUser) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -264,40 +277,42 @@ router.post('/:id/follow', auth, async (req, res) => {
 });
 
 // GET /api/users/:id/followers
-router.get('/:id/followers', async (req, res) => {
+// Follow-graph arrays are unbounded on the write side ($addToSet from likes,
+// follows, imports), so populating one dumped a seller's entire follower list
+// into a single response. Page through the id array and fetch only that page.
+const listFollowGraph = async (req, res, field) => {
   try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 200);
+
     // Deleted accounts stay in the followers array so their follow graph is
     // not silently rewritten, but they must not be rendered as people.
-    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
-      .populate({ path: 'followers', select: 'name avatar bio', match: { deletedAt: null } });
-
-    if (!user) {
+    const owner = await User.findOne({ _id: req.params.id, deletedAt: null }).select(field);
+    if (!owner) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    res.json(user.followers);
+    const ids = (owner[field] || []).slice((page - 1) * limit, page * limit);
+    if (!ids.length) return res.json([]);
+
+    const people = await User.find({
+      _id: { $in: ids },
+      deletedAt: null,
+      role: { $ne: 'suspended' },
+    }).select('name avatar bio').lean();
+
+    const byId = new Map(people.map((person) => [String(person._id), person]));
+    return res.json(ids.map((id) => byId.get(String(id))).filter(Boolean));
   } catch (error) {
     console.error(error);
-    res.status(500).json({ message: 'Server error' });
+    return res.status(500).json({ message: 'Server error' });
   }
-});
+};
+
+router.get('/:id/followers', (req, res) => listFollowGraph(req, res, 'followers'));
 
 // GET /api/users/:id/following
-router.get('/:id/following', async (req, res) => {
-  try {
-    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
-      .populate({ path: 'following', select: 'name avatar bio', match: { deletedAt: null } });
-
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    res.json(user.following);
-  } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
-  }
-});
+router.get('/:id/following', (req, res) => listFollowGraph(req, res, 'following'));
 
 // GET /api/users/:id/closet - Get user's closet listings
 router.get('/:id/closet', async (req, res) => {

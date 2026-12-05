@@ -16,8 +16,20 @@ const DEFAULT_DURATION_MS = SHOP_BOOST_DURATION_DAYS * 24 * 60 * 60 * 1000;
 // POST /api/shop-boost - Activate "boost whole shop" for the current seller.
 router.post('/', auth, async (req, res) => {
   try {
-    const { durationDays } = req.body;
-    const days = Math.max(7, Math.min(Number(durationDays) || SHOP_BOOST_DURATION_DAYS, 90));
+    // Validate the purchased period instead of silently rewriting it: `7.5` was
+    // stored verbatim (a fractional paid period) and a non-numeric value bought
+    // the default period the seller never asked for.
+    const { durationDays } = req.body || {};
+    let days = SHOP_BOOST_DURATION_DAYS;
+    if (durationDays !== undefined && durationDays !== null && durationDays !== '') {
+      const parsed = Number(durationDays);
+      if (!Number.isInteger(parsed) || parsed < 7 || parsed > 90) {
+        return res.status(400).json({
+          message: 'durationDays must be a whole number between 7 and 90',
+        });
+      }
+      days = parsed;
+    }
 
     // Renewing a live shop boost must ADD to the time already paid for.
     // Resetting endDate to now+days destroyed the unused remainder, so a

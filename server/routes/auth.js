@@ -315,7 +315,9 @@ router.post('/resend-verification', async (req, res) => {
       return res.status(400).json({ message: 'A valid email address is required' });
     }
 
-    const normalizedEmail = email.toLowerCase();
+    // PendingUser.email has no schema trim, so a padded address never
+    // matched the pending row: the caller got "resent" with no email sent.
+    const normalizedEmail = email.trim().toLowerCase();
 
     // Pending registrations live in PendingUser until the token is used.
     const pending = await PendingUser.findOne({ email: normalizedEmail });
@@ -384,6 +386,13 @@ router.post('/login', async (req, res) => {
     const user = await User.findOne({ email: email.toLowerCase() }).populate('followers', 'name avatar').populate('following', 'name avatar');
 
     if (!user) {
+      return res.status(400).json({ message: 'Invalid email or password' });
+    }
+
+    // An OAuth-only account has no bcrypt hash. bcrypt throws on an undefined
+    // hash, which surfaced as a 500 for what is just an invalid credential;
+    // the account's provider is never disclosed.
+    if (!user.password) {
       return res.status(400).json({ message: 'Invalid email or password' });
     }
 

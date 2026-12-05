@@ -5,13 +5,21 @@ const { auth } = require('../middleware/auth');
 const Inventory = require('../models/Inventory');
 const Listing = require('../models/Listing');
 const { isValidInventoryQuantity, isValidAutoReorderPatch } = require('../criticalRules');
+const { asNumber, isValidObjectId } = require('../utils/validators');
 
 // GET /api/inventory - Get all inventory items for seller
 router.get('/', auth, async (req, res) => {
   try {
+    // Clamped like every other list endpoint: without a limit the seller
+    // downloaded their whole inventory table on every page view (a shop with
+    // thousands of SKUs transferred thousands of rows per navigation).
+    const page = Math.max(1, Math.min(asNumber(req.query.page, 1) || 1, 100));
+    const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     const inventory = await Inventory.find({ seller: req.user._id })
-      .populate('listing', 'title price currency images')
-      .sort({ lastSync: -1 });
+      .limit(limit)
+      .skip((page - 1) * limit)
+      .sort({ lastSync: -1 })
+      .populate('listing', 'title price currency images');
     res.json(inventory);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch inventory' });
@@ -50,7 +58,9 @@ router.post('/sync', auth, async (req, res) => {
       return res.status(400).json({ message: 'warehouse must be a string of at most 100 characters' });
     }
     for (const item of items) {
-      if (!item || !item.listingId || !mongoose.Types.ObjectId.isValid(item.listingId)) {
+      // mongoose.Types.ObjectId.isValid also accepts numbers and 12-character
+      // strings, which Listing.find cannot cast (CastError -> 500).
+      if (!item || !item.listingId || !isValidObjectId(item.listingId)) {
         return res.status(400).json({ message: 'Each item needs a valid listingId' });
       }
       if (!isOptionalString(item.location) || !isOptionalString(item.sku)) {
@@ -127,6 +137,13 @@ router.put('/:id/auto-reorder', auth, async (req, res) => {
 
     // Hostile-input guard: quantity is a Number path ("five" threw "Cast to
     // Number failed" -> 500), enabled a Boolean path, supplier a String path.
+    // A reorder quantity is a positive whole number: -5 or 1.5 would order
+    // nonsense from the supplier.
+    if (isValidAutoReorderPatch({ enabled, quantity, supplier })
+      && quantity !== undefined
+      && (!Number.isInteger(quantity) || quantity < 0)) {
+      return res.status(400).json({ message: 'quantity must be a non-negative whole number' });
+    }
     if (!isValidAutoReorderPatch({ enabled, quantity, supplier })) {
       if (enabled !== undefined && typeof enabled !== 'boolean') {
         return res.status(400).json({ message: 'enabled must be a boolean' });

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FaChevronLeft, FaChevronRight, FaExpand, FaPlay, FaYoutube, FaInstagram, FaFacebook } from 'react-icons/fa';
 import { parseVideoUrl, getVideoPlatformLabel, getVideoPlatformColor } from '../utils/videoEmbed';
 import { defaultListingImage } from '../utils/helpers';
@@ -38,6 +38,15 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
 
   const items = getMediaItems();
 
+  // The listing detail page swaps listings without remounting this component, so
+  // an index from the previous gallery outlived a shorter one: `currentItem`
+  // became undefined, the frame went blank and the counter still claimed
+  // "3 / 2". Clamp during render and keep the state in step.
+  const safeIndex = items.length === 0 ? 0 : Math.min(currentIndex, items.length - 1);
+  useEffect(() => {
+    setCurrentIndex((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
+  }, [items.length]);
+
   const goTo = (index) => { setCurrentIndex(index); };
   const goPrev = (e) => { e?.stopPropagation(); setCurrentIndex((prev) => (prev === 0 ? items.length - 1 : prev - 1)); };
   const goNext = (e) => { e?.stopPropagation(); setCurrentIndex((prev) => (prev === items.length - 1 ? 0 : prev + 1)); };
@@ -46,7 +55,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
     setLoaded((prev) => ({ ...prev, [index]: true }));
   };
 
-  const currentItem = items[currentIndex];
+  const currentItem = items[safeIndex];
 
   if (!items || items.length === 0) {
     return (
@@ -222,21 +231,21 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
     // ---- IMAGE ----
     return (
       <>
-        {!loaded[currentIndex] && (
+        {!loaded[safeIndex] && (
           <div className="skeleton skeleton-image" style={{ position: 'absolute', inset: 0 }} />
         )}
         <img
           src={currentItem.url}
-          alt=""
+          alt={`Product image ${safeIndex + 1}`}
           className="carousel-image"
-          style={{ opacity: loaded[currentIndex] ? 1 : 0 }}
-          onLoad={() => handleImageLoad(currentIndex)}
+          style={{ opacity: loaded[safeIndex] ? 1 : 0 }}
+          onLoad={() => handleImageLoad(safeIndex)}
           onError={(e) => {
             // A broken URL must not leave the skeleton up forever (onLoad
             // never fires on 404) — swap to the placeholder and reveal it.
             e.currentTarget.onerror = null;
             e.currentTarget.src = defaultListingImage;
-            handleImageLoad(currentIndex);
+            handleImageLoad(safeIndex);
           }}
         />
       </>
@@ -263,7 +272,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
           fontWeight: 600,
           zIndex: 2,
         }}>
-          {currentIndex + 1} / {items.length}
+          {safeIndex + 1} / {items.length}
         </div>
 
         {/* Zoom Hint (images only) */}
@@ -307,7 +316,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
           {items.map((item, i) => (
             <button
               key={i}
-              className={`carousel-dot ${i === currentIndex ? 'active' : ''}`}
+              className={`carousel-dot ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
               aria-label={`Go to ${item.type === 'video' ? 'video' : 'image'} ${i + 1}`}
             />
@@ -319,10 +328,14 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
       {items.length > 1 && (
         <div className="carousel-thumbnails">
           {items.map((item, i) => (
-            <div
+            <button
               key={i}
-              className={`carousel-thumb-wrapper ${i === currentIndex ? 'active' : ''}`}
+              type="button"
+              className={`carousel-thumb-wrapper ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
+              aria-label={`Show ${item.type === 'video' ? 'video' : 'image'} ${i + 1}`}
+              aria-current={i === safeIndex ? 'true' : undefined}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
             >
               {/* Video thumbnail with play overlay */}
               {item.type === 'video' ? (
@@ -356,7 +369,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
                   onError={(e) => { e.currentTarget.onerror = null; e.currentTarget.src = defaultListingImage; }}
                 />
               )}
-            </div>
+            </button>
           ))}
         </div>
       )}

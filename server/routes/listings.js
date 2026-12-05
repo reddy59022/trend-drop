@@ -40,6 +40,14 @@ const {
 } = require('../utils/sellerReadiness');
 
 const LISTING_LIST_FIELDS = 'title price currency originalPrice images videoUrl seller category brand size condition likes sold createdAt status boost shipsFrom';
+// The edit route writes straight through findByIdAndUpdate, which runs no
+// schema validators: an out-of-enum category/condition was persisted (the item
+// then disappeared from every category page) and over-long text bypassed the
+// schema maxlengths. Same values the schema accepts.
+const LISTING_CATEGORIES = ['Women', 'Men', 'Kids', 'Electronics', 'Home', 'Beauty', 'Accessories', 'Clothing'];
+const LISTING_CONDITIONS = ['New with tags', 'New without tags', 'Good', 'Fair', 'Poor'];
+const TITLE_MAX = 150;
+const DESCRIPTION_MAX = 2000;
 const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards
@@ -319,19 +327,39 @@ router.get('/user/:userId', optionalAuth, async (req, res) => {
       filter = withCountryVisibility(filter, await visibilityCountry(req));
     }
 
-    const listings = await Listing.find(filter)
-      .populate('seller', 'name avatar')
-      .sort(sortOption)
-      .limit(limit)
-      .skip((page - 1) * limit);
-
-    const total = await Listing.countDocuments(filter);
+    // A price sort must compare what items actually cost: ordering the raw
+    // numbers put a JPY 100 item (≈ $0.67) below a $1 item. The catalog
+    // already orders by USD value; the closet does the same here.
+    const priceSorted = sort === 'price_low' || sort === 'price_high';
+    // An aggregation `$match` does NOT cast: the route param is a string, so
+    // `seller: '24-hex'` matched nothing and the closet rendered empty.
+    const aggFilter = priceSorted
+      ? { ...filter, seller: new (require('mongoose').Types.ObjectId)(String(req.params.userId)) }
+      : filter;
+    const result = priceSorted
+      ? await paginateByUsdPrice(Listing, {
+        filter: aggFilter,
+        page,
+        limit,
+        direction: sort === 'price_low' ? 1 : -1,
+        project: LISTING_AGG_PROJECT,
+      })
+      : await paginate(Listing, {
+        page,
+        limit,
+        maxLimit: 50,
+        sort: sortOption,
+        filter,
+        select: LISTING_LIST_FIELDS,
+        populate: { path: 'seller', select: USER_PUBLIC_FIELDS },
+        lean: true,
+      });
 
     res.json({
-      listings,
-      totalPages: Math.ceil(total / limit),
-      currentPage: page,
-      total,
+      listings: result.docs.map(markBoosted),
+      totalPages: result.pagination.totalPages,
+      currentPage: result.pagination.currentPage,
+      total: result.pagination.total,
     });
   } catch (error) {
     console.error(error);
@@ -904,6 +932,19 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       if (arBuildEdit.autoRespond) {
         updateData.autoRespond = arBuildEdit.autoRespond;
       }
+    }
+
+    if (category !== undefined && !LISTING_CATEGORIES.includes(String(category))) {
+      return res.status(400).json({ message: 'Unsupported category' });
+    }
+    if (condition !== undefined && !LISTING_CONDITIONS.includes(String(condition))) {
+      return res.status(400).json({ message: 'Unsupported condition' });
+    }
+    if (typeof title === 'string' && title.length > TITLE_MAX) {
+      return res.status(400).json({ message: `Title must be at most ${TITLE_MAX} characters` });
+    }
+    if (typeof description === 'string' && description.length > DESCRIPTION_MAX) {
+      return res.status(400).json({ message: `Description must be at most ${DESCRIPTION_MAX} characters` });
     }
 
     const oldPrice = listing.price;

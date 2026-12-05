@@ -5,6 +5,9 @@ const Listing = require('../models/Listing');
 const { auth } = require('../middleware/auth');
 const { escapeRegex } = require('../utils/validators');
 const { visibilityCountry, withCountryVisibility } = require('../utils/listingVisibility');
+const { priceRangeClauses } = require('../utils/priceFilter');
+const { currencies, countryCurrencyMap } = require('../config/currencies');
+const { paginate } = require('../utils/pagination');
 
 const NOTIFY_FREQUENCIES = ['instant', 'daily', 'weekly', 'never'];
 
@@ -121,15 +124,28 @@ router.get('/:id/results', auth, async (req, res) => {
     // filters on status) and must never leak through a saved search either.
     const query = { available: true, sold: false, quantity: { $gt: 0 }, status: 'active' };
     const filters = savedSearch.filters || {};
+    const country = await visibilityCountry(req);
 
     if (filters.category) query.category = filters.category;
     if (filters.brand) query.brand = { $regex: escapeRegex(filters.brand), $options: 'i' };
     if (filters.size) query.size = filters.size;
     if (filters.condition) query.condition = filters.condition;
-    if (filters.minPrice || filters.maxPrice) {
-      query.price = {};
-      if (filters.minPrice) query.price.$gte = Number(filters.minPrice);
-      if (filters.maxPrice) query.price.$lte = Number(filters.maxPrice);
+    // A price filter is typed in the shopper's display currency while each
+    // listing stores its seller's currency; comparing the raw numbers mixed
+    // currencies exactly as the old catalog did. Use the catalog's per-currency
+    // USD clauses instead.
+    if (filters.minPrice != null || filters.maxPrice != null) {
+      const viewerCurrency = currencies[String(req.user?.currency || '').toUpperCase()]
+        ? String(req.user.currency).toUpperCase()
+        : (countryCurrencyMap[country] || 'USD');
+      const priceClauses = priceRangeClauses({
+        minPrice: filters.minPrice,
+        maxPrice: filters.maxPrice,
+        currency: viewerCurrency,
+      });
+      if (priceClauses.length) {
+        query.$and = [...(query.$and || []), { $or: priceClauses }];
+      }
     }
     if (savedSearch.query) {
       const safe = escapeRegex(savedSearch.query);
@@ -147,18 +163,25 @@ router.get('/:id/results', auth, async (req, res) => {
     // likesCount (what the catalog and closet sort on).
     else if (filters.sort === 'popular') sortOption = { likesCount: -1 };
 
-    // Saved-search results obey the same domestic-only scope as live search.
-    const listings = await Listing.find(withCountryVisibility(query, await visibilityCountry(req)))
-      .populate('seller', 'name avatar')
-      .sort(sortOption)
-      .limit(50)
-      .lean();
+    // The route hard-limited to 50 rows and reported `total: listings.length`,
+    // so a search with more matches advertised 50 and the rest were
+    // unreachable. Return real pagination like every other list endpoint.
+    const result = await paginate(Listing, {
+      page: Number(req.query.page) || 1,
+      limit: Number(req.query.limit) || 20,
+      maxLimit: 50,
+      sort: sortOption,
+      filter: withCountryVisibility(query, country),
+      select: 'title price currency images category brand size condition likesCount sold available quantity shipsFrom createdAt',
+      populate: { path: 'seller', select: 'name avatar' },
+      lean: true,
+    });
 
     // Update last checked
     savedSearch.lastChecked = new Date();
     await savedSearch.save();
 
-    res.json({ listings, total: listings.length, savedSearch });
+    res.json({ listings: result.docs, ...result.pagination, savedSearch });
   } catch (error) {
     console.error('Get saved search results error:', error);
     res.status(500).json({ message: 'Server error' });

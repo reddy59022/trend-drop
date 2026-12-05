@@ -12,9 +12,18 @@ const ProtectedRoute = ({ children, requiredRole }) => {
   const location = useLocation();
 
   if (loading) {
+    // An empty spinner is silence for a screen-reader user while the session
+    // resolves. Announce the busy state; the visually hidden text names it.
     return (
-      <div className="page-container" style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}>
-        <div className="spinner"></div>
+      <div
+        className="page-container"
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        style={{ display: 'flex', justifyContent: 'center', padding: '60px 0' }}
+      >
+        <div className="spinner" aria-hidden="true"></div>
+        <span className="sr-only">Loading your account…</span>
       </div>
     );
   }
