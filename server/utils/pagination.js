@@ -1,6 +1,8 @@
 // Robust Pagination Utility for million-user scale
 // Supports cursor-based and offset-based pagination
 
+const { isValidObjectId } = require('./validators');
+
 const paginate = async (Model, {
   page = 1,
   limit = 20,
@@ -33,6 +35,28 @@ const paginate = async (Model, {
     const [sortField, sortDirection] = sortEntries[0] || ['_id', -1];
     const direction = Number(sortDirection) < 0 ? -1 : 1;
     const comparison = direction < 0 ? '$lt' : '$gt';
+
+    // A malformed cursor (`?cursor=abc`) is compared against the ObjectId
+    // `_id` path below, which made Mongoose throw a CastError and the request
+    // answer 500. A client typo is an empty window, not a server fault.
+    if (!isValidObjectId(cursor)) {
+      const emptyTotal = await Model.countDocuments(filter);
+      return {
+        docs: [],
+        pagination: {
+          total: emptyTotal,
+          totalPages: Math.ceil(emptyTotal / safeLimit),
+          currentPage: 1,
+          limit: safeLimit,
+          hasMore: false,
+          hasNextPage: false,
+          hasPrevPage: false,
+          nextPage: null,
+          prevPage: null,
+        },
+        nextCursor: null,
+      };
+    }
 
     let cursorDoc = null;
     try {

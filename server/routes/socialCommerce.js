@@ -34,7 +34,7 @@ router.get('/available', async (req, res) => {
 // POST /api/social-commerce/connect - Connect a social commerce account
 router.post('/connect', auth, async (req, res) => {
   try {
-    const { platform, accountId, accessToken } = req.body;
+    const { platform, accountId, accessToken, refreshToken } = req.body;
     
     if (!platform || !accountId) {
       return res.status(400).json({ message: 'Platform and accountId are required' });
@@ -43,6 +43,18 @@ router.post('/connect', auth, async (req, res) => {
     const validPlatforms = ['instagram', 'tiktok', 'pinterest', 'snapchat', 'facebook'];
     if (!validPlatforms.includes(platform)) {
       return res.status(400).json({ message: 'Invalid platform' });
+    }
+
+    // Credentials are String paths: a wrong-typed value threw a CastError (500)
+    // and an oversized one was stored verbatim, so bound and type both fields.
+    if (typeof accountId !== 'string' || !accountId.trim() || accountId.length > 200) {
+      return res.status(400).json({ message: 'accountId must be a string of at most 200 characters' });
+    }
+    for (const [field, value] of [['accessToken', accessToken], ['refreshToken', refreshToken]]) {
+      if (value === undefined || value === null) continue;
+      if (typeof value !== 'string' || value.length > 4000) {
+        return res.status(400).json({ message: `${field} must be a string of at most 4000 characters` });
+      }
     }
     
     const connection = await SocialCommerce.findOneAndUpdate(

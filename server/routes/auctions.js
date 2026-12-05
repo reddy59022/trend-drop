@@ -46,6 +46,18 @@ const sanitizeAuction = (auction) => {
   delete obj.__v;
   return obj;
 };
+// A scheduled auction is stored as `scheduled` at creation and nothing flips it
+// when its start time arrives, so the bid routes (which only accept `active`)
+// refused every bid on a lot that had already started. Opening it here keeps
+// the stored status honest for every reader, not just this request.
+const openScheduledAuctionIfStarted = async (auction) => {
+  if (auction && auction.status === 'scheduled' && new Date(auction.startTime) <= new Date()) {
+    auction.status = 'active';
+    await auction.save();
+  }
+  return auction;
+};
+
 const Order = require('../models/Order');
 const {
   authorizePaymentIntent,
@@ -517,6 +529,7 @@ router.post('/:id/bid-intent', auth, async (req, res) => {
 
     const auction = await Auction.findById(req.params.id).populate('listing').populate('seller');
     if (!auction) return res.status(404).json({ message: 'Auction not found' });
+    await openScheduledAuctionIfStarted(auction);
     if (String(auction.seller._id || auction.seller) === String(req.user._id)) {
       return res.status(403).json({ message: 'Sellers cannot bid on their own auctions' });
     }
@@ -672,6 +685,9 @@ router.post('/:id/bids', auth, async (req, res) => {
     if (!auction) {
       return res.status(404).json({ message: 'Auction not found' });
     }
+    // A lot whose start time has passed is open, even if the stored status was
+    // still `scheduled` (nothing flips it on a timer).
+    await openScheduledAuctionIfStarted(auction);
 
     if (String(auction.seller) === String(req.user._id)) {
       return res.status(403).json({ message: 'Sellers cannot bid on their own auctions' });

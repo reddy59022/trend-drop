@@ -16,4 +16,12 @@ const crossBorderSchema = new mongoose.Schema({
   timestamps: true,
 });
 
+// A seller has at most one active cross-border profile. The read-or-create path
+// is an upsert, and without this index two concurrent reads could both insert,
+// leaving duplicate carrier multipliers and two destinations in use.
+crossBorderSchema.index(
+  { seller: 1 },
+  { unique: true, partialFilterExpression: { isActive: true }, name: 'uniq_active_crossborder_per_seller' },
+);
+
 module.exports = mongoose.model('CrossBorder', crossBorderSchema);

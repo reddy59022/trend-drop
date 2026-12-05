@@ -3,9 +3,19 @@ const router = express.Router();
 const Message = require('../models/Message');
 const Offer = require('../models/Offer');
 const Listing = require('../models/Listing');
+const User = require('../models/User');
 const { auth } = require('../middleware/auth');
 const pushService = require('../services/pushService');
-const { isValidObjectId } = require('../utils/validators');
+const { asNumber, isValidObjectId } = require('../utils/validators');
+
+// Message bodies are trimmed before they are stored: "   " used to pass the
+// `!text` check, so a thread could gain a blank bubble (and the recipient a
+// push with an empty body).
+const MAX_MESSAGE_LENGTH = 5000;
+// The conversation list ships recent context only; a busy seller with years of
+// history otherwise downloads every message of every thread on each render.
+const MESSAGES_PER_THREAD = 50;
+const CONVERSATIONS_PAGE = 100;
 
 // POST /api/messages - Start a conversation about a listing
 router.post('/', auth, async (req, res) => {
@@ -13,8 +23,15 @@ router.post('/', auth, async (req, res) => {
     const { listingId, sellerId, recipientId, text } = req.body;
     const targetUserId = sellerId || recipientId;
     if (!text) return res.status(400).json({ message: 'Message text is required' });
-    if (typeof text !== 'string' || text.length > 5000) {
-      return res.status(400).json({ message: 'Message text must be at most 5000 characters' });
+    if (typeof text !== 'string') {
+      return res.status(400).json({ message: 'Message text must be a string' });
+    }
+    const trimmedText = text.trim();
+    if (!trimmedText) {
+      return res.status(400).json({ message: 'Message text is required' });
+    }
+    if (trimmedText.length > MAX_MESSAGE_LENGTH) {
+      return res.status(400).json({ message: `Message text must be at most ${MAX_MESSAGE_LENGTH} characters` });
     }
     if (!targetUserId) return res.status(400).json({ message: 'Recipient is required' });
     if (req.user._id.toString() === targetUserId) {
@@ -29,9 +46,19 @@ router.post('/', auth, async (req, res) => {
     if (!listingId || !isValidObjectId(listingId)) {
       return res.status(400).json({ message: 'Valid listingId is required' });
     }
-    const listing = await Listing.findById(listingId).select('seller');
-    if (!listing) {
+    const listing = await Listing.findById(listingId).select('seller status');
+    // A hidden listing cannot be messaged about either: every catalog read,
+    // comment and price-history write refuses drafts/deleted items, and a
+    // thread on one leaked its existence to the other party.
+    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
+    }
+    // The recipient must be a real account: a seller could otherwise open a
+    // thread with any ObjectId, leaving a dangling participant that no one can
+    // ever read or answer.
+    const recipient = await User.findById(targetUserId).select('_id');
+    if (!recipient) {
+      return res.status(404).json({ message: 'Recipient not found' });
     }
     const listingSellerId = listing.seller.toString();
     const senderId = req.user._id.toString();
@@ -69,7 +96,7 @@ router.post('/', auth, async (req, res) => {
     if (conversation) {
       conversation = await Message.findOneAndUpdate(
         { _id: conversation._id },
-        { $push: { messages: { sender: req.user._id, text } } },
+        { $push: { messages: { sender: req.user._id, text: trimmedText } } },
         { new: true },
       );
     } else if (!created) {
@@ -78,7 +105,7 @@ router.post('/', auth, async (req, res) => {
           participants: [req.user._id, targetUserId],
           listing: listingId,
           threadKey,
-          messages: [{ sender: req.user._id, text }],
+          messages: [{ sender: req.user._id, text: trimmedText }],
         });
         created = true;
       } catch (error) {
@@ -86,7 +113,7 @@ router.post('/', auth, async (req, res) => {
         // Another request won the insert; join its thread instead.
         conversation = await Message.findOneAndUpdate(
           { threadKey },
-          { $push: { messages: { sender: req.user._id, text } } },
+          { $push: { messages: { sender: req.user._id, text: trimmedText } } },
           { new: true },
         );
       }
@@ -105,7 +132,7 @@ router.post('/', auth, async (req, res) => {
     await pushService.sendToUser(targetUserId, {
       category: 'messages',
       title: `New message from ${req.user.name}`,
-      body: text,
+      body: trimmedText,
       data: { type: 'message', conversationId: conversation._id.toString(), listingId: listingId.toString() },
     });
 
@@ -121,11 +148,14 @@ router.post('/', auth, async (req, res) => {
 // GET /api/messages/conversations - Get all user conversations grouped by person
 router.get('/conversations', auth, async (req, res) => {
   try {
+    // Bounded like every other list endpoint: the most recent threads only.
+    const limit = Math.max(1, Math.min(asNumber(req.query.limit, CONVERSATIONS_PAGE) || CONVERSATIONS_PAGE, 200));
     const conversations = await Message.find({ participants: req.user._id })
       .populate('participants', 'name avatar')
       .populate('listing', 'title images price currency')
       .populate('messages.sender', 'name avatar')
-      .sort({ updatedAt: -1 });
+      .sort({ updatedAt: -1 })
+      .limit(limit);
 
     // Group conversations by the other user (not by listing)
     const groupedByUser = {};
@@ -179,13 +209,25 @@ router.get('/conversations', auth, async (req, res) => {
 
     // Convert to array and sort by most recent activity
     const result = Object.values(groupedByUser)
-      .map(g => ({
-        ...g,
-        // UI helpers: how many items are discussed in this thread and total
-        // message count, so the list can show "Re: X +1 more item".
-        listingCount: g.listings.length,
-        messageCount: g.conversations.reduce((sum, c) => sum + c.messages.length, 0),
-      }))
+      .map(g => {
+        // Count before trimming, so the UI still reports the true totals.
+        const messageCount = g.conversations.reduce((sum, c) => sum + c.messages.length, 0);
+        const conversations = g.conversations.map((c) => {
+          if (c.messages.length <= MESSAGES_PER_THREAD) return c;
+          const plain = c.toObject();
+          plain.messagesTotal = plain.messages.length;
+          plain.messages = plain.messages.slice(-MESSAGES_PER_THREAD);
+          return plain;
+        });
+        return {
+          ...g,
+          conversations,
+          // UI helpers: how many items are discussed in this thread and total
+          // message count, so the list can show "Re: X +1 more item".
+          listingCount: g.listings.length,
+          messageCount,
+        };
+      })
       .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
 
     res.json(result);
@@ -260,8 +302,12 @@ router.get('/conversation/:userId', auth, async (req, res) => {
       }
     }
 
-    // Sort messages chronologically
+    // Sort messages chronologically, then keep the most recent page: a long
+    // thread used to serialise every message it had ever held.
     allMessages.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    const messageLimit = Math.max(1, Math.min(asNumber(req.query.limit, 500) || 500, 1000));
+    const totalMessages = allMessages.length;
+    const pageMessages = allMessages.slice(-messageLimit);
 
     // Mark all messages as read
     for (const conv of conversations) {
@@ -278,7 +324,8 @@ router.get('/conversation/:userId', auth, async (req, res) => {
     res.json({
       _id: conversations[conversations.length - 1]._id,
       otherUser,
-      messages: allMessages,
+      messages: pageMessages,
+      totalMessages,
       listings: allListings,
       offers: offers,
       conversationIds: conversations.map(c => c._id)
@@ -352,12 +399,18 @@ router.put('/read/:conversationId', auth, async (req, res) => {
 });
 
 // POST /api/messages/:conversationId - Send reply
-const MAX_MESSAGE_LENGTH = 5000;
 router.post('/:conversationId', auth, async (req, res) => {
   try {
     const { text } = req.body;
     if (!text) return res.status(400).json({ message: 'Message text is required' });
-    if (typeof text !== 'string' || text.length > MAX_MESSAGE_LENGTH) {
+    if (typeof text !== 'string') {
+      return res.status(400).json({ message: 'Message text must be a string' });
+    }
+    const replyText = text.trim();
+    if (!replyText) {
+      return res.status(400).json({ message: 'Message text is required' });
+    }
+    if (replyText.length > MAX_MESSAGE_LENGTH) {
       return res.status(400).json({ message: `Message text must be at most ${MAX_MESSAGE_LENGTH} characters` });
     }
     const conversation = await Message.findById(req.params.conversationId);
@@ -366,7 +419,7 @@ router.post('/:conversationId', auth, async (req, res) => {
     if (!conversation.participants.some((p) => p.toString() === req.user._id.toString())) {
       return res.status(403).json({ message: 'Not a participant in this conversation' });
     }
-    conversation.messages.push({ sender: req.user._id, text });
+    conversation.messages.push({ sender: req.user._id, text: replyText });
     await conversation.save();
     await conversation.populate('messages.sender', 'name avatar');
 
@@ -378,7 +431,7 @@ router.post('/:conversationId', auth, async (req, res) => {
       await pushService.sendToUser(recipientId, {
         category: 'messages',
         title: `New message from ${req.user.name}`,
-        body: text,
+        body: replyText,
         data: {
           type: 'message',
           conversationId: conversation._id.toString(),

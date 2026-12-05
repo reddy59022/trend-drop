@@ -152,7 +152,13 @@ function getCountryFromHeaders(req) {
 
 function getCountryFromHostRegion(req) {
   const headers = (req && req.headers) || {};
-  const candidates = [headers['x-render-region'], headers['x-render-service-region'], process.env.RENDER_REGION, process.env.RENDER_SERVICE_REGION];
+  // Platform-region headers are only trustworthy when they came from the edge
+  // in front of the app; a direct caller can send them itself and pick its own
+  // country. The environment variables are server-side and always trusted.
+  const trustedHeaders = arrivedViaProxy(req)
+    ? [headers['x-render-region'], headers['x-render-service-region']]
+    : [];
+  const candidates = [...trustedHeaders, process.env.RENDER_REGION, process.env.RENDER_SERVICE_REGION];
   for (const c of candidates) {
     if (!c || typeof c !== 'string') continue;
     const key = c.trim().toLowerCase();
@@ -255,12 +261,11 @@ function detectCountry(req, opts = {}) {
     const ip = getRequestIp(req);
     const fromHeaders = getCountryFromHeaders(req);
     if (fromHeaders) {
-      // Cache only against a REAL public client IP. When the socket peer is the
-      // proxy itself (loopback/private) the IP is shared by every caller behind
-      // it, so caching header evidence under it would hand one visitor's
-      // country to all the others — and, in tests, leak a header country into
-      // later header-less requests.
-      if (ip && isPublicIp(ip)) cacheIp(ip, fromHeaders.country);
+      // Never cache header evidence against the client IP. The header already
+      // arrives on every request, and attributing it to the IP poisons that
+      // IP's cache for the whole TTL: a visitor whose edge header said DE kept
+      // resolving to DE afterwards without the header (their real IP is in a
+      // different country), and the next direct lookup for that IP was wrong.
       return withHintAudit(req, { country: fromHeaders.country, source: fromHeaders.source, ip: ip || null }, opts);
     }
     const cached = ip ? getCachedIp(ip) : undefined;

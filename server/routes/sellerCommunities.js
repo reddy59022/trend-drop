@@ -115,6 +115,15 @@ router.post('/:id/challenges', auth, async (req, res) => {
     if (title === undefined || title === null || typeof title !== 'string' || !title.trim()) {
       return res.status(400).json({ message: 'Challenge title is required' });
     }
+    // Bounded like every other user-supplied text field: the schema has no
+    // maxlength here, so a client could store an arbitrarily large title.
+    if (title.trim().length > 120) {
+      return res.status(400).json({ message: 'Challenge title must be at most 120 characters' });
+    }
+    if (description !== undefined && description !== null
+      && (typeof description !== 'string' || description.length > 500)) {
+      return res.status(400).json({ message: 'Challenge description must be a string of at most 500 characters' });
+    }
 
     let normalizedEndDate = endDate;
     if (endDate !== undefined && endDate !== null) {

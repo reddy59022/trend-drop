@@ -21,11 +21,13 @@
  *   - all amounts are 2-decimal rounded before being applied.
  */
 const User = require('../models/User');
+const { roundToCurrency } = require('./money');
 
-const round2 = (v) => {
-  const n = typeof v === 'number' && isFinite(v) ? v : 0;
-  return Math.round((n + Number.EPSILON) * 100) / 100;
-};
+// `(n + Number.EPSILON) * 100` only fixes representation error for POSITIVE
+// amounts: adding epsilon to a negative moves it toward zero, so round2(-1.005)
+// lost a cent (-1) while utils/money.roundToCurrency returned -1.01. Every
+// money path now rounds through the one helper that handles sign correctly.
+const round2 = (v) => roundToCurrency(typeof v === 'number' && isFinite(v) ? v : 0, 'USD');
 
 /**
  * Release seller earnings: pending -= earnings (floor 0),

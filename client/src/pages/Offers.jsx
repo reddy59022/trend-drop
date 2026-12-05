@@ -16,6 +16,12 @@ const Offers = () => {
   const [receivedOffers, setReceivedOffers] = useState([]);
   const [sentOffers, setSentOffers] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load rendered "No offers received", which looks like an empty
+  // inbox rather than an error.
+  const [error, setError] = useState(false);
+  // Per-offer in-flight guard: Accept/Decline move money, and a double click
+  // used to send two PATCHes for the same offer.
+  const [pendingOfferId, setPendingOfferId] = useState(null);
 
   // Offers expire on a wall clock, not on a page reload. Re-evaluate expiry
   // while the page stays open so a lapsed offer never keeps its action buttons.
@@ -48,7 +54,7 @@ const Offers = () => {
       // Listen for offer updates
       socket.on('notification:new', (notification) => {
         if (notification.type === 'offer') {
-          fetchOffers();
+          fetchOffers({ silent: true });
           toast.info(`New offer update: ${notification.message}`);
         }
       });
@@ -59,45 +65,48 @@ const Offers = () => {
     }
   }, [user]); // eslint-disable-line
 
-  const fetchOffers = async () => {
+  const fetchOffers = async ({ silent } = {}) => {
+    if (!silent) setLoading(true);
+    setError(false);
     try {
       const [received, sent] = await Promise.all([api.get('/offers/received'), api.get('/offers/sent')]);
       setReceivedOffers(received.data);
       setSentOffers(sent.data);
-    } catch (error) { console.error(error);
-    toast.error('Could not load offers'); }
+    } catch (err) {
+      console.error(err);
+      toast.error('Could not load offers');
+      setError(true);
+    }
     setLoading(false);
   };
 
-  const handleAccept = async (offerId) => { 
-    try { 
-      await api.patch(`/offers/${offerId}/accept`); 
-      toast.success('Offer accepted!'); 
-      fetchOffers(); 
-    } catch (error) { 
-      toast.error(error.response?.data?.message || 'Failed to accept'); 
-    } 
+  const runOfferAction = async (offerId, payload, successMessage, failureMessage) => {
+    // One action per offer at a time: Accept moves money, and a double click
+    // used to send the same PATCH twice.
+    if (pendingOfferId) return;
+    setPendingOfferId(offerId);
+    try {
+      await api.patch(payload);
+      toast.success(successMessage);
+      fetchOffers({ silent: true });
+    } catch (error) {
+      toast.error(error.response?.data?.message || failureMessage);
+    } finally {
+      setPendingOfferId(null);
+    }
   };
+
+  const handleAccept = (offerId) => runOfferAction(
+    offerId, `/offers/${offerId}/accept`, 'Offer accepted!', 'Failed to accept',
+  );
   
-  const handleSellerAcceptBuyerCounter = async (offerId) => { 
-    try { 
-      await api.patch(`/offers/${offerId}/seller-accept-buyer-counter`); 
-      toast.success('Counter accepted!'); 
-      fetchOffers(); 
-    } catch (error) { 
-      toast.error(error.response?.data?.message || 'Failed to accept counter'); 
-    } 
-  };
+  const handleSellerAcceptBuyerCounter = (offerId) => runOfferAction(
+    offerId, `/offers/${offerId}/seller-accept-buyer-counter`, 'Counter accepted!', 'Failed to accept counter',
+  );
   
-  const handleDecline = async (offerId) => { 
-    try { 
-      await api.patch(`/offers/${offerId}/decline`); 
-      toast.success('Offer declined'); 
-      fetchOffers(); 
-    } catch (error) { 
-      toast.error(error.response?.data?.message || 'Failed'); 
-    } 
-  };
+  const handleDecline = (offerId) => runOfferAction(
+    offerId, `/offers/${offerId}/decline`, 'Offer declined', 'Failed',
+  );
 
   // Open counter-offer modal for seller
   const handleSellerCounter = (offer) => {
@@ -312,6 +321,14 @@ const Offers = () => {
     <div className="page-container">
       <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><FaExchangeAlt /> Offers</h1>
 
+      {error && (
+        <div className="empty-state" role="alert" style={{ marginBottom: 'var(--td-space-lg)' }}>
+          <h2>Could not load offers</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchOffers()}>Try again</button>
+        </div>
+      )}
+
       <div className="tabs" style={{ marginBottom: 'var(--td-space-lg)' }}>
         <button className={`tab ${activeTab === 'received' ? 'active' : ''}`} onClick={() => setActiveTab('received')}>
           Received ({receivedOffers.length})
@@ -322,7 +339,7 @@ const Offers = () => {
       </div>
 
       <div className="offers-list">
-        {activeTab === 'received' ? (
+        {error ? null : activeTab === 'received' ? (
           receivedOffers.length === 0 ? (
             <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
               <div className="empty-state-icon"><FaInbox aria-hidden="true" /></div>

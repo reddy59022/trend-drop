@@ -12,6 +12,8 @@ const Notifications = () => {
   const confirmDialog = useConfirm();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  // One request at a time: a double click used to fire two PUTs.
+  const [markingAll, setMarkingAll] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -29,6 +31,8 @@ const Notifications = () => {
   };
 
   const markAllRead = async () => {
+    if (markingAll) return;
+    setMarkingAll(true);
     try {
       await api.put('/notifications/read');
       // Functional update: the render-scope array is stale the moment a delete
@@ -36,6 +40,7 @@ const Notifications = () => {
       setNotifications(prev => prev.map(n => ({ ...n, read: true })));
       toast.success('All notifications marked as read');
     } catch (error) { toast.error('Failed to mark as read'); }
+    finally { setMarkingAll(false); }
   };
 
   // DELETE /notifications/:id existed on the server but no screen offered it.
@@ -143,7 +148,9 @@ const Notifications = () => {
           {unreadCount > 0 && <span className="badge badge-primary">{unreadCount}</span>}
         </h1>
         {unreadCount > 0 && (
-          <button className="btn btn-sm btn-outline" onClick={markAllRead}><FaCheck size={12} /> Mark All Read</button>
+          <button className="btn btn-sm btn-outline" onClick={markAllRead} disabled={markingAll}>
+            <FaCheck size={12} /> {markingAll ? 'Marking…' : 'Mark All Read'}
+          </button>
         )}
       </div>
 

@@ -131,6 +131,17 @@ router.post('/:id/items', auth, async (req, res) => {
       return res.status(403).json({ message: 'You can only add your own listings' });
     }
     
+    // The same listing framed twice is a duplicate, not a second placement.
+    if ((showroom.items || []).some((item) => String(item.listing) === String(listingId))) {
+      const existing = await ARShowroom.findById(id).populate('items.listing', 'title images price');
+      return res.json(existing);
+    }
+    // Bounded like every other owned collection: an unbounded item array grows
+    // the document (and every public showroom payload) without limit.
+    if ((showroom.items || []).length >= 50) {
+      return res.status(400).json({ message: 'A showroom can hold at most 50 items.' });
+    }
+
     showroom.items.push({
       listing: listingId,
       position: position || { x: 0, y: 0, z: 0, rotation: 0 },
@@ -159,10 +170,12 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Showroom not found' });
     }
     
-    Object.keys(updates).forEach(key => {
-      if (key !== 'seller' && key !== 'items') {
-        showroom[key] = updates[key];
-      }
+    // Allow-list, not deny-list: copying every remaining key let the owner
+    // write viewCount/likeCount (the public ranking) and anything else the
+    // schema happened to expose.
+    const EDITABLE_FIELDS = ['name', 'description', 'roomType', 'dimensions', 'floorPlanImage', 'thumbnail', 'isPublic', 'tags'];
+    EDITABLE_FIELDS.forEach((key) => {
+      if (updates[key] !== undefined) showroom[key] = updates[key];
     });
     
     await showroom.save();
@@ -192,15 +205,23 @@ router.delete('/:id', auth, async (req, res) => {
 // POST /api/ar-showrooms/:id/like - Like a showroom
 router.post('/:id/like', auth, async (req, res) => {
   try {
-    const showroom = await ARShowroom.findById(req.params.id);
+    // Atomic one-like-per-account: the filter only matches when this user has
+    // not liked before, so repeats (double click, retry, script) are idempotent
+    // and cannot inflate the ranking signal.
+    const liked = await ARShowroom.findOneAndUpdate(
+      { _id: req.params.id, likedBy: { $ne: req.user._id } },
+      { $addToSet: { likedBy: req.user._id }, $inc: { likeCount: 1 } },
+      { new: true },
+    ).select('likeCount');
+    if (liked) {
+      return res.json({ likeCount: liked.likeCount });
+    }
+
+    const showroom = await ARShowroom.findById(req.params.id).select('likeCount');
     if (!showroom) {
       return res.status(404).json({ message: 'Showroom not found' });
     }
-    
-    showroom.likeCount += 1;
-    await showroom.save();
-    
-    res.json({ likeCount: showroom.likeCount });
+    return res.json({ likeCount: showroom.likeCount });
   } catch (error) {
     res.status(500).json({ message: 'Failed to like showroom' });
   }

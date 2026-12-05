@@ -123,6 +123,17 @@ router.post('/flag', auth, async (req, res) => {
     if (!transactionId || !isValidObjectId(transactionId)) {
       return res.status(400).json({ message: 'transactionId is required' });
     }
+
+    // The flag is stored on the transaction document, so unvalidated input
+    // bloat the ledger: a reason object was coerced to "[object Object]" and a
+    // multi-kilobyte note was persisted verbatim. Both are admin-facing free
+    // text with a fixed budget.
+    if (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.trim().length > 200)) {
+      return res.status(400).json({ message: 'reason must be a string of at most 200 characters' });
+    }
+    if (notes !== undefined && notes !== null && (typeof notes !== 'string' || notes.trim().length > 2000)) {
+      return res.status(400).json({ message: 'notes must be a string of at most 2000 characters' });
+    }
     
     const transaction = await Transaction.findById(transactionId);
     if (!transaction) {
@@ -140,8 +151,8 @@ router.post('/flag', auth, async (req, res) => {
     
     transaction.fraudFlag = {
       flagged: true,
-      reason: reason || 'manual_review',
-      notes,
+      reason: (typeof reason === 'string' && reason.trim()) || 'manual_review',
+      notes: typeof notes === 'string' ? notes.trim() : undefined,
       flaggedAt: new Date(),
       flaggedBy: req.user._id,
     };

@@ -38,6 +38,37 @@ const dateFilter = (startDate, endDate) => {
   return { createdAt: { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) } };
 };
 
+// A webhook target is fetched by the platform's own egress. Accepting a
+// loopback/private/link-local address turns registration into an SSRF probe of
+// the deployment's internal network (cloud metadata, admin sidecars), so those
+// destinations are refused at registration time.
+// A legitimately registered webhook names each supported event once, so the
+// submitted array can never need more entries than that; a long array is either
+// a client bug or an attempt to make the platform validate work for free.
+const MAX_WEBHOOK_EVENT_ENTRIES = 25;
+const isInternalHost = (hostname) => {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return true;
+  }
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = v4.slice(1).map(Number);
+    return a === 0 || a === 10 || a === 127
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127)
+      || a >= 224;
+  }
+  if (host.includes(':')) {
+    return host === '::' || host === '::1' || host.startsWith('::ffff:')
+      || /^f[cd]/.test(host) || /^fe80/.test(host);
+  }
+  return false;
+};
+
 // GET /api/enterprise/listings - Bulk list the authenticated user's listings.
 router.get('/listings', auth, apiLimiter, async (req, res) => {
   try {
@@ -97,8 +128,14 @@ router.post('/webhook', auth, async (req, res) => {
     if (parsedUrl.protocol !== 'https:') {
       return res.status(400).json({ message: 'Webhook URL must use HTTPS' });
     }
+    if (isInternalHost(parsedUrl.hostname)) {
+      return res.status(400).json({ message: 'Webhook URL must be a public host' });
+    }
     if (!Array.isArray(events) || events.length === 0 || events.some((event) => !EVENT_TYPES.includes(event))) {
       return res.status(400).json({ message: 'Webhook events are invalid' });
+    }
+    if (events.length > MAX_WEBHOOK_EVENT_ENTRIES) {
+      return res.status(400).json({ message: `At most ${MAX_WEBHOOK_EVENT_ENTRIES} webhook event entries are supported` });
     }
 
     const webhook = await EnterpriseWebhook.findOneAndUpdate(

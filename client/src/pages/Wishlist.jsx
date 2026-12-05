@@ -12,6 +12,9 @@ const Wishlist = () => {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load used to fall through to the empty state, so a network error
+  // looked like "you have saved nothing" — and there was no way to retry.
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
@@ -19,11 +22,15 @@ const Wishlist = () => {
   }, [user, navigate]); // eslint-disable-line
 
   const fetchWishlist = async () => {
+    setError(false);
     try {
       const res = await getWishlist();
       setItems(Array.isArray(res.data) ? res.data : []);
-    } catch (error) { console.error(error);
-    toast.error('Could not load your wishlist'); }
+    } catch (err) {
+      console.error(err);
+      toast.error('Could not load your wishlist');
+      setError(true);
+    }
     finally { setLoading(false); }
   };
 
@@ -44,6 +51,19 @@ const Wishlist = () => {
         {[...Array(6)].map((_, i) => (
           <div key={i} className="skeleton skeleton-card"><div className="skeleton skeleton-image" /><div style={{ padding: 16 }}><div className="skeleton skeleton-text-lg" /><div className="skeleton skeleton-text" style={{ width: '40%' }} /></div></div>
         ))}
+      </div>
+    </div>
+  );
+
+  if (error) return (
+    <div className="page-container">
+      <h1 className="page-title"><FaHeart /> Wishlist</h1>
+      <div className="empty-state" role="alert">
+        <h2>Could not load your wishlist</h2>
+        <p>Check your connection and try again.</p>
+        <button type="button" className="btn btn-primary" onClick={() => { setLoading(true); fetchWishlist(); }}>
+          Try again
+        </button>
       </div>
     </div>
   );

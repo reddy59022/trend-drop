@@ -12,6 +12,9 @@ const Search = () => {
   const navigate = useNavigate();
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed search used to render "No items found", which reads as a real
+  // result set (and hides an outage behind an empty page).
+  const [error, setError] = useState(false);
   const [pagination, setPagination] = useState(null);
   // The URL owns the page. A shared or bookmarked /search?page=2 has to show
   // page two, and paging has to leave history so Back returns to the last page.
@@ -87,6 +90,7 @@ const Search = () => {
   const fetchListings = async () => {
     const seq = ++fetchSeqRef.current;
     setLoading(true);
+    setError(false);
     try {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
@@ -105,6 +109,7 @@ const Search = () => {
       if (seq === fetchSeqRef.current) {
         console.error(error);
         toast.error('Could not load results');
+        setError(true);
       }
     }
     if (seq === fetchSeqRef.current) setLoading(false);
@@ -371,6 +376,12 @@ const Search = () => {
                   <div style={{ padding: 'var(--td-space-md)' }}><div className="skeleton skeleton-text-lg" /><div className="skeleton skeleton-text" style={{ width: '40%' }} /></div>
                 </div>
               ))}
+            </div>
+          ) : error ? (
+            <div className="empty-state" role="alert" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
+              <h2>Could not load results</h2>
+              <p>Check your connection and try again.</p>
+              <button type="button" className="btn btn-primary" onClick={() => fetchListings()}>Try again</button>
             </div>
           ) : listings.length === 0 ? (
             <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>

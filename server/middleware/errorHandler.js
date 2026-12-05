@@ -38,6 +38,18 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ message: 'Invalid ID', param: err.path || 'id' });
   }
 
+  // A status attached by the thrower is a deliberate decision (a 413 from an
+  // upload limit, a 429 from a limiter, a 409 from a conflict check). It used
+  // to be discarded and every such error reached the client as a 500, which
+  // also told monitoring the service was broken.
+  const declared = Number(err.status || err.statusCode);
+  const isClientError = Number.isInteger(declared) && declared >= 400 && declared < 500;
+
+  if (isClientError) {
+    console.warn(`Rejected ${req.method} ${req.originalUrl}: ${declared} ${err.message || ''}`.trim());
+    return res.status(declared).json({ message: err.message || 'Invalid request' });
+  }
+
   console.error(err && err.stack ? err.stack : err);
 
   const isProduction = process.env.NODE_ENV === 'production';

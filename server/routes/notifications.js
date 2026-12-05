@@ -123,6 +123,14 @@ router.delete('/:id', auth, async (req, res) => {
     if (!exists) {
       return res.status(404).json({ message: 'User not found' });
     }
+    // The update filter matches the USER document, so neither matchedCount nor
+    // the driver's write result distinguishes "notification removed" from
+    // "notification never existed": an unknown id (or another account's) was
+    // reported as deleted. Check the element itself first.
+    const owns = await User.exists({ _id: req.user._id, 'notifications._id': req.params.id });
+    if (!owns) {
+      return res.status(404).json({ message: 'Notification not found' });
+    }
     await User.updateOne(
       { _id: req.user._id },
       { $pull: { notifications: { _id: req.params.id } } },

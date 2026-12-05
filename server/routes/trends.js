@@ -53,7 +53,24 @@ router.get('/viral', async (req, res) => {
 
 // Refresh trends (manual trigger) — authenticated only: triggers a paid
 // third-party X API call, so anonymous callers must not be able to burn quota.
+//
+// Authentication alone is not enough: one account can call this in a loop, so
+// refreshes are coalesced with a short cooldown instead of spending the
+// provider quota once per request.
+const REFRESH_COOLDOWN_MS = 60 * 1000;
+let lastRefreshAt = 0;
 router.post('/refresh', auth, async (req, res) => {
+  const now = Date.now();
+  const sinceLast = now - lastRefreshAt;
+  if (sinceLast < REFRESH_COOLDOWN_MS) {
+    const retryAfterMs = REFRESH_COOLDOWN_MS - sinceLast;
+    res.set('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
+    return res.status(429).json({
+      message: 'Trends were refreshed moments ago. Try again in a minute.',
+      retryAfterMs,
+    });
+  }
+  lastRefreshAt = now;
   try {
     const trends = await fetchTrends();
     res.json(trends);

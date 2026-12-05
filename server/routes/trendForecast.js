@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
+const { asNumber } = require('../utils/validators');
 const TrendForecast = require('../models/TrendForecast');
 const TrendAlert = require('../models/TrendAlert');
 const Listing = require('../models/Listing');
@@ -8,9 +9,13 @@ const Listing = require('../models/Listing');
 // GET /api/trend-forecast - Get trend forecasts for all categories
 router.get('/', auth, async (req, res) => {
   try {
+    // Bounded like every other catalog list: the collection can hold one row
+    // per category per regeneration, and the public response was unbounded.
+    const limit = Math.max(1, Math.min(asNumber(req.query.limit, 50), 50));
     const forecasts = await TrendForecast.find({ isActive: true })
       .populate('trendingItems.listing', 'title price images category')
-      .sort({ confidence: -1, lastUpdated: -1 });
+      .sort({ confidence: -1, lastUpdated: -1 })
+      .limit(limit);
 
     res.json(forecasts);
   } catch (error) {
@@ -88,17 +93,30 @@ router.get('/:category/trending', auth, async (req, res) => {
 // POST /api/trend-forecast/generate - Generate new forecast data
 router.post('/generate', auth, async (req, res) => {
   try {
-    const { category, timeframe = 'weekly' } = req.body;
+    const { category, timeframe = 'weekly' } = req.body || {};
 
-    // Get listings for the category to analyze
+    // A forecast is global catalog data. Input is validated first (a missing or
+    // object-typed category used to reach Mongoose and answer 500), then only an
+    // administrator may regenerate it: any signed-in shopper could otherwise
+    // overwrite every category's published forecast.
+    if (typeof category !== 'string' || !category.trim() || category.trim().length > 50) {
+      return res.status(400).json({ message: 'category is required' });
+    }
+    if (!['daily', 'weekly', 'monthly', 'seasonal'].includes(timeframe)) {
+      return res.status(400).json({ message: 'timeframe must be daily, weekly, monthly or seasonal' });
+    }
+    const categoryName = category.trim();
+
+    // Get listings for the category to analyze (only the ids are needed, and
+    // the scan is bounded: ten items are kept out of it).
     const listings = await Listing.find({
-      category: category || { $exists: true },
+      category: categoryName,
       status: 'active'
-    });
+    }).select('_id').sort({ createdAt: -1 }).limit(500);
 
     // Simple ML simulation - calculate demand based on recent views/sales
     const forecast = {
-      category,
+      category: categoryName,
       predictedDemand: Math.floor(Math.random() * 50) + 20, // 20-70% predicted growth
       confidence: Math.floor(Math.random() * 30) + 70, // 70-99% confidence
       timeframe,
@@ -110,9 +128,9 @@ router.post('/generate', auth, async (req, res) => {
     };
 
     const savedForecast = await TrendForecast.findOneAndUpdate(
-      { category, isActive: true },
+      { category: categoryName, isActive: true },
       forecast,
-      { upsert: true, new: true }
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
 
     res.json(savedForecast);

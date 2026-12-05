@@ -76,8 +76,16 @@ router.post(
       // A batch checkout buys ONE label for a group of same-seller lines, so
       // several transactions share this tracker/shipment. Reading only the
       // first one left its siblings 'shipped' forever: their buyers never saw
-      // delivery and their sellers' money was never released.
-      const transactions = await Transaction.find({ $or: lookup }).limit(50);
+      // delivery and their sellers' money was never released. Read every match
+      // in pages so a large batch is not silently truncated by a fixed limit.
+      const transactions = [];
+      const PAGE = 100;
+      for (let skip = 0; ; skip += PAGE) {
+        // eslint-disable-next-line no-await-in-loop
+        const page = await Transaction.find({ $or: lookup }).sort({ _id: 1 }).skip(skip).limit(PAGE);
+        transactions.push(...page);
+        if (page.length < PAGE) break;
+      }
       if (!transactions.length) {
         // Acknowledge so EasyPost does not retry an event we cannot associate;
         // the polling job remains the recovery path.

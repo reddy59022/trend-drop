@@ -119,12 +119,17 @@ router.get('/inventory', auth, async (req, res) => {
       active: listings.filter(l => l.status === 'active').length,
       sold: listings.filter(l => l.status === 'sold').length,
       draft: listings.filter(l => l.status === 'draft').length,
-      byCategory: {},
+      // Null-prototype map: categories come from listing data, so a category
+      // named `constructor`/`toString`/`__proto__` resolved to an inherited
+      // Object member and the count became a string (or mutated the object's
+      // prototype). A null prototype makes every key an own, numeric entry.
+      byCategory: Object.create(null),
     };
     
     // Group by category
     listings.forEach(l => {
-      inventoryData.byCategory[l.category] = (inventoryData.byCategory[l.category] || 0) + 1;
+      const key = String(l.category ?? 'uncategorized');
+      inventoryData.byCategory[key] = (inventoryData.byCategory[key] || 0) + 1;
     });
     
     res.json(inventoryData);

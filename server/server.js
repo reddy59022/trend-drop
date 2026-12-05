@@ -319,7 +319,10 @@ const PUBLIC_CACHE_PATHS = [
   '/colors',
 ];
 app.use('/api', (req, res, next) => {
-  const isPublic = PUBLIC_CACHE_PATHS.some(p => req.path.startsWith(p));
+  // Match on a PATH SEGMENT boundary. A bare prefix made `/shipping` also
+  // match `/shipping-insurance/*` (a per-user, authenticated route), which an
+  // unauthenticated call answered with `Cache-Control: public, max-age=60`.
+  const isPublic = PUBLIC_CACHE_PATHS.some((p) => req.path === p || req.path.startsWith(`${p}/`));
   // Never let a shared/browser cache store an authenticated response. Paths
   // such as /listings/my and /seller-communities/:id share a prefix with
   // public catalog routes but contain private, per-user data.
@@ -329,8 +332,9 @@ app.use('/api', (req, res, next) => {
   } else {
     res.set('Cache-Control', 'no-store');
   }
-  // Enable ETag for conditional requests
-  res.set('ETag', '');
+  // Do NOT stamp an ETag here. `res.set('ETag', '')` sent an empty entity tag
+  // on every API response — not a valid ETag (RFC 9110 requires a quoted
+  // value), and it suppressed Express's own conditional-request handling.
   next();
 });
 
@@ -500,6 +504,8 @@ app.use(require('./routes/wellKnown'));
 // Health check endpoints (must be defined before the SPA fallback)
 // ---------------------------------------------------------------------------
 app.get('/health', (req, res) => {
+  // Liveness is operational state: never cache it in a CDN or browser.
+  res.set('Cache-Control', 'no-store');
   res.json({ status: 'ok' });
 });
 
@@ -510,6 +516,7 @@ app.get('/health', (req, res) => {
 // Render scraping. Comparison hashes both sides first so length is not leaked.
 const METRICS_TOKEN = process.env.METRICS_TOKEN;
 app.get('/metrics', (req, res) => {
+  res.set('Cache-Control', 'no-store');
   if (METRICS_TOKEN) {
     const provided = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     const digest = (value) => crypto.createHash('sha256').update(String(value)).digest();
@@ -536,6 +543,7 @@ const checkMongoReadiness = async () => {
 // Liveness (`/health`) intentionally stays process-only. Deployments should
 // use `/readyz` to decide whether this instance can safely receive traffic.
 app.get('/readyz', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   const mongo = await checkMongoReadiness();
   if (!mongo.ok) {
     return res.status(503).json({

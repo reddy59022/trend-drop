@@ -11,6 +11,9 @@ const LoyaltyProgram = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [loyalty, setLoyalty] = useState(null);
+  // A failed load fell through to the member card with 0 points, which reads
+  // as "your balance is gone" rather than "we could not reach the server".
+  const [error, setError] = useState(false);
   const [redeemAmount, setRedeemAmount] = useState('100');
   const [redeeming, setRedeeming] = useState(false);
   const accountCurrency = loyalty?.currency || user?.currency || 'USD';
@@ -25,12 +28,14 @@ const LoyaltyProgram = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setError(false);
     try {
       const res = await api.get('/loyalty');
       setLoyalty(res.data);
     } catch (error) {
       console.error('Error fetching loyalty data:', error);
       toast.error('Could not load your rewards');
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -84,7 +89,15 @@ const LoyaltyProgram = () => {
         <FaGem /> Customer Loyalty Program
       </h1>
 
-      <div className="glass-card" style={{ padding: 24, marginBottom: 24 }}>
+      {error && (
+        <div className="empty-state" role="alert" style={{ marginBottom: 24 }}>
+          <h2>Could not load your rewards</h2>
+          <p>Your points are safe. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchData()}>Try again</button>
+        </div>
+      )}
+
+      {!error && (<div className="glass-card" style={{ padding: 24, marginBottom: 24 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 24 }}>
           <div style={{ 
             width: 80, 
@@ -148,8 +161,10 @@ const LoyaltyProgram = () => {
             {redeeming ? 'Converting…' : 'Convert to credit'}
           </button>
         </form>
-      </div>
+      </div>)}
 
+      {!error && (
+        <>
       <h3 style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
         <FaHistory /> Points History
       </h3>
@@ -180,6 +195,8 @@ const LoyaltyProgram = () => {
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

@@ -190,12 +190,18 @@ const surcharges = {
 
 // Calculate comprehensive shipping cost
 const calculateShipping = (fromCountry, toCountry, weightKg = 0.5, itemPrice = 0, options = {}) => {
+  // A non-numeric or non-positive weight used to flow straight into the rate
+  // maths: NaN made every derived charge NaN (the quote serialised as
+  // `cost: null`), and a negative weight quoted the minimum-parcel rate for an
+  // impossible parcel. Quote the documented 0.5 kg default instead.
+  const numericWeight = Number(weightKg);
+  const safeWeightKg = Number.isFinite(numericWeight) && numericWeight > 0 ? numericWeight : 0.5;
   const zone = shippingZones.getZone(fromCountry, toCountry);
   const rates = rateTable[zone];
   const isDomestic = zone === 1;
 
   // Check for free shipping
-  if (rates.freeShippingThreshold && itemPrice >= rates.freeShippingThreshold && weightKg <= rates.freeShippingWeight) {
+  if (rates.freeShippingThreshold && itemPrice >= rates.freeShippingThreshold && safeWeightKg <= rates.freeShippingWeight) {
     return {
       cost: 0,
       currency: 'USD',
@@ -209,7 +215,7 @@ const calculateShipping = (fromCountry, toCountry, weightKg = 0.5, itemPrice = 0
   }
 
   // Calculate base + weight charges
-  const weightCharge = Math.max(0, (weightKg - 0.5)) * rates.perKg;
+  const weightCharge = Math.max(0, (safeWeightKg - 0.5)) * rates.perKg;
   let totalSurcharges = 0;
   const appliedSurcharges = {};
 

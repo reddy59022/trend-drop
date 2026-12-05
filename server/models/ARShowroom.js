@@ -30,6 +30,9 @@ const arShowroomSchema = new mongoose.Schema({
   viewCount: { type: Number, default: 0 },
   likeCount: { type: Number, default: 0 },
   tags: [{ type: String }],
+  // One like per account: likeCount is a ranking signal, so it cannot be a
+  // free counter a single visitor (or the owner) increments on every request.
+  likedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
 }, {
   timestamps: true,
 });

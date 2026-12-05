@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
+import { useConfirm } from '../context/ConfirmContext';
 import api from '../services/api';
 import { formatPrice, defaultListingImage } from '../utils/helpers';
 import { demoThumbnail, demoThumbnailSrcSet, CARD_IMAGE_SIZES } from '../utils/images';
@@ -13,6 +14,11 @@ const RecentlyViewed = () => {
   useTheme();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const confirmDialog = useConfirm();
+  // Clearing wipes the whole history and cannot be undone, and the button used
+  // to stay live while the request was in flight (two clicks, two DELETEs).
+  const [clearing, setClearing] = useState(false);
+  const clearingRef = useRef(false);
 
   useEffect(() => {
     fetchRecentlyViewed();
@@ -29,12 +35,32 @@ const RecentlyViewed = () => {
   };
 
   const handleClearHistory = async () => {
+    // Claim the action BEFORE awaiting the dialog: two clicks land in the same
+    // tick, so a state/ref set after the await still lets both through.
+    if (clearingRef.current) return;
+    clearingRef.current = true;
+    let ok = false;
+    try {
+      ok = await confirmDialog({
+        title: 'Clear view history?',
+        message: 'Every item in your recently viewed list will be removed. This cannot be undone.',
+        confirmLabel: 'Clear history',
+        danger: true,
+      });
+    } finally {
+      if (!ok) clearingRef.current = false;
+    }
+    if (!ok) return;
+    setClearing(true);
     try {
       await api.delete('/recently-viewed/clear');
       setItems([]);
       toast.success('History cleared');
     } catch (error) {
       toast.error('Failed to clear history');
+    } finally {
+      clearingRef.current = false;
+      setClearing(false);
     }
   };
 
@@ -64,8 +90,8 @@ const RecentlyViewed = () => {
           <FaHistory /> Recently Viewed
         </h1>
         {items.length > 0 && (
-          <button className="btn btn-outline" onClick={handleClearHistory}>
-            <FaTrash /> Clear History
+          <button className="btn btn-outline" onClick={handleClearHistory} disabled={clearing}>
+            <FaTrash /> {clearing ? 'Clearing…' : 'Clear History'}
           </button>
         )}
       </div>

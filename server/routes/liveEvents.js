@@ -156,6 +156,17 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ message: 'title must be between 1 and 100 characters' });
     }
 
+    // Lengths are validated here so the schema maxlength surfaces as a 400: a
+    // too-long description used to reach Mongoose and answer 500.
+    if (description !== undefined && description !== null
+      && (typeof description !== 'string' || description.length > 500)) {
+      return res.status(400).json({ message: 'description must be a string of at most 500 characters' });
+    }
+    if (thumbnail !== undefined && thumbnail !== null
+      && (typeof thumbnail !== 'string' || thumbnail.length > 2048)) {
+      return res.status(400).json({ message: 'thumbnail must be a URL of at most 2048 characters' });
+    }
+
     const start = new Date(startTime);
     const end = new Date(endTime);
     if (!startTime || !endTime || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -319,6 +330,11 @@ router.post('/:id/purchase', auth, async (req, res) => {
     const isEventListing = event.listings.some(eventListing => eventListing.toString() === listingId.toString());
     if (!isEventListing) {
       return res.status(400).json({ message: 'Listing is not part of this event' });
+    }
+    // A live quote is only meaningful for an item that can still be bought: a
+    // sold-out listing used to be quoted (and discounted) anyway.
+    if (listing.sold || listing.available === false || Number(listing.quantity) <= 0) {
+      return res.status(409).json({ message: 'This item is no longer available' });
     }
     
     // Apply the discount, clamped for legacy events written before creation

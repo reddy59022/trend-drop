@@ -20,16 +20,65 @@ router.get('/preferences', auth, async (req, res) => {
 });
 
 // PUT /api/ai-stylist/preferences - Update user preferences
+//
+// Preferences feed the recommendation query, so they are validated at the
+// boundary: the update used to store anything (an unknown category bypassed the
+// schema enum because no validators ran, and a non-object payload replaced the
+// whole subdocument).
+const STYLIST_CATEGORIES = ['Women', 'Men', 'Kids', 'Electronics', 'Home', 'Beauty', 'Accessories'];
 router.put('/preferences', auth, async (req, res) => {
   try {
-    const { preferences } = req.body;
+    const { preferences } = req.body || {};
+    if (!preferences || typeof preferences !== 'object' || Array.isArray(preferences)) {
+      return res.status(400).json({ message: 'preferences must be an object' });
+    }
+
+    const next = { ...preferences };
+    if (next.categories !== undefined) {
+      if (!Array.isArray(next.categories) || next.categories.length > STYLIST_CATEGORIES.length
+        || next.categories.some((category) => !STYLIST_CATEGORIES.includes(category))) {
+        return res.status(400).json({ message: `categories must be drawn from ${STYLIST_CATEGORIES.join(', ')}` });
+      }
+    }
+    for (const field of ['brands', 'colors']) {
+      if (next[field] !== undefined) {
+        const value = next[field];
+        if (!Array.isArray(value) || value.length > 20
+          || value.some((entry) => typeof entry !== 'string' || !entry.trim() || entry.trim().length > 40)) {
+          return res.status(400).json({ message: `${field} must be an array of at most 20 names` });
+        }
+        next[field] = [...new Set(value.map((entry) => entry.trim()))];
+      }
+    }
+    if (next.sizes !== undefined) {
+      const sizes = next.sizes;
+      if (!sizes || typeof sizes !== 'object' || Array.isArray(sizes)
+        || ['women', 'men', 'kids'].some((key) => sizes[key] !== undefined
+          && (typeof sizes[key] !== 'string' || sizes[key].length > 20))) {
+        return res.status(400).json({ message: 'sizes must be an object with women, men and kids strings' });
+      }
+    }
+    if (next.priceRange !== undefined) {
+      const range = next.priceRange;
+      const validBound = (value) => value === undefined
+        || (typeof value === 'number' && Number.isFinite(value) && value >= 0);
+      if (!range || typeof range !== 'object' || Array.isArray(range)
+        || !validBound(range.min) || !validBound(range.max)
+        || (range.min !== undefined && range.max !== undefined && range.min > range.max)) {
+        return res.status(400).json({ message: 'priceRange must be { min, max } with 0 <= min <= max' });
+      }
+    }
+
     const stylist = await AIStylist.findOneAndUpdate(
       { user: req.user._id },
-      { preferences, lastUpdated: new Date() },
-      { upsert: true, new: true }
+      { $set: { preferences: next, lastUpdated: new Date() } },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
     );
     res.json(stylist.preferences);
   } catch (error) {
+    if (error?.name === 'ValidationError') {
+      return res.status(400).json({ message: error.message });
+    }
     res.status(500).json({ message: 'Failed to update preferences' });
   }
 });
@@ -159,6 +208,13 @@ router.post('/outfits', auth, async (req, res) => {
       const stylistNew = await AIStylist.create({ user: req.user._id });
     }
 
+    // A saved outfit list grows forever otherwise (the document has a 16MB
+    // ceiling and the list is returned in full on every read).
+    const existingStylist = await AIStylist.findOne({ user: req.user._id }).select('outfits');
+    if ((existingStylist?.outfits?.length || 0) >= 50) {
+      return res.status(400).json({ message: 'You can save at most 50 outfits. Delete one to add another.' });
+    }
+
     const outfit = {
       name: name || 'My Outfit',
       items: outfitItems,
@@ -255,7 +311,14 @@ router.get('/trends', async (req, res) => {
 // POST /api/ai-stylist/outfit-suggestion - Get outfit suggestions
 router.post('/outfit-suggestion', auth, async (req, res) => {
   try {
-    const { category, color, occasion } = req.body;
+    const { category, color } = req.body || {};
+    // Both are written into a query as String paths: an object reached Mongoose
+    // as a cast error (500) instead of a rejected request.
+    const isOptionalText = (value) => value === undefined || value === null
+      || (typeof value === 'string' && value.trim().length <= 40);
+    if (!isOptionalText(category) || !isOptionalText(color)) {
+      return res.status(400).json({ message: 'category and color must be strings' });
+    }
     // Build query for complementary items
     const query = {
       available: true,

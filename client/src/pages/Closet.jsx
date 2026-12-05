@@ -10,6 +10,9 @@ const Closet = () => {
   const { id } = useParams();
   const [listings, setListings] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed fetch rendered the "empty closet" state: the seller looked like
+  // they had removed every item, with no way to retry.
+  const [error, setError] = useState(false);
   const [sort, setSort] = useState('newest');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -32,6 +35,7 @@ const Closet = () => {
   const fetchCloset = async () => {
     const seq = ++fetchSeqRef.current;
     setLoading(true);
+    setError(false);
     try {
       const res = await api.get(`/users/${id}/closet?sort=${sort}&page=${page}&limit=20`);
       if (seq !== fetchSeqRef.current) return; // superseded by a newer request
@@ -42,6 +46,7 @@ const Closet = () => {
       if (seq === fetchSeqRef.current) {
         console.error(error);
         toast.error('Could not load this closet');
+        setError(true);
       }
     }
     if (seq === fetchSeqRef.current) setLoading(false);
@@ -72,6 +77,12 @@ const Closet = () => {
               <div style={{ padding: 'var(--td-space-md)' }}><div className="skeleton skeleton-text-lg" /><div className="skeleton skeleton-text" style={{ width: '40%' }} /></div>
             </div>
           ))}
+        </div>
+      ) : error ? (
+        <div className="empty-state" role="alert">
+          <h2>Could not load this closet</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchCloset()}>Try again</button>
         </div>
       ) : listings.length === 0 ? (
         <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>

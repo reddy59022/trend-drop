@@ -70,12 +70,24 @@ router.get('/:listingId', async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
     
-    const comments = await Comment.find({ listingId, parentId: null })
+    const rawComments = await Comment.find({ listingId, parentId: null })
       .populate('userId', 'name avatar')
       .populate({ path: 'replies', populate: { path: 'userId', select: 'name avatar' } })
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit);
+
+    // A viral comment can collect thousands of replies, and the populate shipped
+    // every one of them on each render. Send the newest page plus the true count
+    // so the client can offer "show all".
+    const MAX_REPLIES = 50;
+    const comments = rawComments.map((comment) => {
+      const plain = comment.toObject();
+      const replies = plain.replies || [];
+      plain.replyCount = replies.length;
+      if (replies.length > MAX_REPLIES) plain.replies = replies.slice(-MAX_REPLIES);
+      return plain;
+    });
     
     const total = await Comment.countDocuments({ listingId, parentId: null });
     

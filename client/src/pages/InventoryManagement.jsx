@@ -11,6 +11,11 @@ const InventoryManagement = () => {
   const [loading, setLoading] = useState(true);
   const [inventory, setInventory] = useState([]);
   const [showSync, setShowSync] = useState(false);
+  // A failed load rendered an empty inventory table ("Total Items: 0"), which
+  // is indistinguishable from a seller whose stock really is zero.
+  const [error, setError] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [reorderingId, setReorderingId] = useState(null);
 
   useEffect(() => {
     if (!user) {
@@ -22,18 +27,23 @@ const InventoryManagement = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setError(false);
     try {
       const res = await api.get('/inventory');
       setInventory(res.data || []);
     } catch (error) {
       console.error('Error fetching inventory:', error);
       toast.error('Could not load inventory');
+      setError(true);
     } finally {
       setLoading(false);
     }
   };
 
   const handleSync = async () => {
+    // Syncing rewrites warehouse stock; a double click used to POST twice.
+    if (syncing) return;
+    setSyncing(true);
     try {
       let items = inventory.map(item => ({
         listingId: item.listing?._id,
@@ -70,10 +80,14 @@ const InventoryManagement = () => {
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to sync inventory');
+    } finally {
+      setSyncing(false);
     }
   };
 
   const handleAutoReorder = async (itemId) => {
+    if (reorderingId) return;
+    setReorderingId(itemId);
     try {
       await api.put(`/inventory/${itemId}/auto-reorder`, {
         enabled: true,
@@ -84,6 +98,8 @@ const InventoryManagement = () => {
     } catch (error) {
       console.error('Error setting auto reorder:', error);
       toast.error('Could not update auto-reorder');
+    } finally {
+      setReorderingId(null);
     }
   };
 
@@ -103,7 +119,15 @@ const InventoryManagement = () => {
         <FaWarehouse /> Advanced Inventory Management
       </h1>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
+      {error && (
+        <div className="empty-state" role="alert" style={{ marginBottom: 24 }}>
+          <h2>Could not load inventory</h2>
+          <p>Your stock levels are unchanged. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchData()}>Try again</button>
+        </div>
+      )}
+
+      <div style={{ display: error ? 'none' : 'flex', justifyContent: 'space-between', marginBottom: 24, flexWrap: 'wrap', gap: 16 }}>
         <div style={{ flex: 1, minWidth: 200 }}>
           <h3><FaBox /> Inventory Summary</h3>
           <p>Total Items: {inventory.length}</p>
@@ -121,8 +145,8 @@ const InventoryManagement = () => {
           <h3>Sync Inventory</h3>
           <p>Sync all inventory items with warehouse system.</p>
           <div style={{ display: 'flex', gap: 12 }}>
-            <button onClick={handleSync} className="btn btn-primary">
-              Start Sync
+            <button onClick={handleSync} className="btn btn-primary" disabled={syncing}>
+              {syncing ? 'Syncing…' : 'Start Sync'}
             </button>
             <button onClick={() => setShowSync(false)} className="btn btn-outline">
               Cancel
@@ -162,9 +186,10 @@ const InventoryManagement = () => {
               </div>
             )}
 
-            <button 
+            <button
               onClick={() => handleAutoReorder(item._id)}
               className="btn btn-outline"
+              disabled={reorderingId === item._id}
               style={{ width: '100%' }}
             >
               <FaRedo /> Enable Auto Reorder

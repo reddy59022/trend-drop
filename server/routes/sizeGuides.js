@@ -168,26 +168,45 @@ router.get('/suggestions/:category/:size', (req, res) => {
 // POST /api/size-guides/recommendations - Save user measurements and get recommendations
 router.post('/recommendations', auth, async (req, res) => {
   try {
-    const { bust, waist, hip, inseam, height, weight } = req.body;
-    
+    const body = req.body || {};
+
+    // parseFloat('abc') is NaN and a negative waist is impossible, but both
+    // sailed through and produced a confident "M, 85%" answer. Measurements are
+    // numbers in centimetres/inches within a human range, or they are nothing.
+    const RANGES = {
+      bust: [20, 200], waist: [15, 200], hip: [20, 220],
+      inseam: [10, 100], height: [30, 260], weight: [5, 400],
+    };
+    const measurements = {};
+    for (const [field, [min, max]] of Object.entries(RANGES)) {
+      const value = body[field];
+      if (value === undefined || value === null || value === '') continue;
+      const numeric = typeof value === 'number' ? value : Number(value);
+      if (typeof value === 'boolean' || !Number.isFinite(numeric) || numeric < min || numeric > max) {
+        return res.status(400).json({ message: `${field} must be a number between ${min} and ${max}` });
+      }
+      measurements[field] = numeric;
+    }
+    const { bust, waist, hip, inseam } = measurements;
+
     // Calculate recommended size based on measurements
     let recommendedSize = 'M';
     let confidenceScore = 85;
-    
+
     if (bust || waist || hip) {
-      const avg = (parseFloat(bust || 0) + parseFloat(waist || 0) + parseFloat(hip || 0)) / 3;
+      const avg = ((bust || 0) + (waist || 0) + (hip || 0)) / 3;
       if (avg < 34) recommendedSize = 'S';
       else if (avg > 38) recommendedSize = 'L';
-      if (waist && parseFloat(waist) < 26) recommendedSize = 'XS';
-      else if (waist && parseFloat(waist) > 34) {
+      if (waist && waist < 26) recommendedSize = 'XS';
+      else if (waist && waist > 34) {
         if (recommendedSize === 'L') recommendedSize = 'XL';
         else recommendedSize = 'L';
       }
     }
-    
-    if (inseam && parseFloat(inseam) < 30) confidenceScore -= 10;
-    
-    res.json({ recommendedSize, confidenceScore });
+
+    if (inseam && inseam < 30) confidenceScore -= 10;
+
+    res.json({ recommendedSize, confidenceScore, measurements });
   } catch (error) {
     res.status(500).json({ message: 'Failed to save measurements' });
   }

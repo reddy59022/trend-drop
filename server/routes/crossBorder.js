@@ -2,21 +2,41 @@ const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
 const CrossBorder = require('../models/CrossBorder');
-const { countries } = require('../config/countries');
+const { countries, getCountry } = require('../config/countries');
+const { currencies } = require('../config/currencies');
+
+// Read-or-create the seller's active settings row with one atomic statement.
+// The previous read-then-create raced: two concurrent reads both saw "no row"
+// and inserted, leaving a seller with two live cross-border profiles (and two
+// sets of carrier multipliers).
+const ensureSettings = async (user) => {
+  const existing = await CrossBorder.findOne({ seller: user._id, isActive: true });
+  if (existing) return existing;
+  try {
+    return await CrossBorder.findOneAndUpdate(
+      { seller: user._id, isActive: true },
+      {
+        $setOnInsert: {
+          seller: user._id,
+          country: user.country || 'US',
+          currency: user.currency || 'USD',
+          isActive: true,
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
+  } catch (error) {
+    // The unique index on (seller, isActive) makes the loser of the race retry
+    // a plain read instead of failing the request.
+    if (error.code === 11000) return CrossBorder.findOne({ seller: user._id, isActive: true });
+    throw error;
+  }
+};
 
 // GET /api/cross-border - Get user's cross-border settings
 router.get('/', auth, async (req, res) => {
   try {
-    let settings = await CrossBorder.findOne({ seller: req.user._id, isActive: true });
-    
-    if (!settings) {
-      settings = await CrossBorder.create({
-        seller: req.user._id,
-        country: req.user.country || 'US',
-        currency: req.user.currency || 'USD',
-      });
-    }
-    
+    const settings = await ensureSettings(req.user);
     res.json(settings);
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch cross-border settings' });
@@ -37,8 +57,22 @@ router.put('/', auth, async (req, res) => {
     if (currency !== undefined && (typeof currency !== 'string' || !currency.trim())) {
       return res.status(400).json({ message: 'currency must be a non-empty string' });
     }
+    // The picker only offers configured markets, so a value outside the
+    // registry is a client bug: storing it made every price and shipping quote
+    // for that seller unresolvable.
+    const nextCountry = country === undefined ? undefined : String(country).trim().toUpperCase();
+    if (nextCountry !== undefined && !getCountry(nextCountry)) {
+      return res.status(400).json({ message: 'country is not a supported market' });
+    }
+    const nextCurrency = currency === undefined ? undefined : String(currency).trim().toUpperCase();
+    if (nextCurrency !== undefined && !Object.prototype.hasOwnProperty.call(currencies, nextCurrency)) {
+      return res.status(400).json({ message: 'currency is not supported' });
+    }
     if (taxId !== undefined && taxId !== null && typeof taxId !== 'string') {
       return res.status(400).json({ message: 'taxId must be a string' });
+    }
+    if (typeof taxId === 'string' && taxId.trim().length > 64) {
+      return res.status(400).json({ message: 'taxId must be at most 64 characters' });
     }
     if (shippingPartners !== undefined) {
       if (!Array.isArray(shippingPartners)) {
@@ -58,22 +92,16 @@ router.put('/', auth, async (req, res) => {
             && (typeof partner.rateMultiplier !== 'number' || !Number.isFinite(partner.rateMultiplier))) {
           return res.status(400).json({ message: 'shippingPartners[].rateMultiplier must be a number' });
         }
+        if (partner.rateMultiplier !== undefined && (partner.rateMultiplier <= 0 || partner.rateMultiplier > 5)) {
+          return res.status(400).json({ message: 'shippingPartners[].rateMultiplier must be greater than 0 and at most 5' });
+        }
       }
     }
     
-    let settings = await CrossBorder.findOne({ seller: req.user._id, isActive: true });
-    
-    if (!settings) {
-      settings = await CrossBorder.create({
-        seller: req.user._id,
-        country: country || req.user.country || 'US',
-        currency: currency || req.user.currency || 'USD',
-        taxId,
-        shippingPartners,
-      });
-    } else {
-      if (country !== undefined) settings.country = country;
-      if (currency !== undefined) settings.currency = currency;
+    const settings = await ensureSettings(req.user);
+    {
+      if (nextCountry !== undefined) settings.country = nextCountry;
+      if (nextCurrency !== undefined) settings.currency = nextCurrency;
       // Empty taxId is an intentional clear operation, not an omitted field.
       if (taxId !== undefined) settings.taxId = taxId || '';
       if (shippingPartners !== undefined) settings.shippingPartners = shippingPartners;
