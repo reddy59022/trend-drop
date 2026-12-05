@@ -304,7 +304,10 @@ router.post('/validate', auth, async (req, res) => {
         // A promo is a discount on something the buyer can actually buy: a
         // sold/paused listing used to quote a discount, and count toward the
         // minimum spend, on an item nobody could check out.
-        if (listing.status !== 'active' || listing.available === false || listing.sold) continue;
+        // `status` is absent on legacy/seeded rows, which checkout still sells;
+        // only an explicitly non-active listing is unbuyable.
+        if ((listing.status && listing.status !== 'active')
+          || listing.available === false || listing.sold) continue;
         // Seller scoping: only the promo owner's items are eligible.
         if (String(listing.seller) !== String(promo.seller)) continue;
         // Category restriction (unchanged).

@@ -14,6 +14,25 @@ test.describe('12 · Promo codes & bundle discounts (production)', () => {
     state = loadState();
     alexToken = await api.login('alex');
     jordanToken = await api.login('jordan');
+    // The cart/checkout specs BUY the shared listing A, so by the time this spec
+    // runs it is sold. A promo is only quoted on something still buyable, so the
+    // validation cases below need a dedicated listing of their own.
+    const created = await api.req('post', '/api/listings', {
+      token: alexToken,
+      body: {
+        title: `PROD-E2E ${RUN_ID} promo target`,
+        description: `PROD-E2E automated listing ${RUN_ID} — safe to ignore`,
+        price: 45,
+        category: 'Clothing',
+        condition: 'Good',
+        quantity: 1,
+        shipsFrom: 'US',
+      },
+    });
+    expect(created.status, JSON.stringify(created.data)).toBe(201);
+    const promoListing = created.data.listing || created.data;
+    state.promoListing = { id: promoListing._id, price: 45 };
+    saveState(state);
   });
   test.afterAll(async () => { await api.dispose(); });
 
@@ -79,7 +98,7 @@ test.describe('12 · Promo codes & bundle discounts (production)', () => {
       body: {
         code: state.promos.pct.code,
         items: [
-          { listingId: state.listings.A.id, price: state.listings.A.price, quantity: 1, category: 'Clothing' },
+          { listingId: state.promoListing.id, price: state.promoListing.price, quantity: 1, category: 'Clothing' },
         ],
       },
     });
@@ -94,7 +113,7 @@ test.describe('12 · Promo codes & bundle discounts (production)', () => {
       token: jordanToken,
       body: {
         code: 'NONEXISTENT',
-        items: [{ listingId: state.listings.A.id, price: 45, quantity: 1 }],
+        items: [{ listingId: state.promoListing.id, price: 45, quantity: 1 }],
       },
     });
     expect(r.status).toBe(400);
@@ -108,11 +127,11 @@ test.describe('12 · Promo codes & bundle discounts (production)', () => {
       token: jordanToken,
       body: {
         code: state.promos.pct.code,
-        items: [{ listingId: state.listings.A.id, price: 5, quantity: 1 }],
+        items: [{ listingId: state.promoListing.id, price: 5, quantity: 1 }],
       },
     });
     expect(r.status, JSON.stringify(r.data)).toBe(200);
-    expect(r.data.promo.eligibleTotal).toBe(state.listings.A.price);
+    expect(r.data.promo.eligibleTotal).toBe(state.promoListing.price);
   });
 
   test('seller can list their promo codes', async () => {
