@@ -5,9 +5,11 @@ services:
     # Stable LTS Node version compatible with Vite 8 and the pinned transitive
     # dependencies (glob 14 / minimatch 11 / tar 8).
     nodeVersion: 22
-    # Install client dependencies with a clean install (npm ci), build the React
-    # app, then install server dependencies.
-    buildCommand: cd client && npm ci && npm run build && cd ../server && npm ci
+    # NODE_ENV=production makes npm omit devDependencies, but Vite (and the
+    # Babel/Jest/Capacitor tooling) now live there, so the client install must
+    # explicitly include them or the build dies with "vite: command not found"
+    # (exit 127). The server only needs its runtime dependencies.
+    buildCommand: cd client && npm ci --include=dev && npm run build && cd ../server && npm ci --omit=dev
     # Express serves the API and the built client statically (NODE_ENV set via envVars below).
     # Temporary until production policy packs are published; keeps launch-market
     # traffic available even when the existing Render service does not sync the
