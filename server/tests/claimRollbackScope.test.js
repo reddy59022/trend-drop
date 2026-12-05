@@ -396,13 +396,22 @@ describe('Failed settlement must leave the claim retryable', () => {
     const healthyA = await createUser('Reserve Healthy A', 'reservehealthya', { balance: reserveBalance() });
     const healthyB = await createUser('Reserve Healthy B', 'reservehealthyb', { balance: reserveBalance() });
 
-    const realSave = User.prototype.save;
-    jest.spyOn(User.prototype, 'save').mockImplementation(async function save(...args) {
-      if (String(this._id) === String(poisoned._id)) throw new Error('db unavailable');
-      return realSave.apply(this, args);
+    // The reserve release is one atomic pipeline per seller (a read-modify-save
+    // rewrote the whole stale balance and could erase a concurrent credit), so
+    // the failure is injected where that write happens instead of on save().
+    const realUpdateOne = User.updateOne;
+    const updateSpy = jest.spyOn(User, 'updateOne').mockImplementation(function updateOne(filter, ...args) {
+      if (filter && String(filter._id) === String(poisoned._id)) {
+        return Promise.reject(new Error('db unavailable'));
+      }
+      return realUpdateOne.call(User, filter, ...args);
     });
 
-    await withTimeout(releaseReserves(), 5000, 'releaseReserves');
+    try {
+      await withTimeout(releaseReserves(), 5000, 'releaseReserves');
+    } finally {
+      updateSpy.mockRestore();
+    }
 
     // Every healthy seller must still get their matured reserve...
     for (const seller of [healthyA, healthyB]) {

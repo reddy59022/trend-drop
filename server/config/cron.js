@@ -475,30 +475,50 @@ async function releaseReserves() {
     });
 
     for (const seller of sellers) {
-      if (!seller.balance.reserveReleaseDate || seller.balance.reserveReleaseDate.length === 0) continue;
-      
+      const entries = seller.balance?.reserveReleaseDate || [];
+      if (entries.length === 0) continue;
+      const matured = entries.filter((entry) => new Date(entry.releaseDate).getTime() <= now);
+      if (matured.length === 0) continue;
+      const maturedIds = matured.map((entry) => entry._id);
+      const totalRelease = Math.round(
+        matured.reduce((sum, entry) => sum + (entry.amount || 0), 0) * 100,
+      ) / 100;
+      if (!(totalRelease > 0)) continue;
+
       // Isolate each seller: one account whose reserve write fails must not
       // block every OTHER seller's matured reserve. Without this, a single
       // poisoned row stops the whole daily job before it reaches the rest of
       // the queue.
       try {
-        const toRelease = [];
-        const remaining = [];
-  
-        for (const entry of seller.balance.reserveReleaseDate) {
-          if (new Date(entry.releaseDate).getTime() <= now) {
-            toRelease.push(entry);
-          } else {
-            remaining.push(entry);
-          }
-        }
-  
-        if (toRelease.length > 0) {
-          const totalRelease = toRelease.reduce((sum, e) => sum + (e.amount || 0), 0);
-          seller.balance.reserve = Math.max(0, (seller.balance.reserve || 0) - totalRelease);
-          seller.balance.available = (seller.balance.available || 0) + totalRelease;
-          seller.balance.reserveReleaseDate = remaining;
-          await seller.save();
+        // One atomic pipeline. Read-modify-save wrote the WHOLE stale `balance`
+        // snapshot back, silently overwriting any payout/refund/insurance
+        // credit that landed between the read and the write — the seller's
+        // money simply vanished from `available`. Keying the filter on the
+        // matured entry ids also makes two overlapping runs release each entry
+        // exactly once instead of paying it twice.
+        const result = await User.updateOne(
+          { _id: seller._id, 'balance.reserveReleaseDate._id': { $in: maturedIds } },
+          [
+            {
+              $set: {
+                'balance.available': {
+                  $add: [{ $ifNull: ['$balance.available', 0] }, totalRelease],
+                },
+                'balance.reserve': {
+                  $max: [0, { $subtract: [{ $ifNull: ['$balance.reserve', 0] }, totalRelease] }],
+                },
+                'balance.reserveReleaseDate': {
+                  $filter: {
+                    input: { $ifNull: ['$balance.reserveReleaseDate', []] },
+                    as: 'entry',
+                    cond: { $not: [{ $in: ['$$entry._id', maturedIds] }] },
+                  },
+                },
+              },
+            },
+          ],
+        );
+        if (result.modifiedCount > 0) {
           console.log(`[CRON] Released ${totalRelease} reserve for seller ${seller._id}`);
         }
       } catch (sellerError) {
@@ -1006,12 +1026,24 @@ async function retryPendingLabelRefunds(limit = 50) {
     'shipping.shipmentId': { $nin: ['', null] },
   }).limit(limit);
   let recovered = 0;
+  let failed = 0;
   for (const txn of pending) {
-    const result = await refundTransactionLabel(txn);
-    if (result.requested) {
-      await txn.save();
-      if (result.refunded) recovered++;
+    // Isolate each label: one carrier error used to throw out of the loop and
+    // abandon every label after it, so the platform never recovered that
+    // postage. A failed row keeps its flag and is retried next run.
+    try {
+      const result = await refundTransactionLabel(txn);
+      if (result.requested) {
+        await txn.save();
+        if (result.refunded) recovered++;
+      }
+    } catch (error) {
+      failed += 1;
+      console.error(`[CRON] Label refund retry failed for ${txn._id}:`, error.message);
     }
+  }
+  if (failed > 0) {
+    console.log(`[CRON] Label refunds: ${recovered} recovered, ${failed} retried later`);
   }
   return recovered + queued.recovered;
 }
@@ -1557,24 +1589,28 @@ async function auditNotificationIntegrity({ audit = auditOrphanNotifications } =
 async function retryAuctionAuthorizationReleases(limit = 50) {
   let released = 0;
   try {
-    const auctions = await Auction.find({ status: { $in: ['closed', 'cancelled'] } })
-      .select('_id winner')
+    // Walk the HOLDS, not the auctions. Selecting the newest `limit` closed
+    // auctions meant a stuck hold on an older auction was never revisited once
+    // enough newer auctions existed — the bidder's money stayed frozen forever
+    // with the job reporting success.
+    const holds = await AuctionBidAuthorization.find({ status: 'authorized' })
+      .sort({ createdAt: 1 })
       .limit(limit);
-    for (const auction of auctions) {
-      const filter = { auction: auction._id, status: 'authorized' };
-      if (auction.winner) filter.bidder = { $ne: auction.winner };
-      const holds = await AuctionBidAuthorization.find(filter).limit(limit);
-      for (const hold of holds) {
-        try {
-          await releaseAuthorization(hold.paymentIntentId);
-          await AuctionBidAuthorization.updateOne(
-            { _id: hold._id, status: 'authorized' },
-            { $set: { status: 'released', releasedAt: new Date() } },
-          );
-          released += 1;
-        } catch (error) {
-          console.error(`[CRON] Auction hold ${hold._id} release retry failed:`, error.message);
-        }
+    for (const hold of holds) {
+      try {
+        // Only a settled auction's losing holds may be released: an active
+        // auction's leading bid must keep its authorization.
+        const auction = await Auction.findById(hold.auction).select('status winner').lean();
+        if (!auction || !['closed', 'cancelled'].includes(auction.status)) continue;
+        if (auction.winner && String(auction.winner) === String(hold.bidder)) continue;
+        await releaseAuthorization(hold.paymentIntentId);
+        await AuctionBidAuthorization.updateOne(
+          { _id: hold._id, status: 'authorized' },
+          { $set: { status: 'released', releasedAt: new Date() } },
+        );
+        released += 1;
+      } catch (error) {
+        console.error(`[CRON] Auction hold ${hold._id} release retry failed:`, error.message);
       }
     }
   } catch (error) {
@@ -1682,13 +1718,23 @@ async function auditReturnSettlements() {
     return report;
   }
 
-  const ids = report.stalled.map((row) => row.transactionId);
-  const detail = report.stalled
+  // Page once per stall. The queue keeps every unresolved row (so the admin
+  // panel never loses it), but re-alerting nightly about rows already reported
+  // is how a genuinely new stall gets scrolled past.
+  const pageRows = Array.isArray(report.newlyStalled) ? report.newlyStalled : report.stalled;
+  if (pageRows.length === 0) {
+    console.log(`[CRON] Return settlement queue unchanged (${report.stalled.length} outstanding, already reported).`);
+    return report;
+  }
+
+  const ids = pageRows.map((row) => row.transactionId);
+  const detail = pageRows
     .slice(0, 25)
     .map((row) => `  ${row.transactionId} status=${row.status} steps=${row.steps.join(',')}`)
     .join('\n');
   const text = [
-    `${report.stalled.length} return settlement(s) claimed a step that was never applied.`,
+    `${pageRows.length} return settlement(s) claimed a step that was never applied`
+      + ` (${report.stalled.length} outstanding in total).`,
     'The buyer was refunded, but the matching stock/ledger unwind may not have happened:',
     'each row needs a human check of inventory, seller balance and payout status.',
     detail,
@@ -1698,7 +1744,7 @@ async function auditReturnSettlements() {
 
   try {
     const alert = await sendOperationalAlert({
-      subject: `[TrendDrop][ALERT] ${report.stalled.length} return settlement step(s) claimed but never applied`,
+      subject: `[TrendDrop][ALERT] ${pageRows.length} return settlement step(s) claimed but never applied`,
       text,
     });
     if (alert?.skipped) {
@@ -1710,6 +1756,12 @@ async function auditReturnSettlements() {
     } else {
       increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'sent' });
     }
+    // Delivered (or deliberately skipped because no channel exists): these rows
+    // must not page again. They stay in the queue; only paging is stamped.
+    await Transaction.updateMany(
+      { _id: { $in: ids } },
+      { $set: { 'returnSettlement.audit.reportedAt': new Date() } },
+    ).catch((stampError) => console.error('[CRON] Could not stamp reported return settlements:', stampError.message));
   } catch (error) {
     increment('trenddrop_return_settlement_alerts_total', { source: 'cron', result: 'failed' });
     console.error('[CRON] Return settlement alert delivery failed:', error.message);

@@ -2173,19 +2173,11 @@ router.post('/confirm', auth, async (req, res) => {
       return res.status(400).json({ message: 'Item sold out', paymentReleased: voided });
     }
 
-    // REVENUE INTEGRITY (round 25): the intent about to be captured must
-    // belong to THIS buyer and be bound to THIS listing. Without this check a
-    // buyer could confirm an intent authorized for a cheap item (or authorized
-    // by someone else entirely) against an expensive listing: the capture
-    // takes pennies while the seller is credited the expensive sale's
-    // earnings — phantom balance the platform then pays out.
-    const binding = verifyIntentBinding(paymentIntent, {
-      buyerId: req.user._id,
-      listingIds: [listingId],
-    });
-    if (!binding.ok) {
-      return res.status(403).json({ message: binding.reason });
-    }
+    // REVENUE INTEGRITY (round 25): the intent about to be captured must belong
+    // to THIS buyer and be bound to THIS listing — checked by `earlyBinding`
+    // above, before the idempotency lookup could return someone else's order.
+    // A second identical check here could never fire (same intent object, same
+    // buyer, same listing) and only made the refusal look double-enforced.
 
     const seller = await User.findById(listing.seller);
     const sellerCountry = listing.shipsFrom || seller?.country || 'US';

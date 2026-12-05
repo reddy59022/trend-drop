@@ -18,6 +18,7 @@ const { chargeSellerPostage } = require('../utils/balances');
 const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { syncReturnShipment } = require('../services/returnShipmentSync');
 const { generateReturnLabel } = require('../services/returnLabelService');
+const { runReturnStep } = require('../utils/returnSettlement');
 
 /** An error the caller can turn into a response without guessing. */
 const approvalError = (status, message, extra = {}) => Object.assign(new Error(message), { status, ...extra });
@@ -96,10 +97,24 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
     postageCharged = Math.round(((Number(label.cost) || 0) + outboundPostage) * 100) / 100;
     if (postageCharged > 0) {
       try {
-        await chargeSellerPostage(returnRequest.seller, postageCharged);
+        // Charge under the SAME settlement claim the receive path uses. Charging
+        // before the claim meant that a failed mirror write left the seller
+        // charged while `postageChargedToSeller` stayed 0, so the settlement
+        // charged the label a second time when the parcel came back. Claiming
+        // first also keeps a retried approval from charging twice.
+        await runReturnStep(txn, 'postageChargedAt', async () => {
+          await chargeSellerPostage(returnRequest.seller, postageCharged);
+          // Mirror only, and non-fatal: a failed mirror must not release the
+          // claim (the money already moved) and must not 500 the approval.
+          await Return.updateOne(
+            { _id: returnRequest._id },
+            { $set: { postageChargedToSeller: postageCharged } },
+          ).catch((mirrorErr) => console.error('Return postage mirror failed:', mirrorErr.message));
+        });
         returnRequest.postageChargedToSeller = postageCharged;
-        await returnRequest.save();
       } catch (chargeErr) {
+        // The claim was released, so the settlement will recover the postage.
+        postageCharged = 0;
         console.error('Return postage charge failed:', chargeErr.message);
       }
     }
@@ -123,8 +138,15 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
   }
   if (txn) {
     // The approved return parcel must be visible on the order to both parties
-    // before the buyer hands it to a carrier.
-    await syncReturnShipment({ returnRequest, transaction: txn, returnStatus: 'approved' });
+    // before the buyer hands it to a carrier. Non-fatal: the label is bought and
+    // the return is already 'approved', so throwing here returned a 500 and left
+    // a return whose retry is refused as "not pending" — the buyer was never
+    // told to ship and the seller could never settle it.
+    try {
+      await syncReturnShipment({ returnRequest, transaction: txn, returnStatus: 'approved' });
+    } catch (syncErr) {
+      console.error('Return shipment mirror failed:', syncErr.message);
+    }
   }
 
   try {

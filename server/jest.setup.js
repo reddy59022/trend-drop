@@ -360,6 +360,11 @@ jest.mock('./config/email', () => ({
   sendPasswordResetEmail: jest.fn(async () => true),
   sendOperationalAlert: jest.fn(async () => ({ emailSent: true })),
   getOperationalAlertRecipientKey: jest.fn(() => 'test-recipient-key'),
+  // The admin settlement audit reports whether an alert can reach a human; the
+  // tests run with no transport, which is exactly the state ops must see.
+  describeOperationalAlertDelivery: jest.fn(() => ({
+    email: false, webhook: false, recipientCount: 0, configured: false, fallback: 'none',
+  })),
 }));
 
 // 2b. Google OAuth — google-auth-library's verifyIdToken() fetches Google's

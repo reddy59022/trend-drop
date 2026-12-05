@@ -5,7 +5,7 @@ const Transaction = require('../models/Transaction');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const Offer = require('../models/Offer');
-const Order = require('../models/Order');
+const { createOrderForTransaction } = require('../utils/orderFromTransaction');
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 const { formatMoney } = require('../utils/money');
@@ -499,6 +499,18 @@ router.post('/guest', async (req, res) => {
     });
     rollback.track.addSellerCredit(listing.seller, sellerCredit);
 
+    // A guest purchase is a real sale: it needs the same consolidated order as
+    // an authenticated one, or the seller has money and nothing to ship from
+    // (the Orders flow ships a shipment on an order, not a bare transaction).
+    await createOrderForTransaction({
+      transaction,
+      listing,
+      buyerId: guestUser._id,
+      buyerName: guestUser.name,
+      buyerCountry: guestUser.country || buyerShipCountry || 'US',
+      shippingAddress: transaction.shippingAddress,
+    });
+
     res.status(201).json({
       // Guest checkout: no authenticated viewer, so this is a buyer-shaped
       // payload (the seller's boost fee is never serialised to a buyer).
@@ -771,60 +783,16 @@ router.post('/', auth, async (req, res) => {
     // CRITICAL FIX: Every purchase MUST create a consolidated Enterprise Order
     // (same shape as confirm-batch) so buyers/sellers can manage, ship,
     // confirm-received, and return items via /api/orders across platforms.
-    try {
-      await Order.create({
-        buyer: req.user._id,
-        sellers: [listing.seller],
-        currency: transaction.currency || 'USD',
-        items: [{
-          listing: listing._id,
-          transaction: transaction._id,
-          seller: listing.seller,
-          title: listing.title || '',
-          price: transaction.itemPrice || 0,
-          quantity: 1,
-          currency: transaction.currency || 'USD',
-          image: (listing.images && listing.images[0]) || '',
-          condition: listing.condition || '',
-          size: listing.size || '',
-          brand: listing.brand || '',
-        }],
-        shipments: [{
-          seller: listing.seller,
-          items: [transaction._id],
-          shippingCost: transaction.paymentBreakdown?.shippingCost || 0,
-          currency: transaction.currency || 'USD',
-          labelStatus: 'created',
-          status: 'pending',
-        }],
-        totals: {
-          subtotal: transaction.paymentBreakdown?.subtotal || transaction.itemPrice || 0,
-          shipping: transaction.paymentBreakdown?.shippingCost || 0,
-          protectionFees: transaction.paymentBreakdown?.buyerProtectionFee || 0,
-          discounts: 0,
-          total: transaction.paymentBreakdown?.totalPaid || 0,
-        },
-        payment: {
-          paymentIntentId: transaction.paymentBreakdown?.paymentIntentId || '',
-          status: 'captured',
-          currency: transaction.currency || 'USD',
-          totalHeld: transaction.paymentBreakdown?.totalPaid || 0,
-        },
-        shippingAddress: {
-          fullName: shippingAddress?.fullName || req.user.name,
-          street1: shippingAddress?.street1 || shippingAddress?.street || '',
-          street2: shippingAddress?.street2 || '',
-          city: shippingAddress?.city || '',
-          state: shippingAddress?.state || '',
-          postalCode: shippingAddress?.postalCode || '',
-          country: shippingAddress?.country || req.user.country || 'US',
-          phone: shippingAddress?.phone || '',
-        },
-      });
-    } catch (orderErr) {
-      // Order is a grouping convenience; the money flow must not roll back.
-      console.error('Order creation failed (transaction still committed):', orderErr.message);
-    }
+    // Shared with guest checkout so both paths produce the same document, and
+    // so the card charge is recorded in USD on both.
+    await createOrderForTransaction({
+      transaction,
+      listing,
+      buyerId: req.user._id,
+      buyerName: req.user.name,
+      buyerCountry: req.user.country || 'US',
+      shippingAddress,
+    });
 
     await transaction.populate(['buyer', 'seller', 'listing']);
     res.status(201).json(sanitizeTransactionForViewer(transaction, req.user._id));
@@ -1188,10 +1156,12 @@ router.get('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Transaction not found' });
     }
 
-    if (
-      transaction.buyer._id.toString() !== req.user._id.toString() &&
-      transaction.seller._id.toString() !== req.user._id.toString()
-    ) {
+    // A deleted counterparty populates to null: reading `_id` off it used to
+    // throw a 500, so the surviving party could never open their own receipt.
+    const viewerId = String(req.user._id);
+    const buyerId = transaction.buyer?._id ? String(transaction.buyer._id) : null;
+    const sellerId = transaction.seller?._id ? String(transaction.seller._id) : null;
+    if (buyerId !== viewerId && sellerId !== viewerId) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 

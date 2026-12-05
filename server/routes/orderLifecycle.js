@@ -40,6 +40,7 @@ const { orderFieldsForViewer } = require('../utils/orderView');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
 const { markCashRefundIssued, cashRefundAlreadyIssued, refundedTotal } = require('../utils/refunds');
+const { toUsdAmount } = require('../config/currencies');
 
 // ============================================================
 // ITEM-LEVEL BOOST FEE LEDGER (reversal/collection)
@@ -160,11 +161,21 @@ const syncOrderFromTransaction = async (txn, newStatus, refundAmount = 0) => {
         order.cancellation.cancelledAt = txn.cancellation?.cancelledAt || new Date();
         order.cancellation.currency = txn.currency || order.currency || 'USD';
         if (wasPresent) {
-          order.cancellation.refundAmount = Math.round(((order.cancellation.refundAmount || 0) + (refundAmount || 0)) * 100) / 100;
+          const cashRefund = Number(refundAmount) || 0;
+          const marketCurrency = String(order.cancellation.currency || order.currency || 'USD').toUpperCase();
+          order.cancellation.refundAmount = Math.round(((order.cancellation.refundAmount || 0) + cashRefund) * 100) / 100;
           // The buyer-facing payment record must reconcile to what was returned,
-          // not keep claiming the full amount was still held.
+          // not keep claiming the full amount was still held. It is denominated
+          // in the CARD-CHARGE currency (USD), so a market-currency refund is
+          // converted first: adding €117 to a $127 hold made a fully refunded
+          // euro order look under-refunded forever (and a fully refunded order
+          // must reconcile to its hold).
           if (order.payment) {
-            order.payment.refundAmount = Math.round(((order.payment.refundAmount || 0) + (refundAmount || 0)) * 100) / 100;
+            const paymentCurrency = String(order.payment.currency || 'USD').toUpperCase();
+            const refundInPaymentCurrency = paymentCurrency === marketCurrency
+              ? cashRefund
+              : toUsdAmount(cashRefund, marketCurrency);
+            order.payment.refundAmount = Math.round(((order.payment.refundAmount || 0) + refundInPaymentCurrency) * 100) / 100;
           }
         }
         touched = true;
@@ -207,7 +218,9 @@ router.get('/', auth, async (req, res) => {
       .sort({ createdAt: -1 });
 
     const enriched = orders.map((o) => {
-      const isBuyer = o.buyer._id.toString() === userId;
+      // A deleted buyer/seller populates to null; reading `_id` off it used to
+      // throw a 500 for the surviving party's whole order list.
+      const isBuyer = o.buyer?._id ? String(o.buyer._id) === userId : false;
       const role = isBuyer ? 'buyer' : 'seller';
       const raw = o.toObject();
       // Every viewer-scoped field in one place: lines, parcels, totals, payment,
@@ -253,8 +266,8 @@ router.get('/:id', auth, async (req, res) => {
     if (!order) return res.status(404).json({ message: 'Order not found' });
 
     const userId = req.user._id.toString();
-    const isBuyer = order.buyer._id.toString() === userId;
-    const isSeller = (order.sellers || []).some((s) => s._id.toString() === userId);
+    const isBuyer = order.buyer?._id ? String(order.buyer._id) === userId : false;
+    const isSeller = (order.sellers || []).some((s) => s && s._id && String(s._id) === userId);
     if (!isBuyer && !isSeller) {
       return res.status(403).json({ message: 'Not authorized to view this order' });
     }

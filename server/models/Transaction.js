@@ -197,6 +197,15 @@ const transactionSchema = new mongoose.Schema({
       unapplied: [{ type: String }],
       blockers: [{ type: String }],
       checkedAt: { type: Date, default: null },
+      // When this row was last LOOKED AT (a sighting, not a conclusion): the
+      // queue orders by it so live settlements cannot occupy every scan slot.
+      // Strict mode dropped this write entirely while it was undeclared.
+      lastSeenAt: { type: Date, default: null },
+      // When this row was last delivered to operations. An unresolved stall
+      // stays in the queue forever, but it is only paged about until this is
+      // stamped — and a FAILED delivery leaves it unstamped so the next run
+      // retries instead of filing a real loss as reviewed.
+      reportedAt: { type: Date, default: null },
     },
   },
   // Shipping details
@@ -272,6 +281,13 @@ const transactionSchema = new mongoose.Schema({
     method: { type: String, default: '' },
     processedAt: { type: Date },
     transactionId: { type: String, default: '' },
+    // A refunded payout must say HOW MUCH it reversed and in which currency:
+    // settlement, reconciliation and support all read the payout row, and
+    // without these a refunded transaction could only be matched to its payout
+    // by guessing. Strict subdocuments silently dropped both fields, so the
+    // refund path could not record them at all.
+    amount: { type: Number },
+    currency: { type: String, default: '' },
   },
   // Offer negotiation linking
   // Vendor settlement split recorded at purchase time. Each entry is a real

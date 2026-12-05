@@ -18,11 +18,29 @@ const { collectAuctionPayment } = require('./auctionPayment');
 
 const httpError = (status, message, code) => Object.assign(new Error(message), { status, code });
 
-const releaseLosingAuthorizations = async (auctionId, winnerAuthorizationId) => {
+/**
+ * A hold may only settle the win it was authorized for: same bid amount, same
+ * currency, and at least the bid in total. Anything else is a hold for another
+ * moment of the auction.
+ */
+const authorizationCoversBid = (authorization, bid, currency) => {
+  const authorizedBid = Number(authorization?.bidAmount);
+  if (!Number.isFinite(authorizedBid)) return false;
+  if (Math.abs(authorizedBid - Number(bid)) > 1e-6) return false;
+  if (String(authorization?.currency || '').toUpperCase() !== String(currency || '').toUpperCase()) return false;
+  return Number(authorization?.totalAmount || 0) + 1e-6 >= Number(bid);
+};
+
+const releaseLosingAuthorizations = async (auctionId, winnerAuthorizationId, winnerId) => {
   const losers = await AuctionBidAuthorization.find({
     auction: auctionId,
     status: 'authorized',
     ...(winnerAuthorizationId ? { _id: { $ne: winnerAuthorizationId } } : {}),
+    // The winner's own holds are never "losing" holds. Excluding only the one
+    // row the lookup found meant a stale intent id on the winning bid released
+    // the winner's real, binding authorization as if it belonged to a loser:
+    // the win then had no hold to charge and could never be collected.
+    ...(winnerId ? { bidder: { $ne: winnerId } } : {}),
   });
   for (const authorization of losers) {
     try {
@@ -146,9 +164,11 @@ const finalizeAuction = async (auctionId) => {
       await auction.save();
     }
 
+    const winnerId = winner ? (winner._id || winner) : null;
+
     if (!winner) {
       // Nobody won, so no card should stay on hold.
-      await releaseLosingAuthorizations(auction._id, null);
+      await releaseLosingAuthorizations(auction._id, null, null);
       await releaseLease();
       return { auction, transaction: null, noWinnerReason };
     }
@@ -156,12 +176,36 @@ const finalizeAuction = async (auctionId) => {
     const listing = await Listing.findById(auction.listing._id || auction.listing).populate('seller');
     if (!listing) throw httpError(500, 'Auction listing could not be loaded');
 
-    const winningAuthorization = await AuctionBidAuthorization.findOne({
+    let winningAuthorization = await AuctionBidAuthorization.findOne({
       auction: auction._id,
-      bidder: winner._id || winner,
+      bidder: winnerId,
       status: 'authorized',
       ...(winningBidDoc?.paymentIntentId ? { paymentIntentId: winningBidDoc.paymentIntentId } : {}),
     }).sort({ createdAt: -1 });
+    if (!winningAuthorization) {
+      // The intent id stored on the bid can be stale (an older, replaced hold),
+      // while the bidder's real binding hold is still live. Without this
+      // fallback the winner's own hold was released as a loser hold and the win
+      // stayed unpayable.
+      winningAuthorization = await AuctionBidAuthorization.findOne({
+        auction: auction._id,
+        bidder: winnerId,
+        status: 'authorized',
+      }).sort({ createdAt: -1 });
+    }
+    if (winningAuthorization && !authorizationCoversBid(winningAuthorization, winningBid, winningCurrency)) {
+      // A hold authorized for a different amount must never settle this win: it
+      // captures the smaller total while the seller is credited the larger bid,
+      // and the platform pays the difference. Leave the hold alone (it is the
+      // winner's money) and let the winner pay the real total through
+      // /payment-intent + /pay.
+      console.error(
+        `[AUCTION] Winning authorization ${winningAuthorization._id} does not cover the winning bid`
+        + ` (authorized ${winningAuthorization.bidAmount} ${winningAuthorization.currency},`
+        + ` won ${winningBid} ${winningCurrency}); not captured.`,
+      );
+      winningAuthorization = null;
+    }
 
     let transaction = await Transaction.findOne({ auction: auction._id });
     const createdTransaction = !transaction;
@@ -226,7 +270,7 @@ const finalizeAuction = async (auctionId) => {
     }
 
     // The winning hold is captured below; every other hold can be released now.
-    await releaseLosingAuthorizations(auction._id, winningAuthorization?._id);
+    await releaseLosingAuthorizations(auction._id, winningAuthorization?._id, winnerId);
 
     let paymentResult = null;
     let paymentError = null;

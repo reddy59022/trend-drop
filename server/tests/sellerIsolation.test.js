@@ -358,7 +358,10 @@ const SELLER_ORDER_SPEC = fields(
               ],
               { trackingHistory: collection(fields(TRACKING_EVENT)) },
             ),
-            payout: fields(['method', 'processedAt', 'status', 'transactionId']),
+            // `amount` and `currency` describe the payout this row reverses and
+            // who it was paid in; both belong to the seller reading their own
+            // sale, so they are part of the contract rather than a leak.
+            payout: fields(['method', 'processedAt', 'status', 'transactionId', 'amount', 'currency']),
             returnDetails: fields(
               [
                 'acceptedAt', 'approvedAt', 'autoExpired', 'autoExpiredAt',

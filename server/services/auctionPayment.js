@@ -21,12 +21,94 @@ const {
   verifyIntentAmount,
   releaseAuthorization,
 } = require('../config/payments');
-const { toUsdCents } = require('../config/currencies');
+const Payout = require('../models/Payout');
+const { toUsdCents, toUsdAmount } = require('../config/currencies');
 const { formatMoney } = require('../utils/money');
-const { createShippingLabel, shippingLabelPayload } = require('./easypostService');
+const { createShippingLabel, refundShippingLabel, shippingLabelPayload } = require('./easypostService');
 
-const alreadyPaid = async (transaction) => {
-  const order = await Order.findOne({ 'items.transaction': transaction._id });
+const round2 = (value) => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
+
+/**
+ * Open the paid order for a won auction (idempotent per transaction).
+ *
+ * Shared by the capture path and by the "already paid" repair below so the two
+ * can never describe the same sale differently.
+ */
+const openOrder = async ({ auction, paid, listing, currency, labelPayload, paymentIntentId }) => {
+  const existing = await Order.findOne({ 'items.transaction': paid._id });
+  if (existing) return existing;
+  return Order.create({
+    auction: auction._id,
+    buyer: paid.buyer,
+    sellers: [paid.seller],
+    currency,
+    items: [{
+      listing: listing._id,
+      transaction: paid._id,
+      seller: paid.seller,
+      title: listing.title || '',
+      price: paid.itemPrice,
+      quantity: 1,
+      currency,
+      image: (listing.images && listing.images[0]) || '',
+      condition: listing.condition || '',
+      size: listing.size || '',
+      brand: listing.brand || '',
+    }],
+    shipments: [{
+      seller: paid.seller,
+      items: [paid._id],
+      shippingCost: paid.paymentBreakdown?.shippingCost || 0,
+      currency,
+      labelStatus: 'created',
+      status: 'pending',
+      carrier: labelPayload?.carrier || '',
+      trackingNumber: labelPayload?.trackingNumber || '',
+      trackingUrl: labelPayload?.trackingUrl || '',
+      labelUrl: labelPayload?.labelUrl || '',
+    }],
+    totals: {
+      subtotal: paid.paymentBreakdown?.subtotal || paid.itemPrice || 0,
+      shipping: paid.paymentBreakdown?.shippingCost || 0,
+      protectionFees: paid.paymentBreakdown?.buyerProtectionFee || 0,
+      discounts: 0,
+      total: paid.paymentBreakdown?.totalPaid || 0,
+    },
+    payment: {
+      paymentIntentId,
+      status: 'captured',
+      // `payment` describes the CARD CHARGE, not the order: the bidder's hold was
+      // authorized in the platform charge currency (USD) and this intent is the
+      // one every later refund/reconciliation dereferences. Parities the normal
+      // checkout order (routes/payments.js).
+      currency: 'USD',
+      totalHeld: round2(toUsdAmount(paid.paymentBreakdown?.totalPaid || 0, currency)),
+    },
+    shippingAddress: paid.shippingAddress,
+  });
+};
+
+const alreadyPaid = async ({ auction, transaction }) => {
+  let order = await Order.findOne({ 'items.transaction': transaction._id });
+  // A capture that succeeded but whose Order write failed left a charged buyer
+  // with no order at all: every retry returned "already paid" with nothing to
+  // ship, no tracking to show and no row for support to inspect. Repair it from
+  // the stored transaction instead of accepting the gap forever.
+  if (!order && transaction.status === 'paid') {
+    const listing = await Listing.findById(transaction.listing);
+    if (listing) {
+      const currency = (transaction.currency || auction?.currency || 'USD').toUpperCase();
+      order = await openOrder({
+        auction: auction || { _id: transaction.auction },
+        paid: transaction,
+        listing,
+        currency,
+        labelPayload: transaction.shipping?.label || transaction.shipping || {},
+        paymentIntentId: transaction.paymentBreakdown?.paymentIntentId || '',
+      });
+      console.warn(`[AUCTION] Rebuilt the missing order for paid transaction ${transaction._id}`);
+    }
+  }
   return { alreadyPaid: true, transaction, order };
 };
 
@@ -39,7 +121,7 @@ const collectAuctionPayment = async ({
 }) => {
   if (!transaction) throw Object.assign(new Error('Winner order is still being prepared.'), { status: 409 });
   if (transaction.paymentBreakdown?.paymentIntentId || transaction.status !== 'pending') {
-    return alreadyPaid(transaction);
+    return alreadyPaid({ auction, transaction });
   }
   if (!paymentIntentId) {
     throw Object.assign(new Error('Payment authorization was not found'), { status: 400 });
@@ -108,7 +190,10 @@ const collectAuctionPayment = async ({
       },
       weightKg: listing.weight || 0.5,
       reference: `auction:${auction._id}`,
-      declaredValue: totalPaid,
+      // Insurance is a USD contract. Declaring the market-currency number insured
+      // a €108 parcel for "108 dollars" (€99): every non-USD win was
+      // under-insured and a lost-parcel claim would not cover the item.
+      declaredValue: round2(toUsdAmount(totalPaid, currency)),
     });
   } catch (labelError) {
     console.error('Auction shipping label failed:', labelError.code || '', labelError.message);
@@ -129,7 +214,27 @@ const collectAuctionPayment = async ({
   const labelPayload = shippingLabelPayload(label);
 
   if (intent.status === 'requires_capture') {
-    await capturePaymentIntent(paymentIntentId);
+    try {
+      await capturePaymentIntent(paymentIntentId);
+    } catch (captureError) {
+      // The label for this parcel has already been bought. Leaving it behind
+      // made every retry buy ANOTHER label for the same win, so a declined card
+      // cost the platform a label per attempt and left a live label nothing
+      // referenced. Recover it before surfacing the retryable failure.
+      try {
+        if (labelPayload.shipmentId) await refundShippingLabel(labelPayload.shipmentId);
+      } catch (refundError) {
+        console.error('Auction label refund after failed capture failed:', refundError.message);
+      }
+      throw Object.assign(
+        new Error('The card could not be charged. Your payment was not captured; the shipping label was refunded.'),
+        {
+          status: 502,
+          code: captureError.code || 'AUCTION_CAPTURE_FAILED',
+          retryable: captureError.retryable !== false,
+        },
+      );
+    }
   }
 
   const paid = await Transaction.findOneAndUpdate(
@@ -170,65 +275,46 @@ const collectAuctionPayment = async ({
       { _id: paid.seller },
       { $inc: { 'balance.pending': sellerEarnings } },
     );
+    // A won auction used to leave no payout ledger row: the sale existed only
+    // as a transaction and a pending balance credit, invisible to the payout,
+    // refund and reporting paths that key off Payout (and to the settlement
+    // audit). Mirror the checkout sale's row, idempotent per transaction.
+    try {
+      await Payout.findOneAndUpdate(
+        { transaction: paid._id },
+        {
+          $setOnInsert: {
+            seller: paid.seller,
+            transaction: paid._id,
+            listing: paid.listing,
+            currency,
+            salePrice: paid.itemPrice,
+            commissionRate: (paid.paymentBreakdown?.platformFeePercent ?? 8) / 100,
+            commissionAmount: paid.paymentBreakdown?.platformFee || 0,
+            payoutAmount: sellerEarnings,
+            status: 'pending',
+            paymentIntentId,
+          },
+        },
+        { upsert: true },
+      );
+    } catch (payoutError) {
+      // The seller is already credited; a missing ledger row must be visible but
+      // must not fail the paid order.
+      console.error('Auction payout ledger write failed:', payoutError.message);
+    }
   }
 
   let order = await Order.findOne({ 'items.transaction': paid._id });
   if (!order) {
-    order = await Order.create({
-      auction: auction._id,
-      buyer: paid.buyer,
-      sellers: [paid.seller],
-      currency,
-      items: [{
-        listing: listing._id,
-        transaction: paid._id,
-        seller: paid.seller,
-        title: listing.title || '',
-        price: paid.itemPrice,
-        quantity: 1,
-        currency,
-        image: (listing.images && listing.images[0]) || '',
-        condition: listing.condition || '',
-        size: listing.size || '',
-        brand: listing.brand || '',
-      }],
-      shipments: [{
-        seller: paid.seller,
-        items: [paid._id],
-        shippingCost: paid.paymentBreakdown?.shippingCost || 0,
-        currency,
-        labelStatus: 'created',
-        status: 'pending',
-        carrier: labelPayload.carrier || '',
-        trackingNumber: labelPayload.trackingNumber || '',
-        trackingUrl: labelPayload.trackingUrl || '',
-        labelUrl: labelPayload.labelUrl || '',
-      }],
-      totals: {
-        subtotal: paid.paymentBreakdown?.subtotal || paid.itemPrice || 0,
-        shipping: paid.paymentBreakdown?.shippingCost || 0,
-        protectionFees: paid.paymentBreakdown?.buyerProtectionFee || 0,
-        discounts: 0,
-        total: paid.paymentBreakdown?.totalPaid || 0,
-      },
-      payment: {
-        paymentIntentId,
-        status: 'captured',
-        // The amount held is the order's own (auction) currency. Labelling it
-        // USD while storing euros misstates every receipt and every later
-        // refund/reconciliation that reads payment.currency.
-        currency,
-        totalHeld: paid.paymentBreakdown?.totalPaid || 0,
-      },
-      shippingAddress: paid.shippingAddress,
-    });
+    order = await openOrder({ auction, paid, listing, currency, labelPayload, paymentIntentId });
   } else if (order.payment) {
     order.payment.status = 'captured';
     order.payment.paymentIntentId = paymentIntentId;
-    // Keep a re-used order's held amount in the auction currency too, so the
-    // legacy 'USD' default cannot reappear on a euro sale.
-    order.payment.currency = currency;
-    order.payment.totalHeld = paid.paymentBreakdown?.totalPaid || 0;
+    // A re-used order must describe the same USD card charge as a new one, or
+    // the retry path silently reinterprets the hold in the order currency.
+    order.payment.currency = 'USD';
+    order.payment.totalHeld = round2(toUsdAmount(paid.paymentBreakdown?.totalPaid || 0, currency));
     await order.save();
   }
 

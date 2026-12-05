@@ -436,6 +436,50 @@ describe('Admin write actions: confirmation and announcement', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Pay held settlements/i }));
     await waitFor(() => expect(reconcileSettlements).toHaveBeenCalled());
   });
+
+  test('settlements tab lists stalled return settlements and warns when alerts cannot leave', async () => {
+    setAuth(authUser({ role: 'admin' }));
+    auditSettlements.mockResolvedValue({ data: {
+      checked: 12, held: [], totalHeldAmount: 0,
+      returnSettlements: {
+        scanned: 3,
+        counts: { stalled: 1, complete: 2 },
+        findings: [],
+        backfilled: [],
+        stalled: [{
+          transactionId: 'txn-stalled-r64',
+          status: 'completed',
+          steps: ['inventoryRestoredAt', 'sellerClawedBackAt'],
+          blockers: ['claimed_not_applied:inventoryRestoredAt,sellerClawedBackAt'],
+        }],
+      },
+      alertDelivery: { email: false, webhook: false, recipientCount: 0, configured: false, fallback: 'none' },
+    } });
+    renderPage(<Admin />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Settlements/i }));
+
+    // The queue is readable in the product: ops do not need the email to see it.
+    expect(await screen.findByText('txn-stalled-r64')).toBeInTheDocument();
+    expect(screen.getByText('inventoryRestoredAt, sellerClawedBackAt')).toBeInTheDocument();
+    expect(screen.getByText('Stalled (needs a human)')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/No alert delivery path is configured/i);
+  });
+
+  test('settlements tab reports a clear return queue and stays quiet with a live alert path', async () => {
+    setAuth(authUser({ role: 'admin' }));
+    auditSettlements.mockResolvedValue({ data: {
+      checked: 5, held: [], totalHeldAmount: 0,
+      returnSettlements: { scanned: 2, counts: { complete: 2 }, findings: [], backfilled: [], stalled: [] },
+      alertDelivery: { email: true, webhook: false, recipientCount: 1, configured: true, fallback: 'none' },
+    } });
+    renderPage(<Admin />);
+
+    fireEvent.click(await screen.findByRole('tab', { name: /Settlements/i }));
+
+    expect(await screen.findByText('No stalled return settlements.')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
 });
 
 describe('admin sections are addressable', () => {

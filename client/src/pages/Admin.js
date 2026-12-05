@@ -441,6 +441,18 @@ const Admin = () => {
     }
   };
 
+  const handleRefreshSettlements = async () => {
+    setSettlementLoading(true);
+    try {
+      const res = await auditSettlements();
+      setSettlementAudit(res.data);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Failed to load the settlement audit');
+    } finally {
+      setSettlementLoading(false);
+    }
+  };
+
   const handleReconcileSettlements = async () => {
     const pending = settlementAudit?.held?.length ?? settlementAudit?.heldCount ?? 0;
     const ok = await confirmDialog({
@@ -971,9 +983,87 @@ const Admin = () => {
           ) : (
             <p style={{ fontSize: 14 }}>No audit loaded.</p>
           )}
-          <button className="btn btn-warning" onClick={handleReconcileSettlements} disabled={settlementLoading}>
-            {settlementLoading ? 'Reconciling…' : 'Pay held settlements'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-warning" onClick={handleReconcileSettlements} disabled={settlementLoading}>
+              {settlementLoading ? 'Reconciling…' : 'Pay held settlements'}
+            </button>
+            <button className="btn btn-outline" onClick={handleRefreshSettlements} disabled={settlementLoading}>
+              {settlementLoading ? 'Refreshing…' : 'Refresh audit'}
+            </button>
+          </div>
+
+          {/*
+            Return settlements: steps that were claimed but never applied. The
+            daily job emails these, but the queue must be visible here too — a
+            deployment with no alert transport configured only logs and skips,
+            and an email can be missed. One row means the buyer may already be
+            refunded while the listing was never restocked and the seller was
+            never clawed back: money the platform has paid and cannot collect.
+          */}
+          <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--td-border)' }}>
+            <h4 style={{ margin: '0 0 4px' }}>Stalled return settlements</h4>
+            <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--td-text-secondary)' }}>
+              Each row is a return whose settlement was claimed but never applied. The audit never re-runs a claimed step, so these need a manual decision.
+            </p>
+            {(() => {
+              const returns = settlementAudit?.returnSettlements;
+              const stalled = Array.isArray(returns?.stalled) ? returns.stalled : [];
+              if (!returns) {
+                return (
+                  <p style={{ fontSize: 14, color: 'var(--td-text-tertiary)' }}>
+                    The settlement report did not include a return-settlement audit.
+                  </p>
+                );
+              }
+              return (
+                <>
+                  <div style={{ display: 'grid', gap: 8, fontSize: 14, marginBottom: 12 }}>
+                    <div className="flex-between"><span>Return settlements scanned</span><span style={{ fontWeight: 700 }}>{returns.scanned ?? 0}</span></div>
+                    <div className="flex-between">
+                      <span>Stalled (needs a human)</span>
+                      <span style={{ fontWeight: 700, color: stalled.length ? 'var(--td-error)' : undefined }}>{stalled.length}</span>
+                    </div>
+                    <div className="flex-between"><span>Proved by records, stamp backfilled</span><span style={{ fontWeight: 700 }}>{returns.backfilled?.length ?? 0}</span></div>
+                  </div>
+                  {stalled.length === 0 ? (
+                    <p style={{ fontSize: 14, color: 'var(--td-text-tertiary)' }}>No stalled return settlements.</p>
+                  ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                        <caption className="sr-only">Return settlements that were claimed but never applied</caption>
+                        <thead>
+                          <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
+                            <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600 }}>Transaction</th>
+                            <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600 }}>Order status</th>
+                            <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600 }}>Unapplied steps</th>
+                            <th scope="col" style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600 }}>Blocker</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {stalled.map((row) => (
+                            <tr key={row.transactionId} style={{ borderBottom: '1px solid var(--td-border-light)' }}>
+                              <td style={{ padding: '10px 12px', fontFamily: 'monospace', wordBreak: 'break-all' }}>{row.transactionId}</td>
+                              <td style={{ padding: '10px 12px' }}>{row.status || '—'}</td>
+                              <td style={{ padding: '10px 12px' }}>{(row.steps || []).join(', ') || '—'}</td>
+                              <td style={{ padding: '10px 12px', color: 'var(--td-text-tertiary)' }}>{(row.blockers || []).join(', ') || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+            {settlementAudit?.alertDelivery && !settlementAudit.alertDelivery.configured && (
+              <p
+                role="status"
+                style={{ marginTop: 12, padding: '10px 12px', borderRadius: 'var(--td-radius-sm)', background: 'rgba(255,23,68,0.08)', color: 'var(--td-error)', fontSize: 13 }}
+              >
+                No alert delivery path is configured on this deployment, so the daily stalled-settlement alert only reaches the server log. Watch this panel, or set ALERT_EMAILS / ADMIN_EMAILS with an email API key, or ALERT_WEBHOOK_URL.
+              </p>
+            )}
+          </div>
         </div>
       )}
 

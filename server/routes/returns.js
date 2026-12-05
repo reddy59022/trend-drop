@@ -440,17 +440,24 @@ router.put('/:id/deny', auth, async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid return ID' });
     }
-    const returnRequest = await Return.findById(req.params.id);
+    let returnRequest = await Return.findById(req.params.id);
     if (!returnRequest) return res.status(404).json({ message: 'Return not found' });
     if (returnRequest.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
-    if (returnRequest.status !== 'pending') {
+    // DENY IS A CLAIM, not a read-then-save. A deny that read 'pending' and
+    // then saved 'denied' overwrote an approval that had already bought the
+    // prepaid label, leaving paid postage attached to a denied return and the
+    // order in "return accepted" while the return said "denied".
+    const denied = await Return.findOneAndUpdate(
+      { _id: returnRequest._id, seller: req.user._id, status: 'pending' },
+      { $set: { status: 'denied', denialReason: req.body.reason || 'Return denied by seller' } },
+      { new: true },
+    );
+    if (!denied) {
       return res.status(400).json({ message: 'Return is not in pending status' });
     }
-    returnRequest.status = 'denied';
-    returnRequest.denialReason = req.body.reason || 'Return denied by seller';
-    await returnRequest.save();
+    returnRequest = denied;
     // Sync to Transaction lifecycle
     const txn = await Transaction.findById(returnRequest.transaction);
     if (txn && isValidTransition(txn.status, orderStates.RETURN_REJECTED)) {
@@ -479,7 +486,7 @@ router.put('/:id/ship', auth, async (req, res) => {
     if (!isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: 'Invalid return ID' });
     }
-    const returnRequest = await Return.findById(req.params.id);
+    let returnRequest = await Return.findById(req.params.id);
     if (!returnRequest) return res.status(404).json({ message: 'Return not found' });
     if (returnRequest.buyer.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
@@ -489,8 +496,25 @@ router.put('/:id/ship', auth, async (req, res) => {
     }
     // A buyer using the prepaid label may not send a tracking number back;
     // the generated carrier number is authoritative and must be propagated
-    // to the transaction so the return cron can poll it.
-    returnRequest.trackingNumber = req.body.trackingNumber || returnRequest.returnTrackingNumber || '';
+    // to the transaction so the return cron can poll it. A buyer who posts the
+    // parcel themselves supplies the only number that exists.
+    const suppliedTracking = typeof req.body.trackingNumber === 'string'
+      ? req.body.trackingNumber.trim()
+      : '';
+    const authoritativeTracking = suppliedTracking || returnRequest.returnTrackingNumber || '';
+    // Claim the shipping event atomically: two racing "I shipped it" requests
+    // both appended tracking history and both notified the seller.
+    const claimedShip = await Return.findOneAndUpdate(
+      { _id: returnRequest._id, buyer: req.user._id, status: 'approved' },
+      { $set: { trackingNumber: authoritativeTracking } },
+      { new: true },
+    );
+    if (!claimedShip) {
+      return res.status(400).json({ message: 'This return has already been shipped' });
+    }
+    // The Return document is the claim's own copy: keep the caller's view in
+    // sync with what the atomic write stored.
+    returnRequest = claimedShip;
     const txn = await Transaction.findById(returnRequest.transaction);
     if (txn) {
       txn.returnDetails = {
@@ -700,14 +724,17 @@ router.put('/:id/receive', auth, async (req, res) => {
         );
         return res.status(502).json({ message: 'Refund could not be processed. Please retry.' });
       }
-      // Credit is restored only after the provider accepted any cash refund,
-      // and the transaction marker makes a retried receive idempotent.
-      await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
     } else {
       // Legacy rows without a provider reference: nothing can be refunded at
       // Stripe, and the response must say so instead of implying it was.
       recordProviderSettlement(returnRequest, 'missing_payment_reference');
     }
+    // ACCOUNT CREDIT IS LOCAL MONEY. It was spent on this order, so it must come
+    // back whether or not there was a card charge to refund. Restoring it only
+    // inside the provider branch closed a return without paying the buyer any of
+    // the credit they had spent. The transaction marker keeps a retry
+    // idempotent, and the cash refund above still happens first.
+    await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
 
     // Provider refund succeeded; now unwind local inventory and ledger exactly
     // once. Each step is claimed on the transaction before it runs, so a retry
@@ -773,7 +800,11 @@ router.put('/:id/receive', auth, async (req, res) => {
     if (isValidTransition(txn.status, orderStates.REFUNDED)) {
       txn.status = orderStates.REFUNDED;
       txn.returnDetails = { ...txn.returnDetails, receivedAt: new Date(), inspectionNotes: req.body.inspectionNotes || '' };
-      txn.payout = { status: 'refunded', processedAt: new Date() };
+      // Keep the payout record's identity: replacing the whole subdocument
+      // dropped `transactionId` (the provider refund reference) and the payout
+      // amount, so a later reconciliation could no longer match the refund to
+      // the payout it reverses.
+      txn.payout = { ...(txn.payout || {}), status: 'refunded', processedAt: new Date() };
       await txn.save();
       await markReturnSettlementComplete(txn._id);
       try { await syncOrderFromTransaction(txn, orderStates.REFUNDED); } catch {}

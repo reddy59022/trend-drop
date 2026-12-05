@@ -168,11 +168,13 @@ function scopeOrderTotalsForViewer(order, role, userId) {
  * Payment state the viewer is allowed to receive.
  *
  * `payment.totalHeld` is what the buyer's card was captured for: the WHOLE
- * order. A seller fulfilled part of that order, so they receive the amount held
- * for their own lines — the same figure as their scoped totals — instead of the
- * checkout total, which would disclose the other sellers' amounts. The
- * provider's payment-intent reference belongs to the buyer and never reaches a
- * seller payload.
+ * order, in the card-charge currency (USD). A seller fulfilled part of that
+ * order, so they receive their own share of THAT figure — proportional to the
+ * market-currency value of their lines — instead of the checkout total. The
+ * share is allocated from the held amount itself, so amount and currency always
+ * describe the same money even on a legacy order whose payment was recorded in
+ * the market currency. The provider's payment-intent reference belongs to the
+ * buyer and never reaches a seller payload.
  */
 function scopeOrderPaymentForViewer(order, role, userId, scopedTotals) {
   const payment = (order && order.payment) || {};
@@ -180,9 +182,18 @@ function scopeOrderPaymentForViewer(order, role, userId, scopedTotals) {
 
   const { paymentIntentId, ...rest } = payment;
   const totals = scopedTotals || scopeOrderTotalsForViewer(order, role, userId);
+  const orderTotals = (order && order.totals) || {};
+  const orderTotalCents = centsOf(orderTotals.total);
+  const shareLocalCents = centsOf(totals.total);
+  // A share cannot exist without an order total to take it from; answering 0 is
+  // honest, whereas charging the seller the whole hold would not be.
+  const ratio = orderTotalCents > 0 ? Math.min(shareLocalCents, orderTotalCents) / orderTotalCents : 0;
+  const shareOfHeld = (amount) => Math.round(centsOf(amount) * ratio) / 100;
+
   return {
     ...rest,
-    totalHeld: typeof totals.total === 'number' ? totals.total : 0,
+    totalHeld: shareOfHeld(payment.totalHeld),
+    refundAmount: shareOfHeld(payment.refundAmount),
   };
 }
 

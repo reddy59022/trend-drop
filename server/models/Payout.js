@@ -62,6 +62,14 @@ const payoutSchema = new mongoose.Schema({
   paidAt: {
     type: Date,
   },
+  // When the payout ledger row was reversed. Several paths `$set` this
+  // (`cron.js` auto-cancel, `routes/escrow.js`, `routes/orderLifecycle.js`);
+  // with no schema path, Mongoose strict mode silently dropped every one, so a
+  // refunded payout carried no refund date at all.
+  refundedAt: {
+    type: Date,
+    default: null,
+  },
   // Seller balance tracking
   availableBalance: {
     type: Number,

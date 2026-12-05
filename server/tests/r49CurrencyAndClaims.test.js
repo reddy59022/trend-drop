@@ -36,7 +36,7 @@ const Auction = require('../models/Auction');
 const Order = require('../models/Order');
 const ShippingInsurance = require('../models/ShippingInsurance');
 const { collectAuctionPayment } = require('../services/auctionPayment');
-const { toUsdCents } = require('../config/currencies');
+const { toUsdCents, toUsdAmount } = require('../config/currencies');
 const { getJwtSecret } = require('../config/security');
 
 const JWT_SECRET = getJwtSecret();
@@ -125,8 +125,12 @@ test('R49.1 a won auction order records its captured payment in the auction curr
   const order = await Order.findOne({ 'items.transaction': transaction._id }).lean();
   expect(order).toBeTruthy();
   expect(order.currency).toBe('EUR');
-  expect(order.payment.currency).toBe('EUR');
-  expect(order.payment.totalHeld).toBe(108);
+  // `payment` describes the CARD CHARGE, which the platform always captures in
+  // USD (routes/payments.js records the same for a normal checkout order).
+  // Recording a EUR amount here labelled a EUR hold against a USD intent, so a
+  // later refund/reconciliation read the wrong amount and currency.
+  expect(order.payment.currency).toBe('USD');
+  expect(order.payment.totalHeld).toBe(toUsdAmount(108, 'EUR'));
 });
 
 test('R49.2 an insurance payout records the normalised currency it paid in', async () => {

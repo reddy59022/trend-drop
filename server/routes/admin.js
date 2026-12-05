@@ -22,6 +22,7 @@ const { claimTransaction } = require('../utils/claims');
 const { findPaymentIntent, retrievePaymentIntent, issueRefund, releaseAuthorization } = require('../config/payments');
 const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('./orderLifecycle');
 const { reconcileSettlements } = require('../utils/settlementAudit');
+const { describeOperationalAlertDelivery } = require('../config/email');
 const { disconnectUser } = require('../websocket');
 const { CONTACT_EMAIL } = require('../config/contact');
 const { toUsdAmount } = require('../config/currencies');
@@ -990,7 +991,11 @@ router.get('/settlements/audit', async (req, res) => {
   try {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 5000);
     const report = await reconcileSettlements({ apply: false, limit });
-    res.json(report);
+    // The nightly audit only emails its findings; a deployment with no mail or
+    // webhook transport logs and skips. Report the live delivery path with the
+    // findings so ops can see the queue in the panel AND know whether the alert
+    // that is supposed to reach them is even configured.
+    res.json({ ...report, alertDelivery: describeOperationalAlertDelivery() });
   } catch (error) {
     console.error('Settlement audit error:', error.message);
     res.status(500).json({ message: 'Failed to audit settlements' });

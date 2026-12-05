@@ -354,6 +354,29 @@ const sendOperationalAlert = async ({ subject, text }) => {
   }
 };
 
+/**
+ * Whether an operational alert can actually reach a human on THIS deployment.
+ *
+ * The nightly integrity audits log and skip when neither transport is
+ * configured, so "we sent an alert" was unverifiable from outside the process:
+ * the only way to prove the pager works was to read the platform's secrets. This
+ * describes the live configuration (presence only — never addresses) so the admin
+ * panel and the deploy check can report it.
+ */
+const describeOperationalAlertDelivery = () => {
+  const recipients = operationalAlertRecipients();
+  const email = hasApiKey() && recipients.length > 0;
+  const webhook = Boolean(ALERT_WEBHOOK_URL);
+  return {
+    email,
+    webhook,
+    recipientCount: recipients.length,
+    configured: email || webhook,
+    // How an alert leaves the process when email is unavailable:
+    fallback: webhook ? 'webhook' : 'none',
+  };
+};
+
 module.exports = {
   warnIfSenderNotConfigured,
   FALLBACK_SENDER_EMAIL,
@@ -361,4 +384,5 @@ module.exports = {
   sendPasswordResetEmail,
   sendOperationalAlert,
   getOperationalAlertRecipientKey,
+  describeOperationalAlertDelivery,
 };

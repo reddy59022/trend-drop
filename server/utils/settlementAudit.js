@@ -226,7 +226,14 @@ const reconcileSettlements = async ({ apply = false, now = Date.now(), limit = 5
     'payout.status': { $ne: 'refunded' },
     'settlementAudit.verdict': { $nin: TERMINAL_VERDICTS },
   })
-    .sort({ createdAt: 1 })
+    // Rows this repair has already concluded it cannot pay (`unknown`,
+    // `conflict`, `out_of_scope`) stay queued and are re-examined every run.
+    // Ordering by `createdAt` let them occupy the whole limited window for
+    // ever: once `limit` such rows existed, a NEW withheld order was never
+    // scanned and the run kept reporting there was nothing to pay. Scanning
+    // never-audited rows first (a missing `reconciledAt` sorts before any date)
+    // guarantees forward progress without hiding the unpairable rows.
+    .sort({ 'settlementAudit.reconciledAt': 1, createdAt: 1 })
     .limit(Math.max(1, limit));
 
   // A refunded ledger row outranks anything the transaction claims about itself.
@@ -297,18 +304,32 @@ const reconcileSettlements = async ({ apply = false, now = Date.now(), limit = 5
             // The recorded verdict is the outcome, not the input: the row is
             // paid, terminal, and must never be picked up as pending again.
             audit.verdict = verdicts.RELEASED;
-            await stampReconciled(txn, seller, audit, now);
             action = 'released';
             released.push({
               transactionId: audit.transactionId,
               sellerId: audit.sellerId,
               earnings: audit.earnings,
             });
+            // The money has ALREADY moved, so a failed trail write must not
+            // throw out of the loop: that abandoned every remaining withheld
+            // order in the batch after paying the first one. The row is picked
+            // up again next run, where the settlement key proves it is paid.
+            try {
+              await stampReconciled(txn, seller, audit, now);
+            } catch (stampError) {
+              counts.failed += 1;
+              console.error(`[RECONCILE] Settlement ${audit.transactionId} paid but not stamped:`, stampError.message);
+            }
           } else {
             // A concurrent sweep (or an earlier crash) already paid it.
             audit.verdict = verdicts.ALREADY_PAID;
             if (!audit.evidence.includes('settlement_key')) audit.evidence.push('settlement_key');
-            await stampReconciled(txn, seller, audit, now);
+            try {
+              await stampReconciled(txn, seller, audit, now);
+            } catch (stampError) {
+              counts.failed += 1;
+              console.error(`[RECONCILE] Settlement ${audit.transactionId} stamp failed:`, stampError.message);
+            }
           }
         } catch (error) {
           // Leave the row unstamped: the next run retries it, and because the

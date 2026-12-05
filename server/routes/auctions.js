@@ -437,20 +437,24 @@ router.get('/:id', optionalAuth, async (req, res) => {
     // winner (or seller/admin reviewing) receives the payment summary.
     let pendingPayment = null;
     if (req.user) {
-      const isWinner = auction.winner && String(auction.winner) === String(req.user._id);
-      if (isWinner) {
-        const txn = await Transaction.findOne({ auction: auction._id })
-          .select('status currency itemPrice paymentBreakdown paymentIntentId')
-          .lean();
-        if (txn) {
-          pendingPayment = {
-            transactionId: txn._id,
-            amount: txn.paymentBreakdown?.totalPaid ?? txn.itemPrice ?? 0,
-            currency: (txn.currency || auction.currency || 'USD').toUpperCase(),
-            paid: Boolean(txn.paymentBreakdown?.paymentIntentId) || txn.status !== 'pending',
-            status: txn.status,
-          };
-        }
+      const isWinner = Boolean(auction.winner) && String(auction.winner) === String(req.user._id);
+      // The win belongs to whoever the order was written for. Matching only on
+      // `auction.winner` hid the payment summary whenever the winner field was
+      // not the field that got persisted first, leaving the buyer on a page with
+      // no way to pay for an order that already existed.
+      const txn = await Transaction.findOne(
+        isWinner ? { auction: auction._id } : { auction: auction._id, buyer: req.user._id },
+      )
+        .select('status currency itemPrice paymentBreakdown paymentIntentId')
+        .lean();
+      if (txn) {
+        pendingPayment = {
+          transactionId: txn._id,
+          amount: txn.paymentBreakdown?.totalPaid ?? txn.itemPrice ?? 0,
+          currency: (txn.currency || auction.currency || 'USD').toUpperCase(),
+          paid: Boolean(txn.paymentBreakdown?.paymentIntentId) || txn.status !== 'pending',
+          status: txn.status,
+        };
       }
     }
     
@@ -582,7 +586,12 @@ router.post('/:id/bid-intent', auth, async (req, res) => {
       try {
         await releaseAuthorization(stale.paymentIntentId);
       } catch (releaseError) {
+        // The provider did NOT free this hold. Recording it as released hid a
+        // still-live authorization from the release-retry job (which only looks
+        // at `authorized` rows), so the bidder's money stayed frozen until their
+        // bank dropped it. Leave it authorized so a retry can still free it.
         console.error('Previous bid authorization release failed:', releaseError.message);
+        continue;
       }
       stale.status = 'released';
       stale.releasedAt = new Date();
@@ -765,14 +774,21 @@ router.post('/:id/bids', auth, async (req, res) => {
     if (!updatedAuction) {
       // This bid lost the race, so release the hold it created immediately
       // instead of freezing the bidder's card until the auction ends.
+      let holdFreed = true;
       try {
         await releaseAuthorization(authorization.paymentIntentId);
       } catch (releaseError) {
+        // The losing bid must not keep a live hold, but a failed release cannot
+        // be recorded as a success: the retry job frees rows that are still
+        // `authorized`, and nothing else would ever free this one.
+        holdFreed = false;
         console.error('Superseded bid authorization release failed:', releaseError.message);
       }
-      authorization.status = 'released';
-      authorization.releasedAt = new Date();
-      await authorization.save();
+      if (holdFreed) {
+        authorization.status = 'released';
+        authorization.releasedAt = new Date();
+        await authorization.save();
+      }
       return res.status(409).json({ message: 'Auction bid was superseded. Please submit a higher bid.' });
     }
 
@@ -786,7 +802,10 @@ router.post('/:id/bids', auth, async (req, res) => {
       try {
         await releaseAuthorization(stale.paymentIntentId);
       } catch (releaseError) {
+        // Still held at the provider: keep it retryable instead of hiding it
+        // behind a 'released' label (the retry job only reads 'authorized').
         console.error('Previous bid authorization release failed:', releaseError.message);
+        continue;
       }
       stale.status = 'released';
       stale.releasedAt = new Date();

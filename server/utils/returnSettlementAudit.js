@@ -165,19 +165,37 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
   };
   const findings = [];
   const stalled = [];
+  // Stalls nobody has been paged about yet. The queue above keeps EVERY
+  // unresolved stall (it must stay visible while the gap exists), but an alert
+  // must fire once per stall: paging nightly about the same row trains ops to
+  // ignore the channel, which is how a real new stall gets missed.
+  const newlyStalled = [];
   const backfilled = [];
 
   const candidates = await Transaction.find({
     // Non-empty confirmation-aware claim list: rows claimed by an older deploy
     // cannot be audited and are not reported as gaps.
     'returnSettlement.confirmed.0': { $exists: true },
-    'returnSettlement.audit.checkedAt': null,
+    // An unresolved stall stays in the queue. `checkedAt` alone made a stall
+    // terminal after ONE report, so the nightly alert, the admin queue and the
+    // metric all went quiet while the gap was still there — exactly the loss
+    // this audit exists to surface.
+    $or: [
+      { 'returnSettlement.audit.checkedAt': null },
+      { 'returnSettlement.audit.verdict': verdicts.STALLED },
+    ],
   })
-    .sort({ updatedAt: 1 })
+    // Least-recently-examined first. `in_progress` rows are deliberately never
+    // concluded (they are re-checked), so without a sighting stamp a handful of
+    // live settlements kept winning the same limited slots and hid an older,
+    // abandoned settlement behind them.
+    .sort({ 'returnSettlement.audit.lastSeenAt': 1, updatedAt: 1 })
     .limit(Math.max(1, limit))
     .lean();
 
-  if (candidates.length === 0) return { dryRun: !apply, scanned: 0, counts, findings, stalled, backfilled };
+  if (candidates.length === 0) {
+    return { dryRun: !apply, scanned: 0, counts, findings, stalled, newlyStalled, backfilled };
+  }
 
   const ids = candidates.map((txn) => txn._id);
   const refundedPayouts = new Set(
@@ -203,12 +221,16 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
     counts[audit.verdict] = (counts[audit.verdict] || 0) + 1;
 
     if (audit.verdict === verdicts.STALLED) {
-      stalled.push({
+      const row = {
         transactionId: audit.transactionId,
         status: audit.status,
         steps: audit.unapplied.filter((entry) => !entry.proved).map((entry) => entry.step),
         blockers: audit.blockers,
-      });
+      };
+      stalled.push(row);
+      // Never delivered != reported once: a failed send leaves `reportedAt`
+      // empty so the next run pages again.
+      if (!txn.returnSettlement?.audit?.reportedAt) newlyStalled.push(row);
       console.error(
         `[AUDIT] Return settlement ${audit.transactionId} claimed but never applied:`
         + ` ${audit.unapplied.filter((entry) => !entry.proved).map((entry) => entry.step).join(',')}`
@@ -220,13 +242,30 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
     // `in_progress` is "come back later", not a conclusion. Stamping it would
     // permanently exclude a settlement that is about to become a stall — the
     // scheduled audit would review it exactly once, too early, and never again.
-    if (!apply || audit.verdict === verdicts.IN_PROGRESS) continue;
+    // A sighting stamp is not a conclusion: it is re-checked next run, but it no
+    // longer holds the head of the queue.
+    if (audit.verdict === verdicts.IN_PROGRESS) {
+      if (apply) {
+        await Transaction.updateOne(
+          { _id: txn._id },
+          { $set: { 'returnSettlement.audit.lastSeenAt': new Date(now) } },
+        ).catch((error) => {
+          counts.failed += 1;
+          console.error(`[AUDIT] Could not record sighting for ${audit.transactionId}:`, error.message);
+        });
+      }
+      continue;
+    }
+    if (!apply) continue;
 
     const set = {
       'returnSettlement.audit.verdict': audit.verdict,
       'returnSettlement.audit.unapplied': audit.unapplied.map((entry) => entry.step),
       'returnSettlement.audit.blockers': audit.blockers,
       'returnSettlement.audit.checkedAt': new Date(now),
+      // Also a sighting: a re-reported stall moves to the back of the queue so
+      // it cannot crowd out settlements nobody has examined yet.
+      'returnSettlement.audit.lastSeenAt': new Date(now),
     };
     // Prove-then-backfill: only effects a durable record already confirms.
     for (const entry of audit.unapplied) {
@@ -244,7 +283,7 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
     });
   }
 
-  return { dryRun: !apply, scanned: candidates.length, counts, findings, stalled, backfilled };
+  return { dryRun: !apply, scanned: candidates.length, counts, findings, stalled, newlyStalled, backfilled };
 };
 
 module.exports = {
