@@ -13,8 +13,10 @@ router.get('/', auth, async (req, res) => {
     // Clamped like every other list endpoint: without a limit the seller
     // downloaded their whole inventory table on every page view (a shop with
     // thousands of SKUs transferred thousands of rows per navigation).
-    const page = Math.max(1, Math.min(asNumber(req.query.page, 1) || 1, 100));
-    const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
+    // asNumber already substitutes the default for missing/garbage values, so
+    // no extra `|| default` guard is needed here (Math.max handles 0/negatives).
+    const page = Math.max(1, Math.min(asNumber(req.query.page, 1), 100));
+    const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20), 50));
     const inventory = await Inventory.find({ seller: req.user._id })
       .limit(limit)
       .skip((page - 1) * limit)

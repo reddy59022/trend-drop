@@ -354,6 +354,15 @@ test('D12 inventory listing honours limit and pagination', async () => {
   expect(res.status).toBe(200);
   const body = Array.isArray(res.body) ? res.body : res.body.items;
   expect(body).toHaveLength(2);
+
+  // A nonsense page/limit must fall back to the defaults instead of producing
+  // a NaN skip (which Mongoose rejects as a 500).
+  const garbage = await api
+    .get('/api/inventory?page=abc&limit=abc')
+    .set('Authorization', `Bearer ${sellerToken}`);
+  expect(garbage.status).toBe(200);
+  const garbageBody = Array.isArray(garbage.body) ? garbage.body : garbage.body.items;
+  expect(garbageBody).toHaveLength(6);
 });
 
 // ---------------------------------------------------------------------------
