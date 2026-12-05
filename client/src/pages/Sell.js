@@ -289,8 +289,13 @@ const Sell = () => {
       }
       
       const res = await api.post('/listings', data, { headers: { 'Content-Type': 'multipart/form-data' } });
-      toast.success('Listing created!');
-      navigate(`/listing/${res.data._id}`);
+      // POST /api/listings answers `{ listing }`, not the listing itself: reading
+      // `res.data._id` navigated every successful publish to /listing/undefined,
+      // so the seller was shown "Could not load this listing" right after their
+      // item went live.
+      const created = res.data?.listing || res.data;
+      toast.success('Listing published — your item is live.');
+      navigate(created?._id ? `/listing/${created._id}` : '/sell');
     } catch (error) {
       // "Failed" alone leaves the seller with no idea what to fix.
       toast.error(error.response?.data?.message
