@@ -4,6 +4,8 @@ const mongoose = require('mongoose');
 const { auth } = require('../middleware/auth');
 const Offer = require('../models/Offer');
 const Listing = require('../models/Listing');
+const { isValidObjectId } = require('../utils/validators');
+const { roundToCurrency } = require('../utils/money');
 
 // GET /api/offer-sharing/stats - Get sharing statistics
 router.get('/stats', auth, async (req, res) => {
@@ -62,7 +64,18 @@ router.post('/to-likers/:listingId', auth, async (req, res) => {
     }
 
     // Create offers for all likers
-    const likers = listing.likes || [];
+    // Repeat shares used to pile a second live offer onto every liker, so a
+    // buyer saw duplicate negotiations for one item. Skip anyone who already
+    // holds a live offer, and never offer the seller their own item.
+    const likerIds = [...new Set((listing.likes || []).map(String))]
+      .filter((id) => id !== String(req.user._id));
+    const activeOffers = await Offer.find({
+      listing: listingId,
+      buyer: { $in: likerIds },
+      status: { $in: ['pending', 'countered', 'buyer_countered', 'accepted'] },
+    }).select('buyer').lean();
+    const alreadyHasOffer = new Set(activeOffers.map((o) => String(o.buyer)));
+    const likers = likerIds.filter((id) => !alreadyHasOffer.has(id));
     const offers = [];
 
     for (const likerId of likers) {
@@ -102,8 +115,13 @@ router.post('/bundle', auth, async (req, res) => {
   try {
     const { listingIds, buyerId } = req.body;
 
-    if (!listingIds || listingIds.length < 2) {
+    // A string of length >= 2 used to sail through the length check and then
+    // crash on `$in` (CastError -> 500).
+    if (!Array.isArray(listingIds) || listingIds.length < 2) {
       return res.status(400).json({ message: 'At least 2 listings required for bundle' });
+    }
+    if (listingIds.some((id) => !isValidObjectId(id))) {
+      return res.status(400).json({ message: 'listingIds contains an invalid id' });
     }
 
     // GA-7d: a bundle offer is an offer TO a buyer — without a valid buyer
@@ -118,6 +136,9 @@ router.post('/bundle', auth, async (req, res) => {
 
     // Verify all listings belong to user
     const listings = await Listing.find({ _id: { $in: listingIds } });
+    if (listings.length !== listingIds.length) {
+      return res.status(400).json({ message: 'One or more bundled listings were not found' });
+    }
     const allBelongToUser = listings.every(l => l.seller.toString() === req.user._id.toString());
     if (!allBelongToUser) {
       return res.status(403).json({ message: 'Can only bundle your own listings' });
@@ -129,23 +150,30 @@ router.post('/bundle', auth, async (req, res) => {
     if (unavailable.length > 0) {
       return res.status(400).json({ message: 'One or more bundled listings are no longer available' });
     }
-    if (listings.length !== listingIds.length) {
-      return res.status(400).json({ message: 'One or more bundled listings were not found' });
+
+    // One bundle is sold for one price in one currency: summing a EUR price and
+    // a USD price produced a number that was neither, labelled with the first
+    // listing's currency.
+    const currenciesUsed = new Set(listings.map((l) => String(l.currency || 'USD').toUpperCase()));
+    if (currenciesUsed.size > 1) {
+      return res.status(400).json({ message: 'Bundled listings must share one currency' });
     }
+    const bundleCurrency = [...currenciesUsed][0];
 
     const totalAmount = listings.reduce((sum, l) => sum + l.price, 0);
     const bundleDiscount = 0.9; // 10% discount on bundles
+    const bundleAmount = roundToCurrency(totalAmount * bundleDiscount, bundleCurrency);
 
     const offer = await Offer.create({
       listing: listingIds[0], // Primary listing
       seller: req.user._id,
       buyer: buyerId,
-      amount: totalAmount * bundleDiscount,
+      amount: bundleAmount,
       originalPrice: totalAmount,
       status: 'pending',
       isBundle: true,
       bundleItems: listingIds,
-      currency: listings[0].currency || 'USD',
+      currency: bundleCurrency,
     });
 
     res.json(offer);
@@ -169,6 +197,14 @@ router.post('/share/:offerId', auth, async (req, res) => {
       return res.status(400).json({ message: 'friendIds contains an invalid id' });
     }
 
+    // Two entries for the same friend used to create two identical offers, and
+    // the seller could "share" an offer with themselves.
+    const uniqueFriendIds = [...new Set(friendIds.map(String))]
+      .filter((id) => id !== String(req.user._id));
+    if (uniqueFriendIds.length === 0) {
+      return res.status(400).json({ message: 'friendIds must include at least one other user' });
+    }
+
     const offer = await Offer.findById(offerId);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });
@@ -180,7 +216,7 @@ router.post('/share/:offerId', auth, async (req, res) => {
     
     // Create new offers for friends
     const newOffers = [];
-    for (const friendId of friendIds) {
+    for (const friendId of uniqueFriendIds) {
       const newOffer = await Offer.create({
         listing: offer.listing,
         seller: offer.seller,

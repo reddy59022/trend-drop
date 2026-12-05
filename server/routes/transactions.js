@@ -265,6 +265,14 @@ router.post('/guest', async (req, res) => {
       return res.status(400).json({ message: 'Complete shipping address is required' });
     }
 
+    // Hostile-input guard: this endpoint is unauthenticated, so a truthy but
+    // uncastable listingId (123, {}, "abc") used to reach findById() and throw
+    // a CastError -> 500. Validate before querying (parity with the
+    // authenticated purchase path).
+    if (!isValidObjectId(listingId)) {
+      return res.status(400).json({ message: 'Invalid listingId' });
+    }
+
     const listing = await Listing.findById(listingId);
     if (!listing) {
       return res.status(404).json({ message: 'Listing not found' });
@@ -813,6 +821,11 @@ router.post('/offer/:offerId', auth, async (req, res) => {
   const rollback = createPurchaseRollback();
   try {
     const { offerId } = req.params;
+    // Hostile-input guard: a malformed id reached findById() and threw a
+    // CastError -> 500 (parity with the other purchase paths).
+    if (!isValidObjectId(offerId)) {
+      return res.status(400).json({ message: 'Invalid offerId' });
+    }
     const offer = await Offer.findById(offerId);
     if (!offer) {
       return res.status(404).json({ message: 'Offer not found' });

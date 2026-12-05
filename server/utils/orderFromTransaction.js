@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const Order = require('../models/Order');
 const { toUsdAmount } = require('../config/currencies');
 
@@ -81,17 +82,38 @@ const buildOrderForTransaction = ({
   };
 };
 
+// `orderNumber` is a random 6-digit value with a unique index, so a collision is
+// a matter of volume, not of correctness. Swallowing the duplicate-key error
+// dropped the whole order for a paid sale (the seller then had money and
+// nothing to ship from). A duplicate number is retried with a fresh one; any
+// other failure keeps the old best-effort behaviour.
+const generateOrderNumber = () => `TD-${crypto.randomInt(100000, 1000000)}`;
+
+const isDuplicateOrderNumber = (error) => Boolean(error)
+  && error.code === 11000
+  && ((error.keyPattern && error.keyPattern.orderNumber) || /orderNumber/.test(String(error.message || '')));
+
+const MAX_ORDER_NUMBER_ATTEMPTS = 3;
+
 /**
  * Persist the order. A grouping failure must never unwind a captured sale, so
  * it is logged and returned as `null` — the caller keeps the transaction.
  */
 const createOrderForTransaction = async (params) => {
-  try {
-    return await Order.create(buildOrderForTransaction(params));
-  } catch (error) {
-    console.error('Order creation failed (transaction still committed):', error.message);
-    return null;
+  for (let attempt = 0; attempt < MAX_ORDER_NUMBER_ATTEMPTS; attempt += 1) {
+    try {
+      const payload = buildOrderForTransaction(params);
+      // The first attempt lets the model mint its own number; a retry pins a
+      // fresh one so the same collision cannot repeat.
+      if (attempt > 0) payload.orderNumber = generateOrderNumber();
+      return await Order.create(payload);
+    } catch (error) {
+      if (isDuplicateOrderNumber(error) && attempt < MAX_ORDER_NUMBER_ATTEMPTS - 1) continue;
+      console.error('Order creation failed (transaction still committed):', error.message);
+      return null;
+    }
   }
+  return null;
 };
 
-module.exports = { buildOrderForTransaction, createOrderForTransaction };
+module.exports = { buildOrderForTransaction, createOrderForTransaction, generateOrderNumber };

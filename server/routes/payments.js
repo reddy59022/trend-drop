@@ -2151,6 +2151,14 @@ router.post('/confirm', auth, async (req, res) => {
       return res.status(403).json({ message: earlyBinding.reason });
     }
 
+    // Hostile-input guard: a malformed listingId reached Listing.findById() and
+    // threw a CastError -> 500, leaving the buyer's authorization held on their
+    // card. Refuse with 400 and return the (single-unit, unused) hold.
+    if (!isValidObjectId(listingId)) {
+      const voided = await voidStrandedSingleUnitIntent(paymentIntent, paymentIntentId, req.user._id, listingId);
+      return res.status(400).json({ message: 'Invalid listingId', paymentReleased: voided });
+    }
+
     const existingTxn = await Transaction.findOne({
       $or: [
         { 'payout.transactionId': paymentIntentId },
@@ -2948,12 +2956,14 @@ router.post('/cancel-payment', auth, async (req, res) => {
     }
 
     // Ownership gate: the authenticated user must be the buyer who authorized
-    // it. Guest intents carry only guestEmail, so the old buyerId-only check
-    // let ANY logged-in user cancel a stranger's guest hold while the guest
-    // themselves (no session) could not.
+    // it. Guest intents carry only guestEmail and have no session identity to
+    // compare against, so they are never releasable here. The check FAILS
+    // CLOSED: an intent with neither buyerId nor guestEmail (legacy/mock rows)
+    // used to skip the mismatch arm entirely and let ANY logged-in user release
+    // a hold that was not theirs.
     const intentBuyerId = intent.metadata?.buyerId;
-    const isGuestIntent = !intentBuyerId && Boolean(intent.metadata?.guestEmail);
-    if (intentBuyerId ? intentBuyerId !== userId : isGuestIntent) {
+    const ownsIntent = Boolean(intentBuyerId) && String(intentBuyerId) === userId;
+    if (!ownsIntent) {
       return res.status(403).json({
         message: 'You are not authorized to cancel this payment',
       });

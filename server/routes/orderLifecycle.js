@@ -210,12 +210,18 @@ const syncOrderFromTransaction = async (txn, newStatus, refundAmount = 0) => {
 router.get('/', auth, async (req, res) => {
   try {
     const userId = req.user._id.toString();
+    // Bounded result set: the list used to load and fully populate EVERY order
+    // a buyer or seller had ever placed into one response. `limit` is opt-in
+    // for clients that page; the default stays generous but finite.
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Math.min(Math.max(1, Number.isNaN(rawLimit) ? 100 : rawLimit), 200);
     const orders = await Order.find({ $or: [{ buyer: req.user._id }, { sellers: req.user._id }] })
       .populate('items.listing', 'title images price currency brand condition size')
       .populate('items.transaction')
       .populate('buyer', 'name avatar email')
       .populate('sellers', 'name avatar')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(limit);
 
     const enriched = orders.map((o) => {
       // A deleted buyer/seller populates to null; reading `_id` off it used to
@@ -241,7 +247,7 @@ router.get('/', auth, async (req, res) => {
       };
     });
 
-    res.json({ orders: enriched });
+    res.json({ orders: enriched, limit });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });
@@ -356,6 +362,9 @@ router.post('/:id/ship', auth, async (req, res) => {
       });
     }
 
+    const previousShipmentStatus = shipment.status;
+    const previousTracking = shipment.trackingNumber || '';
+    const previousCarrier = shipment.carrier || '';
     shipment.status = 'shipped';
     shipment.trackingNumber = platformTracking;
     if (platformCarrier) shipment.carrier = platformCarrier;
@@ -406,7 +415,24 @@ router.post('/:id/ship', auth, async (req, res) => {
         });
       }
     } catch (syncErr) {
+      // The order said "shipped" but the sale underneath it did not move. A
+      // swallowed error here left the parcel dispatched in the UI while the
+      // transaction stayed 'paid' — and a 'paid' order is still cancellable, so
+      // the buyer could be refunded for an item already on its way. Undo the
+      // shipment and refuse the dispatch instead.
       console.error('Transaction sync error:', syncErr.message);
+      shipment.status = previousShipmentStatus;
+      shipment.trackingNumber = previousTracking;
+      shipment.carrier = previousCarrier;
+      shipment.shippedAt = null;
+      try {
+        await order.save();
+      } catch (rollbackErr) {
+        console.error('Shipment rollback save failed:', rollbackErr.message);
+      }
+      return res.status(502).json({
+        message: 'Shipment could not be confirmed with the payment ledger. Order not shipped — please retry.',
+      });
     }
 
     const userId = req.user._id.toString();

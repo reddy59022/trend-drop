@@ -184,6 +184,12 @@ orderSchema.virtual('totalAmount').get(function () {
 });
 
 orderSchema.statics.calculateBundleShipping = function (items) {
+  // An empty bundle has nothing to ship. Without this guard Math.max() of no
+  // arguments returned -Infinity and the quote poisoned every caller that
+  // rendered or persisted it.
+  if (!Array.isArray(items) || items.length === 0) {
+    return { shippingCost: 0, savings: 0, perItemOriginal: 0, currency: 'USD' };
+  }
   const perItemOriginal = items.reduce((sum, i) => sum + (i.shippingCost || 0), 0);
   const allFree = items.length > 0 && items.every((i) => i.freeShipping);
   const cost = allFree ? 0 : Math.max(...items.map((i) => i.shippingCost || 0));

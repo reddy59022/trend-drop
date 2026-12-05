@@ -63,6 +63,11 @@ const Parties = () => {
       toast.error('Please provide a valid start and end time');
       return;
     }
+    // A party that ends before it starts never opens and cannot be joined.
+    if (endTime.getTime() <= startTime.getTime()) {
+      toast.error('The end time must be after the start time');
+      return;
+    }
     try {
       await api.post('/parties', {
         ...newParty,
@@ -204,13 +209,20 @@ const Parties = () => {
                   >
                     <FaShare /> Share
                   </button>
-                  <button 
-                    className="btn btn-primary btn-sm" 
-                    onClick={() => handleJoin(party._id)}
-                    style={{ flex: 1 }}
-                  >
-                    <FaHeart /> Join Party
-                  </button>
+                  {user ? (
+                    <button 
+                      className="btn btn-primary btn-sm" 
+                      onClick={() => handleJoin(party._id)}
+                      style={{ flex: 1 }}
+                    >
+                      <FaHeart /> Join Party
+                    </button>
+                  ) : (
+                    // A guest's join request can only 401; send them to sign in.
+                    <Link to="/login" className="btn btn-primary btn-sm" style={{ flex: 1 }}>
+                      <FaHeart /> Sign in to join
+                    </Link>
+                  )}
                 </div>
               </div>
             </div>

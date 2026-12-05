@@ -76,14 +76,18 @@ const BulkListingManager = () => {
           await api.patch('/listings/bulk-status', { listingIds: selectedListings, status: 'draft' });
           toast.success(`${selectedListings.length} listings drafted`);
           break;
-        case 'price':
-          if (!bulkPrice) {
-            toast.error('Please enter a price');
+        case 'price': {
+          // A zero, negative or non-numeric value here rewrites the price of
+          // every selected listing; validate before the bulk write, not after.
+          const price = Number(bulkPrice);
+          if (!bulkPrice || !Number.isFinite(price) || price <= 0) {
+            toast.error('Enter a price greater than 0');
             return;
           }
-          await api.patch('/listings/bulk-price', { listingIds: selectedListings, price: parseFloat(bulkPrice) });
+          await api.patch('/listings/bulk-price', { listingIds: selectedListings, price });
           toast.success(`${selectedListings.length} prices updated`);
           break;
+        }
         case 'delete': {
           const ok = await confirmDialog({
             title: 'Delete listings?',

@@ -490,6 +490,13 @@ router.get('/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
+    // The seller document can be gone (an account removed outside the
+    // anonymize path). `listing.seller._id` then threw a TypeError for every
+    // signed-in viewer, so the item's page 500'd instead of 404ing.
+    if (!listing.seller) {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+
     // Drafts are visible only to their owner. Soft-deleted listings (written
     // by account deletion) must never be served again — they were previously
     // still publicly readable by id.
@@ -1008,12 +1015,17 @@ router.delete('/:id', auth, async (req, res) => {
       });
     }
 
-    // An active auction must be cancelled before its listing can be removed,
-    // otherwise auction settlement crashes and paid winners lose their item.
-    const activeAuction = await Auction.findOne({ listing: listing._id, status: 'active' });
-    if (activeAuction) {
+    // An auction that is live OR scheduled must be cancelled before its listing
+    // can be removed. Blocking only 'active' let a seller delete the item a
+    // scheduled auction was already advertising: the cron later activates an
+    // auction with no listing, and bidders hold a win over a phantom item.
+    const liveAuction = await Auction.findOne({
+      listing: listing._id,
+      status: { $in: ['active', 'scheduled'] },
+    });
+    if (liveAuction) {
       return res.status(400).json({
-        message: 'This listing has an active auction and cannot be deleted. Cancel the auction first.',
+        message: 'This listing has an auction and cannot be deleted. Cancel the auction first.',
       });
     }
 
@@ -1068,6 +1080,11 @@ router.post('/:id/boost', auth, async (req, res) => {
     }
     // Feature 3: a shop-boosted listing (source 'shop') may still be upgraded
     // with an individual boost; an already-individually-boosted listing can't.
+    // A boost buys marketplace placement. A draft, sold or out-of-stock listing
+    // cannot be seen, so boosting it charged the seller for nothing.
+    if (listing.status !== 'active' || !listing.available || listing.sold) {
+      return res.status(400).json({ message: 'Only an active, in-stock listing can be boosted' });
+    }
     if (listing.boost?.active && (listing.boost.source || 'listing') !== 'shop') {
       return res.status(400).json({ message: 'Listing is already boosted' });
     }
@@ -1293,26 +1310,49 @@ router.post('/:id/comment', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    listing.comments.unshift({ user: req.user._id, text: trimmedText });
-    await listing.save();
+    // ATOMIC COMMENT WRITE. `listing.comments.unshift()` + save() rewrote the
+    // WHOLE document: two comments posted together lost one (last writer wins),
+    // and a seeded listing whose fields no longer satisfy the schema (weight
+    // below the minimum) threw ValidationError — after the comment was written
+    // in memory — so commenting on it 500'd forever. One $push appends exactly
+    // this comment and validates nothing else.
+    await Listing.updateOne(
+      { _id: listing._id },
+      { $push: { comments: { $each: [{ user: req.user._id, text: trimmedText }], $position: 0 } } },
+    );
 
     if (listing.seller.toString() !== req.user._id.toString()) {
-      const seller = await User.findById(listing.seller);
-      if (seller) {
-        seller.notifications.unshift({
-          type: 'comment',
-          from: req.user._id,
-          listing: listing._id,
-          message: `${req.user.name} commented on "${listing.title}"`,
-        });
-        await seller.save();
+      // Atomic prepend for the same reasons: unshift + save() dropped any
+      // notification that arrived between the read and the write, and a legacy
+      // seller document failed full-document validation (losing the notice and
+      // 500ing a comment that was already stored).
+      try {
+        await User.updateOne(
+          { _id: listing.seller },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'comment',
+                  from: req.user._id,
+                  listing: listing._id,
+                  message: `${req.user.name} commented on "${listing.title}"`,
+                }],
+                $position: 0,
+              },
+            },
+          },
+        );
+      } catch (notifyError) {
+        console.error('Listing comment notification error:', notifyError.message);
       }
     }
 
-    const populated = await Listing.findById(req.params.id)
+    const populated = await Listing.findById(listing._id)
+      .select('comments')
       .populate('comments.user', 'name avatar');
 
-    res.json(populated.comments);
+    res.json(populated ? populated.comments : []);
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });
@@ -1326,7 +1366,15 @@ router.delete('/:id/comments/:commentId', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    const comment = listing.comments.id(req.params.commentId);
+    // DocumentArray#id() casts its argument, so a malformed comment id threw a
+    // CastError that surfaced as a 500 instead of a 400.
+    if (!isValidObjectId(req.params.commentId)) {
+      return res.status(400).json({ message: 'Invalid comment ID' });
+    }
+
+    const comment = (listing.comments || []).find(
+      (entry) => String(entry._id) === String(req.params.commentId),
+    );
     if (!comment) {
       return res.status(404).json({ message: 'Comment not found' });
     }
@@ -1336,10 +1384,15 @@ router.delete('/:id/comments/:commentId', auth, async (req, res) => {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
-    comment.deleteOne();
-    await listing.save();
+    // Atomic removal: save() re-validated the whole (possibly legacy) document
+    // and could resurrect a comment a concurrent request had just deleted.
+    await Listing.updateOne(
+      { _id: listing._id },
+      { $pull: { comments: { _id: req.params.commentId } } },
+    );
 
-    res.json(listing.comments);
+    const fresh = await Listing.findById(listing._id).select('comments');
+    res.json(fresh ? fresh.comments : []);
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Server error' });

@@ -71,9 +71,18 @@ router.post('/initiate', auth, async (req, res) => {
       return res.status(400).json({ message: 'Escrow amount must match the transaction total paid' });
     }
     
-    // Check if already in escrow
-    if (transaction.escrow?.status === 'active') {
+    // Escrow may only be STARTED from the inactive state. Allowing it from
+    // 'released'/'resolved'/'disputed' re-opened a settled hold: it wiped the
+    // release conditions and gave the same transaction a second settlement /
+    // refund path for money that had already moved.
+    const escrowStatus = transaction.escrow?.status || 'inactive';
+    if (escrowStatus === 'active') {
       return res.status(400).json({ message: 'Escrow already active for this transaction' });
+    }
+    if (escrowStatus !== 'inactive') {
+      return res.status(400).json({
+        message: `Escrow has already been settled for this transaction (${escrowStatus})`,
+      });
     }
     
     // Initialize escrow
@@ -221,6 +230,27 @@ router.post('/confirm-buyer', auth, async (req, res) => {
   }
 });
 
+// Claim an admin dispute resolution exactly once, BEFORE any money moves.
+// Two concurrent resolve-dispute requests used to both read 'disputed', both
+// refund the buyer at the provider and both restock the listing (double refund
+// out of platform funds). The guarded transition makes the loser a clean 409;
+// a failure downstream releases the claim back to 'disputed' so the dispute
+// stays retryable.
+const claimDisputedEscrow = (transactionId) => Transaction.findOneAndUpdate(
+  { _id: transactionId, 'escrow.status': 'disputed' },
+  { $set: { 'escrow.status': 'resolved', 'escrow.resolvedAt': new Date() } },
+  { new: true },
+);
+
+const releaseEscrowClaim = async (transactionId) => {
+  if (!transactionId) return false;
+  const result = await Transaction.updateOne(
+    { _id: transactionId, 'escrow.status': 'resolved', 'escrow.resolution': { $in: ['', null] } },
+    { $set: { 'escrow.status': 'disputed', 'escrow.resolvedAt': null } },
+  );
+  return Boolean(result && (result.modifiedCount ?? result.nModified));
+};
+
 // POST /api/escrow/confirm-seller - Seller confirms satisfaction with transaction
 router.post('/confirm-seller', auth, async (req, res) => {
   try {
@@ -346,6 +376,9 @@ router.post('/dispute', auth, async (req, res) => {
 
 // POST /api/escrow/resolve-dispute - Admin resolves escrow dispute
 router.post('/resolve-dispute', auth, async (req, res) => {
+  // Set once the provider has moved money (or the seller was credited). Read by
+  // the outer catch: a claim may only be handed back while nothing has settled.
+  let escrowSettled = false;
   try {
     const { transactionId, resolution } = req.body;
     
@@ -374,6 +407,15 @@ router.post('/resolve-dispute', auth, async (req, res) => {
       return res.status(400).json({ message: 'Escrow not in disputed state' });
     }
 
+    // CLAIM THE RESOLUTION BEFORE ANY MONEY MOVES. The read above is only a
+    // fast-fail; this guarded transition is what makes exactly one concurrent
+    // admin resolution own the settlement (the loser gets a clean 409 instead
+    // of a second refund + restock).
+    const escrowClaim = await claimDisputedEscrow(transaction._id);
+    if (!escrowClaim) {
+      return res.status(409).json({ message: 'Escrow is already being settled or has completed' });
+    }
+
     const paymentIntentId = transaction.paymentBreakdown?.paymentIntentId
       || transaction.payout?.transactionId;
     const refundAmount = Number(transaction.paymentBreakdown?.totalPaid || 0);
@@ -392,6 +434,7 @@ router.post('/resolve-dispute', auth, async (req, res) => {
       try {
         const paymentIntent = paymentIntentId ? await findPaymentIntent(paymentIntentId) : null;
         if (!paymentIntent) {
+          await releaseEscrowClaim(transaction._id);
           return res.status(502).json({ message: 'Payment provider reference could not be verified' });
         }
         if (paymentIntent.status === 'requires_capture') {
@@ -413,8 +456,12 @@ router.post('/resolve-dispute', auth, async (req, res) => {
             await issueRefund(paymentIntentId, creditRefund.cash, transaction.currency || 'USD');
           }
         } else {
+          await releaseEscrowClaim(transaction._id);
           return res.status(502).json({ message: 'Payment provider reference is missing' });
         }
+        // Provider accepted the release/refund: from here on the dispute must
+        // never be handed back to 'disputed' (that would allow a second settle).
+        escrowSettled = true;
       } catch (providerError) {
         console.error('Escrow dispute refund error:', providerError.message);
         if (transaction.payout && transaction.payout.status === 'refunded' && priorPayoutStatus !== 'refunded') {
@@ -425,6 +472,7 @@ router.post('/resolve-dispute', auth, async (req, res) => {
             console.error('Escrow refund claim rollback failed:', claimRollbackErr.message);
           }
         }
+        await releaseEscrowClaim(transaction._id);
         return res.status(502).json({ message: 'Escrow refund could not be processed. No ledger changes were made.' });
       }
 
@@ -455,6 +503,9 @@ router.post('/resolve-dispute', auth, async (req, res) => {
     } else {
       const reserveAmount = Math.round(sellerEarnings * 0.10 * 100) / 100;
       const availableAmount = Math.round((sellerEarnings - reserveAmount) * 100) / 100;
+      // The seller release is idempotent on the transaction key, so it is safe
+      // to mark settled before crediting: a retry cannot pay twice.
+      escrowSettled = true;
       await releaseSellerEarnings(transaction.seller, {
         earnings: sellerEarnings,
         availableAmount,
@@ -503,6 +554,15 @@ router.post('/resolve-dispute', auth, async (req, res) => {
     });
   } catch (error) {
     console.error('Escrow resolve dispute error:', error);
+    // Hand the claim back only while no money has moved, so a failure before
+    // settlement stays retryable and a failure after it can never be re-settled.
+    if (!escrowSettled) {
+      try {
+        await releaseEscrowClaim(req.body?.transactionId);
+      } catch (claimError) {
+        console.error('Escrow dispute claim rollback failed:', claimError.message);
+      }
+    }
     res.status(500).json({ message: 'Failed to resolve escrow dispute' });
   }
 });

@@ -36,6 +36,14 @@ const sanitizeAuction = (auction) => {
       timestamp: bid.timestamp,
     }));
   }
+  // Internal close bookkeeping is not part of the auction: the lease token is
+  // what serializes concurrent closes and the retry stamp is an internal
+  // back-off marker. Neither belongs in a payload anyone can read.
+  delete obj.closeLease;
+  delete obj.chargeRetriedAt;
+  delete obj.closeFinalized;
+  delete obj.streamViewers;
+  delete obj.__v;
   return obj;
 };
 const Order = require('../models/Order');
@@ -265,6 +273,30 @@ router.post('/', auth, requireAuctionAccess, async (req, res) => {
       if (!['cancelled', 'closed'].includes(existingAuction.status)) {
         return res.status(400).json({ message: 'Auction already exists for this listing' });
       }
+
+      // Re-listing resets the bids, so any card hold the previous run left
+      // `authorized` (a provider hiccup during close) no longer belongs to a
+      // bid. The release-retry job only looks at closed auctions, so once this
+      // auction is active again nothing would ever free that money.
+      const leftoverHolds = await AuctionBidAuthorization.find({
+        auction: existingAuction._id,
+        status: 'authorized',
+      });
+      for (const leftover of leftoverHolds) {
+        try {
+          await releaseAuthorization(leftover.paymentIntentId);
+        } catch (releaseError) {
+          // Still held at the provider: leave it `authorized` so a retry can
+          // still free it instead of labelling a live hold as released.
+          console.error('Leftover auction hold release failed:', releaseError.message);
+          continue;
+        }
+        await AuctionBidAuthorization.updateOne(
+          { _id: leftover._id, status: 'authorized' },
+          { $set: { status: 'released', releasedAt: new Date() } },
+        );
+      }
+
       existingAuction.set({
         seller: req.user._id,
         startTime: parsedStart,
@@ -864,12 +896,34 @@ router.post('/:id/stream/start', auth, async (req, res) => {
     if (auction.status !== 'active') {
       return res.status(400).json({ message: 'Auction is not active' });
     }
+    // Status stays 'active' until the close job runs, so an ended auction would
+    // otherwise advertise a live stream for a lot nobody can bid on.
+    if (new Date() >= new Date(auction.endTime)) {
+      return res.status(400).json({ message: 'Auction has ended' });
+    }
     
-    const { streamId } = req.body;
+    const { streamId } = req.body || {};
+    if (streamId !== undefined && streamId !== null
+      && (typeof streamId !== 'string' || !streamId.trim() || streamId.trim().length > 100)) {
+      return res.status(400).json({ message: 'streamId must be a non-empty string of at most 100 characters' });
+    }
+    const resolvedStreamId = (typeof streamId === 'string' && streamId.trim())
+      ? streamId.trim()
+      : `auction-${auction._id}-${Date.now()}`;
+    // One live stream id must map to one auction: sharing it routed viewers to
+    // whichever auction happened to answer first.
+    const liveElsewhere = await Auction.findOne({
+      _id: { $ne: auction._id },
+      'streamInfo.streamId': resolvedStreamId,
+      'streamInfo.isLive': true,
+    }).select('_id').lean();
+    if (liveElsewhere) {
+      return res.status(409).json({ message: 'That stream is already live on another auction' });
+    }
     
     // Store stream info for viewers to connect via WebRTC signaling
     auction.streamInfo = {
-      streamId: streamId || `auction-${auction._id}-${Date.now()}`,
+      streamId: resolvedStreamId,
       sellerId: req.user._id,
       startedAt: new Date(),
       isLive: true,
@@ -923,9 +977,15 @@ router.delete('/:id', auth, async (req, res) => {
     }
 
     auction.status = 'cancelled';
+    // A cancelled auction cannot be watched: leaving the stream "live" kept
+    // serving viewers a stream for a lot that can never be sold.
+    if (auction.streamInfo) {
+      auction.streamInfo.isLive = false;
+      auction.streamInfo.endedAt = new Date();
+    }
     await auction.save();
 
-    res.json({ message: 'Auction cancelled', auction });
+    res.json({ message: 'Auction cancelled', auction: sanitizeAuction(auction) });
   } catch (error) {
     console.error('Cancel auction error:', error);
     res.status(500).json({ message: 'Failed to cancel auction' });
@@ -1193,11 +1253,30 @@ router.post('/:id/pay', auth, async (req, res) => {
       return res.status(400).json({ message: 'paymentIntentId is required' });
     }
 
+    // The address is handed straight to the carrier: an unvalidated one buys a
+    // label the carrier rejects (or writes an order with no deliverable
+    // address) after the card has already been charged. The bid flow validates
+    // it, so the retry path must too.
+    let deliveryAddress = transaction.shippingAddress;
+    if (shippingAddress !== undefined && shippingAddress !== null) {
+      const addressCheck = validateShipFrom(shippingAddress, {
+        fallbackCountry: req.user.country || 'US',
+      });
+      if (!addressCheck.ok) {
+        return res.status(400).json({
+          code: 'SHIPPING_ADDRESS_INVALID',
+          message: addressCheck.errors[0]?.message || 'Enter a valid delivery address before paying.',
+          errors: addressCheck.errors,
+        });
+      }
+      deliveryAddress = addressCheck.address;
+    }
+
     const result = await collectAuctionPayment({
       auction,
       transaction,
       paymentIntentId: intentId,
-      shippingAddress: shippingAddress || transaction.shippingAddress,
+      shippingAddress: deliveryAddress,
       buyerId: req.user._id,
     });
     return res.json({ message: 'Auction paid', transaction: result.transaction, order: result.order });

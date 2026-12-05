@@ -32,9 +32,14 @@ const TERMINAL_LIFECYCLE_STATES = new Set([
 ]);
 
 const eventTimeFor = (timestamp) => {
-  if (!timestamp) return new Date();
+  const now = new Date();
+  if (!timestamp) return now;
   const parsed = new Date(timestamp);
-  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  if (Number.isNaN(parsed.getTime())) return now;
+  // A carrier clock (or a caller-supplied sandbox timestamp) running ahead of
+  // ours must never stamp a delivery in the future: escrow release is measured
+  // from `actualDelivery`, so a future stamp froze the seller's money.
+  return parsed.getTime() > now.getTime() ? now : parsed;
 };
 
 const applyOutboundTrackingEvent = async (transaction, {
@@ -100,7 +105,12 @@ const applyOutboundTrackingEvent = async (transaction, {
     }
   }
   const previousTrackingNumber = transaction.shipping.trackingNumber;
-  if (trackingNumber) transaction.shipping.trackingNumber = trackingNumber;
+  // Only the FIRST tracking number is authoritative. Letting an event rewrite
+  // it re-pointed a paid order at a different parcel (and defeated the
+  // duplicate scan above), which a sandbox/webhook caller could do at will.
+  if (trackingNumber && !previousTrackingNumber) {
+    transaction.shipping.trackingNumber = trackingNumber;
+  }
 
   if (recordEvent || (trackingNumber && trackingNumber !== previousTrackingNumber)) {
     await transaction.save();

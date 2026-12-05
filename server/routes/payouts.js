@@ -21,6 +21,22 @@ const commissionRateFor = (transaction) => {
   return COMMISSION_RATE;
 };
 
+// `platformFee` is a schema default of 0, so a `?? fallback` never consulted the
+// stored percentage: a Pro-plan sale (5%) that did not set a flat fee reported a
+// 0 commission and contradicted `salePrice - payoutAmount`. Trust a positive
+// stored fee (flat-fee countries), otherwise quote the stored percentage, and
+// keep a genuine 0% sale at 0.
+const commissionAmountFor = (transaction, salePrice, rate) => {
+  const stored = transaction?.paymentBreakdown?.platformFee;
+  if (typeof stored === 'number' && Number.isFinite(stored) && stored > 0) return stored;
+  const percent = Number(transaction?.paymentBreakdown?.platformFeePercent);
+  if (Number.isFinite(percent) && percent > 0) {
+    return Math.round(salePrice * (percent / 100) * 100) / 100;
+  }
+  if (typeof stored === 'number' && Number.isFinite(stored)) return stored;
+  return Math.round(salePrice * rate * 100) / 100;
+};
+
 // GLOBAL CURRENCY STANDARD: payouts and transactions are each denominated in
 // their own currency, so aggregates must normalize to USD (the client's base
 // conversion currency) before summing. Rates are quoted per USD, so
@@ -67,6 +83,15 @@ const spendableBalance = ({ userAvailable, userTotalPaidOut, userTotalEarned, li
 //   toCents(10.005) -> 1001 ; fromCents(1001) -> 10.01
 const toCents = (usdValue) => Math.round(num(usdValue) * 100);
 const fromCents = (cents) => Math.round(cents) / 100;
+
+// A populated ref is a DOCUMENT, a raw ref is an ObjectId/string. Mongoose's
+// Document#toString() returns its inspect() string, never the id — comparing
+// that with a transaction id made every sale look like it had no payout row.
+const transactionIdOf = (ref) => {
+  if (!ref) return '';
+  const id = ref._id != null ? ref._id : ref;
+  return String(id);
+};
 
 // Exact-decimal per-payout self-consistency.
 // Freelance-money rule: for one payout, gross − platformCut − sellerNet must
@@ -238,7 +263,11 @@ router.get('/dashboard', auth, async (req, res) => {
     });
     payouts = normalized;
 
-    const completedPayouts = payouts.filter(p => p.status === 'completed');
+    // A refunded or failed payout is not a sale: that money went back to the
+    // buyer. Counting those rows inflated totalSales/totalCommission and
+    // reported refunded cash as money the seller is still owed (totalPayouts).
+    const countedPayouts = payouts.filter(p => !['refunded', 'failed'].includes(p.status));
+    const completedPayouts = countedPayouts.filter(p => p.status === 'completed');
 
     // ── Accurate aggregates (integer cents — rounded ONCE) ──────────────
     // totalSales     = gross $ volume across every payout + any completed
@@ -250,8 +279,14 @@ router.get('/dashboard', auth, async (req, res) => {
     //   totalSales ≡ totalCommission + totalPayouts
     // This is the revenue-loss guard: the platform cut can never be
     // understated by float rounding, and no dollar is counted twice.
+    // `payouts[].transaction` is populated, so the old `.toString()` comparison
+    // never matched an id: every completed sale looked like a sale without a
+    // payout record and its earnings were counted a second time as pending.
+    const payoutTransactionIds = new Set(
+      payouts.map(p => transactionIdOf(p.transaction)).filter(Boolean),
+    );
     const orphanTxns = completedTransactions.filter(
-      t => !payouts.some(p => p.transaction?.toString() === t._id.toString())
+      t => !payoutTransactionIds.has(String(t._id))
     );
 
     // Completed transactions that have no payout record yet are a rare safety
@@ -269,9 +304,9 @@ router.get('/dashboard', auth, async (req, res) => {
       (cents, t) => cents + toCents(usdNormalized(t.paymentBreakdown?.subtotal || t.itemPrice || t.amount || 0, t.currency)), 0));
 
     // Sum each leg in whole cents across payouts; round ONCE at the end.
-    const payoutGrossCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.salePrice, p.currency)), 0);
-    const payoutNetCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.payoutAmount, p.currency)), 0);
-    const vendorPayoutCents = payouts.reduce((cents, p) => cents + toCents(usdNormalized(p.vendorShareAmount || 0, p.currency)), 0);
+    const payoutGrossCents = countedPayouts.reduce((cents, p) => cents + toCents(usdNormalized(p.salePrice, p.currency)), 0);
+    const payoutNetCents = countedPayouts.reduce((cents, p) => cents + toCents(usdNormalized(p.payoutAmount, p.currency)), 0);
+    const vendorPayoutCents = countedPayouts.reduce((cents, p) => cents + toCents(usdNormalized(p.vendorShareAmount || 0, p.currency)), 0);
 
     const totalSales = fromCents(payoutGrossCents);
     const totalSalesCount = completedPayouts.length;
@@ -285,7 +320,7 @@ router.get('/dashboard', auth, async (req, res) => {
       (cents, p) => cents + toCents(usdNormalized(p.payoutAmount, p.currency)), 0));
 
     // Pending = pending payouts (+ completed transactions without a payout record).
-    const pendingPayouts = payouts.filter(p => p.status === 'pending');
+    const pendingPayouts = countedPayouts.filter(p => p.status === 'pending');
     const pendingPayoutsCents = pendingPayouts.reduce(
       (cents, p) => cents + toCents(usdNormalized(p.payoutAmount, p.currency)), 0);
     const pendingAmount = fromCents(pendingPayoutsCents + toCents(pendingFromTransactions));
@@ -372,6 +407,15 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       return res.status(403).json({ message: 'Only the seller or an admin can process this payout' });
     }
 
+    // Every payout row is anchored to a listing. A sale whose listing was
+    // removed has no anchor, and `transaction.listing._id` threw a TypeError
+    // (500) — the seller's cash-out was permanently stuck with no explanation.
+    // An existing payout row still answers idempotently; only a NEW row needs
+    // the listing anchor.
+    if (!transaction.listing && !(await Payout.exists({ transaction: transaction._id }))) {
+      return res.status(409).json({ message: 'This sale is no longer linked to a listing, so a payout record cannot be created.' });
+    }
+
     // Check if payout already exists for this transaction
     const existingPayout = await Payout.findOne({ transaction: transaction._id });
     if (existingPayout) {
@@ -381,10 +425,11 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       // payout with 200 so the client sees the money was already credited.
       const salePrice = transaction.paymentBreakdown?.subtotal
         ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
-      const commissionAmount = transaction.paymentBreakdown?.platformFee
-        ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
-      const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+      // Quote the rate this sale was charged. Falling back to today's 8% made
+      // the payout record contradict the discounted fee the seller paid.
       const commissionRate = commissionRateFor(transaction);
+      const commissionAmount = commissionAmountFor(transaction, salePrice, commissionRate);
+      const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
       await existingPayout.populate(['listing', 'transaction']).catch(() => {});
       return res.json({
         message: 'Payout already processed',
@@ -406,10 +451,10 @@ router.post('/process/:transactionId', auth, async (req, res) => {
     // shipping and buyer protection).
     const salePrice = transaction.paymentBreakdown?.subtotal
       ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
-    const commissionAmount = transaction.paymentBreakdown?.platformFee
-      ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
-    const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+    // Quote the rate this sale was charged, not today's default.
     const commissionRate = commissionRateFor(transaction);
+    const commissionAmount = commissionAmountFor(transaction, salePrice, commissionRate);
+    const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
 
     let payout;
     try {
@@ -486,6 +531,12 @@ router.post('/auto-create', auth, async (req, res) => {
       return res.status(403).json({ message: 'Only the seller or an admin can create this payout' });
     }
 
+    // Same anchor guard as /process: a removed listing used to turn this into
+    // a TypeError 500 on `transaction.listing._id`.
+    if (!transaction.listing && !(await Payout.exists({ transaction: transaction._id }))) {
+      return res.status(409).json({ message: 'This sale is no longer linked to a listing, so a payout record cannot be created.' });
+    }
+
     // Check if payout already exists
     const existingPayout = await Payout.findOne({ transaction: transaction._id });
     if (existingPayout) {
@@ -499,10 +550,10 @@ router.post('/auto-create', auth, async (req, res) => {
     // shipping and buyer protection).
     const salePrice = transaction.paymentBreakdown?.subtotal
       ?? transaction.paymentBreakdown?.totalPaid ?? transaction.itemPrice ?? transaction.listing?.price ?? 0;
-    const commissionAmount = transaction.paymentBreakdown?.platformFee
-      ?? Math.round(salePrice * COMMISSION_RATE * 100) / 100;
-    const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
+    // Quote the rate this sale was charged, not today's default.
     const commissionRate = commissionRateFor(transaction);
+    const commissionAmount = commissionAmountFor(transaction, salePrice, commissionRate);
+    const payoutAmount = sellerPayout(transaction, salePrice, commissionAmount);
 
     let payout;
     try {

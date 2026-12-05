@@ -106,6 +106,12 @@ const deliveryFor = ({ transaction, shipment } = {}) => {
 const isDelivered = ({ transaction, shipment } = {}) => (
   DELIVERED_TRANSACTION_STATUSES.includes(transaction?.status)
   || DELIVERED_SHIPMENT_STATUSES.includes(shipment?.status)
+  // A carrier delivery scan (or the buyer's own confirmation) proves the item
+  // arrived even while the lifecycle mirror still says "shipped". Those writes
+  // land first, and refusing the item in that gap hid a delivered purchase from
+  // the return picker and from the request gate alike.
+  || Boolean(transaction?.shipping?.actualDelivery)
+  || Boolean(transaction?.buyerConfirmed?.confirmedAt)
 );
 
 /**
@@ -192,9 +198,15 @@ const returnDeadline = ({ transaction, order, deliveredAt } = {}) => {
 const refundFor = ({ responsibility, totalPaid = 0, itemPrice = 0, labelCost = 0 }) => {
   const round = (value) => Math.round(Number(value || 0) * 100) / 100;
   if (responsibility === 'buyer') {
+    // Never refund more than the buyer actually paid. A promo code or a waived
+    // shipping cost leaves totalPaid BELOW the item's list price, and refunding
+    // the list price turned a buyer-remorse return into a small profit at the
+    // platform's expense.
+    const paid = round(totalPaid);
+    const itemShare = paid > 0 ? Math.min(round(itemPrice), paid) : round(itemPrice);
     return {
       responsibility,
-      refundAmount: round(Math.max(0, round(itemPrice) - round(labelCost))),
+      refundAmount: round(Math.max(0, itemShare - round(labelCost))),
       paysReturnLabel: 'buyer',
       labelDeductedFromRefund: true,
     };

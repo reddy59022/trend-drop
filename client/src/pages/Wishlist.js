@@ -30,7 +30,9 @@ const Wishlist = () => {
   const handleRemove = async (listingId) => {
     try {
       await removeFromWishlist(listingId);
-      setItems(items.filter(item => item.listing?._id !== listingId));
+      // Functional update: two quick removals must not resurrect the first
+      // item from a stale closure snapshot.
+      setItems(prev => prev.filter(item => item.listing?._id !== listingId));
       toast.success('Removed from wishlist');
     } catch (error) { toast.error('Failed to remove'); }
   };

@@ -12,6 +12,7 @@
  */
 const Transaction = require('../models/Transaction');
 const Order = require('../models/Order');
+const AuctionBidAuthorization = require('../models/AuctionBidAuthorization');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const {
@@ -267,6 +268,34 @@ const collectAuctionPayment = async ({
   if (!paid) {
     const current = await Transaction.findById(transaction._id);
     return alreadyPaid(current);
+  }
+
+  // The win is collected, so every OTHER hold this bidder left on the auction
+  // (an older bid, or a hold created by a paying retry) is dead weight. The
+  // release-retry job deliberately skips the winner's holds, so without this
+  // the winner's money stayed frozen until their bank dropped the hold.
+  try {
+    const leftovers = await AuctionBidAuthorization.find({
+      auction: auction._id,
+      status: 'authorized',
+      paymentIntentId: { $ne: paymentIntentId },
+    });
+    for (const leftover of leftovers) {
+      try {
+        await releaseAuthorization(leftover.paymentIntentId);
+      } catch (releaseError) {
+        // Still held at the provider: keep it retryable rather than recording
+        // a released hold that is still live.
+        console.error('Auction leftover hold release failed:', releaseError.message);
+        continue;
+      }
+      await AuctionBidAuthorization.updateOne(
+        { _id: leftover._id, status: 'authorized' },
+        { $set: { status: 'released', releasedAt: new Date() } },
+      );
+    }
+  } catch (holdError) {
+    console.error('Auction leftover hold lookup failed:', holdError.message);
   }
 
   const sellerEarnings = Number(paid.paymentBreakdown?.sellerEarnings || 0);

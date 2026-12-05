@@ -201,8 +201,11 @@ router.put('/:id', auth, async (req, res) => {
     }
     if (expiresAt !== undefined) promo.expiresAt = expiresAt;
     if (usageLimit !== undefined) {
-      if (typeof usageLimit !== 'number' || !Number.isFinite(usageLimit) || usageLimit < 0) {
-        return res.status(400).json({ message: 'usageLimit must be a non-negative number' });
+      // Creation rejects a fractional limit, because a counter only takes whole
+      // increments and "2.5 uses" silently serves 2 or 3. Update must match.
+      if (typeof usageLimit !== 'number' || !Number.isFinite(usageLimit) || usageLimit < 0
+        || !Number.isInteger(usageLimit)) {
+        return res.status(400).json({ message: 'usageLimit must be a whole number' });
       }
       promo.usageLimit = usageLimit;
     }
@@ -298,12 +301,20 @@ router.post('/validate', auth, async (req, res) => {
         // toward a discount. Promo validation is a pricing decision and must
         // use the current server-side listing price.
         if (!listing) continue;
+        // A promo is a discount on something the buyer can actually buy: a
+        // sold/paused listing used to quote a discount, and count toward the
+        // minimum spend, on an item nobody could check out.
+        if (listing.status !== 'active' || listing.available === false || listing.sold) continue;
         // Seller scoping: only the promo owner's items are eligible.
         if (String(listing.seller) !== String(promo.seller)) continue;
         // Category restriction (unchanged).
         if (promo.applicableCategories && promo.applicableCategories.length > 0
             && !promo.applicableCategories.includes(listing.category)) continue;
-        const quantity = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+        // Never count more units than the listing has in stock: an unbounded
+        // client quantity unlocked the discount on an impossible cart.
+        const requested = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+        const stock = Number.isInteger(listing.quantity) ? Math.max(1, listing.quantity) : 1;
+        const quantity = Math.min(requested, stock);
         const lineTotal = listing.price * quantity;
         eligibleUsd += toUsdAmount(lineTotal, listing.currency);
         total += lineTotal;

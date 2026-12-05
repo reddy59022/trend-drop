@@ -17,8 +17,12 @@ router.get('/search', async (req, res) => {
     const q = asText(req.query.q);
     if (!q || q.length < 1) return res.json([]);
     // Performance: lean() + limit + projection
+    // A soft-deleted account is anonymized (name "Deleted User") but its row
+    // still exists, so an unfiltered search offered it as a followable person.
+    // `deletedAt: null` also matches legacy documents without the field.
     const users = await User.find({
       name: { $regex: escapeRegex(q), $options: 'i' },
+      deletedAt: null,
     })
       .select('name avatar bio')
       .lean()
@@ -143,7 +147,10 @@ const publicStats = (stats) => ({
 
 router.get('/:id', async (req, res) => {
   try {
-    const user = await User.findById(req.params.id)
+    // A deleted account keeps its row (historical orders reference it) but has
+    // no public profile: serving one advertised an anonymized shell as a
+    // seller and exposed the account's follow graph.
+    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
       .select(PUBLIC_PROFILE_FIELDS)
       .populate('followers', 'name avatar')
       .populate('following', 'name avatar');
@@ -183,7 +190,9 @@ router.post('/:id/follow', auth, async (req, res) => {
       return res.status(400).json({ message: 'Cannot follow yourself' });
     }
 
-    const targetUser = await User.findById(req.params.id);
+    // Following a deleted account wrote a follower onto an anonymized row and
+    // a "Deleted User" entry into the follower's following list.
+    const targetUser = await User.findOne({ _id: req.params.id, deletedAt: null });
     if (!targetUser) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -257,8 +266,10 @@ router.post('/:id/follow', auth, async (req, res) => {
 // GET /api/users/:id/followers
 router.get('/:id/followers', async (req, res) => {
   try {
-    const user = await User.findById(req.params.id)
-      .populate('followers', 'name avatar bio');
+    // Deleted accounts stay in the followers array so their follow graph is
+    // not silently rewritten, but they must not be rendered as people.
+    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
+      .populate({ path: 'followers', select: 'name avatar bio', match: { deletedAt: null } });
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -274,8 +285,8 @@ router.get('/:id/followers', async (req, res) => {
 // GET /api/users/:id/following
 router.get('/:id/following', async (req, res) => {
   try {
-    const user = await User.findById(req.params.id)
-      .populate('following', 'name avatar bio');
+    const user = await User.findOne({ _id: req.params.id, deletedAt: null })
+      .populate({ path: 'following', select: 'name avatar bio', match: { deletedAt: null } });
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });

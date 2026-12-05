@@ -236,7 +236,11 @@ const Vendors = () => {
                 })()}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <FaChartLine /> Rating: {vendor.performance?.rating || 5}/5
+                <FaChartLine /> Rating: {(() => {
+                  const rating = Number(vendor.performance?.rating);
+                  // A vendor with no ratings yet must not look like a perfect 5/5.
+                  return Number.isFinite(rating) && rating > 0 ? `${rating}/5` : 'No ratings yet';
+                })()}
               </div>
             </div>
 

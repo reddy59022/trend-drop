@@ -102,7 +102,16 @@ const SellerDashboard = () => {
 
   // Bundle CRUD
   const handleCreateBundle = async () => {
-    if (!bundleForm.name || !bundleForm.discountPercent) return toast.error('Name and discount are required');
+    if (!bundleForm.name) return toast.error('Name and discount are required');
+    const minQuantity = Number(bundleForm.minQuantity);
+    const discountPercent = Number(bundleForm.discountPercent);
+    if (!Number.isFinite(minQuantity) || minQuantity < 2) {
+      return toast.error('Bundle quantity must be at least 2 items');
+    }
+    // A 150% bundle discount charges the buyer a negative price.
+    if (!Number.isFinite(discountPercent) || discountPercent < 1 || discountPercent > 100) {
+      return toast.error('Bundle discount must be between 1 and 100%');
+    }
     try {
       if (editingBundle) {
         await updateBundleRule(editingBundle._id, bundleForm);
@@ -136,7 +145,15 @@ const SellerDashboard = () => {
 
   // Promo CRUD
   const handleCreatePromo = async () => {
-    if (!promoForm.code || !promoForm.discountValue) return toast.error('Code and discount value are required');
+    if (!promoForm.code) return toast.error('Code and discount value are required');
+    const discountValue = Number(promoForm.discountValue);
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      return toast.error('Discount value must be greater than 0');
+    }
+    // More than 100% off would make every discounted order negative.
+    if (promoForm.discountType === 'percentage' && discountValue > 100) {
+      return toast.error('A percentage promo cannot exceed 100%');
+    }
     try {
       if (editingPromo) {
         await updatePromo(editingPromo._id, promoForm);
@@ -172,6 +189,18 @@ const SellerDashboard = () => {
   // Send offer to likers
   const handleSendOfferToLikers = async () => {
     if (!selectedListing) return toast.error('Select a listing');
+    const discountValue = Number(offerToLikersForm.discountValue);
+    if (!Number.isFinite(discountValue) || discountValue <= 0) {
+      return toast.error('Discount must be greater than 0');
+    }
+    if (offerToLikersForm.discountType === 'percentage' && discountValue > 100) {
+      return toast.error('A percentage discount cannot exceed 100%');
+    }
+    const offerListing = listings.find((l) => String(l._id) === String(selectedListing));
+    const listPrice = Number(offerListing?.price);
+    if (offerToLikersForm.discountType === 'fixed' && Number.isFinite(listPrice) && discountValue >= listPrice) {
+      return toast.error('A fixed discount must be less than the listing price');
+    }
     setSendingOffer(true);
     try {
       await sendOfferToLikers({

@@ -69,12 +69,28 @@ const applyShopBoostToSeller = async (sellerId, priorityScore = SHOP_BOOST_PRIOR
 // Revert shop boosts. 'both' listings return to their individual values;
 // 'shop'-only listings return to unboosted.
 const removeShopBoostFromSeller = async (sellerId) => {
+  const now = new Date();
   await Listing.updateMany(
     { seller: sellerId, 'boost.individuallyBoosted': true },
     [
       {
         $set: {
-          'boost.active': true,
+          // Restore the individual boost only while it is still paid for. The
+          // old unconditional `true` resurrected a boost whose endDate had
+          // already passed — a free, permanent boost after the shop boost was
+          // switched off. A legacy row with no endDate stays active.
+          'boost.active': {
+            $cond: [
+              {
+                $or: [
+                  { $eq: ['$boost.endDate', null] },
+                  { $gt: ['$boost.endDate', now] },
+                ],
+              },
+              true,
+              false,
+            ],
+          },
           'boost.source': 'listing',
           'boost.tier': { $ifNull: ['$boost.originalTier', { $cond: [{ $eq: ['$boost.tier', 'standard'] }, '', '$boost.tier'] }] },
           'boost.priorityScore': { $ifNull: ['$boost.originalPriorityScore', { $ifNull: ['$boost.priorityScore', 0] }] },

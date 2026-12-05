@@ -6,6 +6,7 @@
  */
 const mongoose = require('mongoose');
 const { createShippingLabel } = require('./easypostService');
+const { toUsdAmount } = require('../config/currencies');
 
 const isPopulated = (value) => !!value && !(value instanceof mongoose.Types.ObjectId);
 
@@ -16,7 +17,7 @@ const generateReturnLabel = async (returnRequest) => {
   if (!isPopulated(returnRequest.listing) || !isPopulated(returnRequest.seller) || !isPopulated(returnRequest.buyer) || !isPopulated(returnRequest.transaction)) {
     const Return = require('../models/Return');
     returnRequest = await Return.findById(returnRequest._id)
-      .populate('listing', 'title images weight returnPackage price')
+      .populate('listing', 'title images weight returnPackage price currency')
       .populate('seller', 'name email phone shippingAddress')
       .populate('buyer', 'name email phone shippingAddress')
       .populate('transaction', 'shippingAddress');
@@ -66,7 +67,11 @@ const generateReturnLabel = async (returnRequest) => {
       weight: (listing.weight || 1) * 35.27396195,
     },
     reference: `return:${returnRequest._id}`,
-    declaredValue: listing.price || 0,
+    // EasyPost insures and declares customs in USD. Passing the listing price as
+    // if it were dollars under-insured a €200 return as $200 (and over-insured
+    // a JPY one), and declared the wrong customs value on every cross-border
+    // parcel — the same conversion the outbound label uses.
+    declaredValue: toUsdAmount(listing.price || 0, listing.currency || 'USD'),
   });
 
   return {

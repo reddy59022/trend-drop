@@ -1057,6 +1057,17 @@ async function cleanExpiredTokens() {
     if (result.deletedCount > 0) {
       console.log(`[CRON] Cleaned ${result.deletedCount} expired verification tokens`);
     }
+    // Password-reset material lives on the User document and never expired out
+    // of the database: an old token stayed readable (and usable-looking) in
+    // every dump/backup forever. The reset endpoint checks expiry, but this
+    // job's contract is to remove dead credential material.
+    const resetResult = await User.updateMany(
+      { passwordResetExpires: { $lt: now } },
+      { $set: { passwordResetToken: null, passwordResetExpires: null } },
+    );
+    if (resetResult.modifiedCount > 0) {
+      console.log(`[CRON] Cleared ${resetResult.modifiedCount} expired password reset token(s)`);
+    }
   } catch (error) {
     console.error('[CRON] Error cleaning tokens:', error.message);
   }

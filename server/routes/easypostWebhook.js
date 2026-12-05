@@ -73,8 +73,12 @@ router.post(
       if (tracker.tracking_code) lookup.push({ 'shipping.trackingNumber': String(tracker.tracking_code) });
       if (!lookup.length) return res.json({ received: true, ignored: true, reason: 'no_identifier' });
 
-      const transaction = await Transaction.findOne({ $or: lookup });
-      if (!transaction) {
+      // A batch checkout buys ONE label for a group of same-seller lines, so
+      // several transactions share this tracker/shipment. Reading only the
+      // first one left its siblings 'shipped' forever: their buyers never saw
+      // delivery and their sellers' money was never released.
+      const transactions = await Transaction.find({ $or: lookup }).limit(50);
+      if (!transactions.length) {
         // Acknowledge so EasyPost does not retry an event we cannot associate;
         // the polling job remains the recovery path.
         return res.json({ received: true, matched: false });
@@ -83,16 +87,25 @@ router.post(
       const latest = Array.isArray(tracker.tracking_details)
         ? tracker.tracking_details[tracker.tracking_details.length - 1]
         : null;
-      const result = await applyOutboundTrackingEvent(transaction, {
-        status,
-        trackingNumber: tracker.tracking_code,
-        timestamp: latest?.datetime,
-        description: latest?.message,
-        location: [latest?.tracking_location?.city, latest?.tracking_location?.state]
-          .filter(Boolean).join(', ') || null,
-      });
+      const results = [];
+      for (const transaction of transactions) {
+        results.push(await applyOutboundTrackingEvent(transaction, {
+          status,
+          trackingNumber: tracker.tracking_code,
+          timestamp: latest?.datetime,
+          description: latest?.message,
+          location: [latest?.tracking_location?.city, latest?.tracking_location?.state]
+            .filter(Boolean).join(', ') || null,
+        }));
+      }
 
-      return res.json({ received: true, matched: true, ...result });
+      return res.json({
+        received: true,
+        matched: true,
+        ...results[0],
+        advanced: results.some((result) => result.advanced),
+        transactions: results.length,
+      });
     } catch (error) {
       console.error('EasyPost webhook error:', error.message);
       // Non-2xx makes EasyPost retry; tracking is idempotent and safe to replay.

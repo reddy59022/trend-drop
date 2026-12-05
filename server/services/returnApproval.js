@@ -44,6 +44,21 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
   if (!claimed) throw approvalError(400, 'Return is not in pending status');
   returnRequest = claimed;
 
+  // The purchase has to exist before any postage is bought: a label bought for a
+  // transaction that is gone can never be charged back or settled, so the
+  // platform simply pays for it.
+  const txn = await Transaction.findById(returnRequest.transaction);
+  if (!txn) {
+    await Return.updateOne(
+      { _id: returnRequest._id, status: 'approved' },
+      { $set: { status: 'pending' } },
+    ).catch(() => {});
+    throw approvalError(409, 'The purchase behind this return no longer exists. Please contact support.', {
+      code: 'RETURN_TRANSACTION_MISSING',
+    });
+  }
+  const responsibility = returnRequest.returnShippingResponsibility || 'seller';
+
   // ENTERPRISE STANDARD: a return is approved only after the prepaid return
   // label exists. Approving without postage leaves the buyer unable to ship.
   let label;
@@ -70,6 +85,13 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
     returnRequest.labelCarrier = label.label || '';
     returnRequest.labelCost = label.cost || 0;
     returnRequest.labelGeneratedAt = new Date();
+    // Buyer-funded postage belongs to the SAME write as the label. Recording it
+    // in a second save could fail after the platform had already paid for the
+    // label: the buyer was then refunded in full and the postage was never
+    // recovered from anyone.
+    if (responsibility === 'buyer' && Number(label.cost) > 0) {
+      returnRequest.postageChargedToBuyer = Math.round(Number(label.cost) * 100) / 100;
+    }
     await returnRequest.save();
     labelSaved = true;
   } catch (saveErr) {
@@ -85,8 +107,6 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
     throw saveErr;
   }
 
-  const txn = await Transaction.findById(returnRequest.transaction);
-  const responsibility = returnRequest.returnShippingResponsibility || 'seller';
   let postageCharged = 0;
 
   if (txn && responsibility !== 'buyer') {
@@ -118,11 +138,6 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
         console.error('Return postage charge failed:', chargeErr.message);
       }
     }
-  } else if (txn && Number(label.cost) > 0) {
-    // Buyer-funded return: the platform buys the label now and withholds its
-    // cost from the item refund when the parcel comes back.
-    returnRequest.postageChargedToBuyer = Math.round(Number(label.cost) * 100) / 100;
-    await returnRequest.save();
   }
 
   if (txn && isValidTransition(txn.status, orderStates.RETURN_ACCEPTED)) {

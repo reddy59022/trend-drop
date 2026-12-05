@@ -205,34 +205,74 @@ router.post('/', auth, (req, res, next) => {
     }
     const uploadedUrls = await uploadListingImages(req.files);
     const imgs = uploadedUrls.slice(0, MAX_PHOTOS);
-    const returnRequest = await Return.create({
-      transaction: transactionId, buyer: req.user._id, seller: transaction.seller,
-      listing: transaction.listing, order: order?._id || null,
-      reason, description: description || '', refundAmount,
-      returnShippingResponsibility,
-      // The deadline the item's own market is entitled to, recorded once so a
-      // later policy change cannot shorten an open return retroactively.
-      returnWindow: verdict.windowEnds,
-      images: imgs,
-      evidence: captured.evidence.map((item, index) => ({ ...item, url: imgs[index] || '' })),
-      evidenceIntegrity: captured.integrity,
-    });
-    // Sync to Transaction lifecycle
-    transaction.status = orderStates.RETURN_REQUESTED;
-    transaction.returnDetails = {
-      ...transaction.returnDetails, reason, description: description || '',
-      requestedAt: new Date(), returnId: returnRequest._id,
-    };
-    await transaction.save();
+    let returnRequest;
+    try {
+      returnRequest = await Return.create({
+        transaction: transactionId, buyer: req.user._id, seller: transaction.seller,
+        listing: transaction.listing, order: order?._id || null,
+        reason, description: description || '', refundAmount,
+        returnShippingResponsibility,
+        // The deadline the item's own market is entitled to, recorded once so a
+        // later policy change cannot shorten an open return retroactively.
+        returnWindow: verdict.windowEnds,
+        images: imgs,
+        evidence: captured.evidence.map((item, index) => ({ ...item, url: imgs[index] || '' })),
+        evidenceIntegrity: captured.integrity,
+      });
+    } catch (createErr) {
+      // Two submits racing the same purchase: the unique index refuses the
+      // second one. That is a duplicate request (the first is already open), not
+      // a server failure the buyer is told to retry.
+      if (createErr && createErr.code === 11000) {
+        return res.status(409).json({
+          message: 'Return already exists for this transaction',
+          code: 'RETURN_EXISTS',
+        });
+      }
+      throw createErr;
+    }
+    // Move the purchase and link the return in ONE guarded write. A purchase
+    // that left the returnable states between the read and this write (cancelled
+    // or refunded by its own flow) used to leave a pending Return behind that
+    // blocked every later request, with the buyer's capture ticket already
+    // burned.
+    const claimedTransaction = await Transaction.findOneAndUpdate(
+      { _id: transaction._id, status: { $in: RETURN_ELIGIBLE_STATUSES } },
+      {
+        $set: {
+          status: orderStates.RETURN_REQUESTED,
+          returnDetails: {
+            ...(transaction.returnDetails || {}), reason, description: description || '',
+            requestedAt: new Date(), returnId: returnRequest._id,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!claimedTransaction) {
+      await Return.deleteOne({ _id: returnRequest._id }).catch((cleanupErr) => {
+        console.error('Return cleanup after a lost transition failed:', cleanupErr.message);
+      });
+      return res.status(409).json({
+        message: 'This purchase is no longer returnable',
+        code: 'RETURN_STATE_CHANGED',
+      });
+    }
     // A return created through the Returns Center is the same buyer issue as
     // an in-order return request; the probation service dedupes per order.
-    await handleBuyerIssue({
-      sellerId: transaction.seller,
-      issueType: 'return_requested',
-      orderId: transaction._id,
-      buyerId: req.user._id,
-      detail: reason,
-    });
+    // Bookkeeping must never fail a return that already exists: the retry would
+    // be refused as a duplicate while the buyer was told it failed.
+    try {
+      await handleBuyerIssue({
+        sellerId: transaction.seller,
+        issueType: 'return_requested',
+        orderId: transaction._id,
+        buyerId: req.user._id,
+        detail: reason,
+      });
+    } catch (issueErr) {
+      console.error('Return buyer-issue bookkeeping failed:', issueErr.message);
+    }
     try {
       const seller = await User.findById(transaction.seller);
       if (seller) {
@@ -598,7 +638,16 @@ router.put('/:id/receive', auth, async (req, res) => {
     returnRequest = claimedReturn;
 
     const txn = await Transaction.findById(returnRequest.transaction);
-    if (!txn) return res.status(404).json({ message: 'Associated transaction not found' });
+    if (!txn) {
+      // Release the claim taken above. A return left in 'received' can never be
+      // received again (the status is no longer receivable) and never reaches
+      // 'refunded', so a missing purchase must not strand it forever.
+      await Return.updateOne(
+        { _id: returnRequest._id, status: 'received' },
+        { $set: { status: 'shipped' } },
+      ).catch((releaseErr) => console.error('Return claim release failed:', releaseErr.message));
+      return res.status(404).json({ message: 'Associated transaction not found' });
+    }
 
     // The seller physically receiving the parcel is the delivery event. Record
     // it on the shared return/parcel timeline before the refund unwinds the

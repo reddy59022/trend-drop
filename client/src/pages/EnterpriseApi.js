@@ -58,6 +58,12 @@ const EnterpriseApi = () => {
       toast.error('Webhook URL must use HTTPS');
       return;
     }
+    // Credentials in the userinfo section (https://user:pass@host) would be
+    // stored and echoed back with every delivery; refuse them outright.
+    if (parsed.username || parsed.password) {
+      toast.error('Webhook URL must not contain credentials');
+      return;
+    }
     setRegisteringWebhook(true);
     try {
       await api.post('/enterprise/webhook', {

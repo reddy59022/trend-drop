@@ -137,9 +137,20 @@ router.put('/:id/auto-reorder', auth, async (req, res) => {
       return res.status(400).json({ message: 'supplier must be a string' });
     }
 
+    // A PATCH-less payload must not replace the whole subdocument: sending only
+    // `quantity` used to reset `enabled` to its default and erase the supplier
+    // the seller had configured, silently turning reordering off.
+    const patch = {};
+    if (enabled !== undefined) patch['autoReorder.enabled'] = enabled;
+    if (quantity !== undefined) patch['autoReorder.quantity'] = quantity;
+    if (supplier !== undefined) patch['autoReorder.supplier'] = supplier;
+    if (Object.keys(patch).length === 0) {
+      return res.status(400).json({ message: 'Provide enabled, quantity or supplier' });
+    }
+
     const item = await Inventory.findOneAndUpdate(
       { _id: req.params.id, seller: req.user._id },
-      { autoReorder: { enabled, quantity, supplier } },
+      { $set: patch },
       { new: true }
     );
 

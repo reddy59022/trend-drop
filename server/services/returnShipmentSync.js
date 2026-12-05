@@ -370,7 +370,15 @@ async function syncActiveReturnShipments({ limit = 2000 } = {}) {
     try {
       const txn = transactionsById.get(String(returnRequest.transaction));
       if (!txn) continue;
-      summary.updated += await syncReturnShipment({ returnRequest, transaction: txn });
+      // Pass the stored return status: a parcel that moved while the item record
+      // lagged is exactly what this job exists to repair, and without it the
+      // order parcel was mirrored but the transaction lifecycle stayed at
+      // "return accepted" forever.
+      summary.updated += await syncReturnShipment({
+        returnRequest,
+        transaction: txn,
+        returnStatus: returnRequest.status,
+      });
     } catch (error) {
       summary.failed += 1;
       console.error(`[RETURN SYNC] return ${returnRequest._id} failed:`, error.message);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate, Link } from 'react-router-dom';
@@ -22,6 +22,9 @@ const SavedSearches = () => {
   const [activeSearch, setActiveSearch] = useState(null);
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Sequence guard: switching searches fires overlapping result requests and a
+  // slow response for the previous search must not overwrite the new one.
+  const resultsSeqRef = useRef(0);
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({
@@ -58,10 +61,13 @@ const SavedSearches = () => {
   }, [activeSearch?._id]); // eslint-disable-line
 
   const fetchResults = async (id) => {
+    const seq = ++resultsSeqRef.current;
     try {
       const res = await getSavedSearchResults(id);
+      if (seq !== resultsSeqRef.current) return;
       setResults(res.data.listings || res.data.results || []);
     } catch (error) {
+      if (seq !== resultsSeqRef.current) return;
       console.error('Error fetching results:', error);
       toast.error('Could not load these results');
       setResults([]);

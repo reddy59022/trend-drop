@@ -43,12 +43,21 @@ const ATTENTION_VERDICTS = [verdicts.STALLED];
  * Durable evidence, independent of the ledger, that a step's effect exists.
  * `true` means "this effect definitely happened", not "it is expected to".
  */
-const stepEvidence = (step, { txn, payoutRefunded, returnPostage }) => {
+const stepEvidence = (step, { payoutRefunded, payoutRowExists, returnPostage }) => {
   switch (step) {
     case 'payoutRefundedAt':
       // A refunded payout row cannot be written by any other path for this
       // transaction, and it is what stops a later release from paying the sale.
-      return Boolean(payoutRefunded) || txn?.payout?.status === 'refunded';
+      //
+      // The transaction's own `payout.status` is deliberately NOT proof: the
+      // receive route stamps it 'refunded' BEFORE it calls the provider, so a
+      // crash between that claim and the payout write let this audit backfill
+      // the step while the Payout row stayed payable — the buyer was refunded
+      // and the seller was still released the same money. Only a Payout record
+      // can prove the effect: a refunded row, or no row at all (nothing left
+      // for a release to pay).
+      if (payoutRefunded) return true;
+      return payoutRowExists === false;
     case 'postageChargedAt':
       // Only a completed charge records an amount.
       return Number(returnPostage) > 0;
@@ -65,6 +74,7 @@ const stepEvidence = (step, { txn, payoutRefunded, returnPostage }) => {
  * @param {object}  params
  * @param {object}  params.txn              transaction document/lean object
  * @param {boolean} [params.payoutRefunded] a Payout row for it is 'refunded'
+ * @param {boolean} [params.payoutRowExists] any Payout row exists for it
  * @param {number}  [params.returnPostage]  Return.postageChargedToSeller
  * @param {number}  [params.now]
  * @param {number}  [params.staleMs]
@@ -75,6 +85,7 @@ const stepEvidence = (step, { txn, payoutRefunded, returnPostage }) => {
 const auditReturnSettlement = ({
   txn,
   payoutRefunded = false,
+  payoutRowExists,
   returnPostage = 0,
   now = Date.now(),
   staleMs = CLAIM_STALE_MS,
@@ -101,7 +112,7 @@ const auditReturnSettlement = ({
       legacy.push(step);
       continue;
     }
-    const proved = stepEvidence(step, { txn, payoutRefunded, returnPostage });
+    const proved = stepEvidence(step, { payoutRefunded, payoutRowExists, returnPostage });
     unapplied.push({ step, claimedAt: new Date(claimedAt(step)).toISOString(), proved });
     if (proved) evidence.push(`evidence:${step}`);
   }
@@ -198,10 +209,14 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
   }
 
   const ids = candidates.map((txn) => txn._id);
+  // Every payout row, not only the refunded ones: whether a row EXISTS at all is
+  // what separates "nothing left to pay" from "the release job can still pay
+  // this sale".
+  const payoutRows = await Payout.find({ transaction: { $in: ids } }, 'transaction status').lean();
   const refundedPayouts = new Set(
-    (await Payout.find({ transaction: { $in: ids }, status: 'refunded' }, 'transaction').lean())
-      .map((payout) => String(payout.transaction)),
+    payoutRows.filter((payout) => payout.status === 'refunded').map((payout) => String(payout.transaction)),
   );
+  const payoutRowTransactions = new Set(payoutRows.map((payout) => String(payout.transaction)));
   const returns = await Return.find(
     { transaction: { $in: ids } },
     'transaction postageChargedToSeller',
@@ -214,6 +229,7 @@ const reconcileReturnSettlements = async ({ apply = false, now = Date.now(), lim
     const audit = auditReturnSettlement({
       txn,
       payoutRefunded: refundedPayouts.has(String(txn._id)),
+      payoutRowExists: payoutRowTransactions.has(String(txn._id)),
       returnPostage: postageByTxn.get(String(txn._id)) || 0,
       now,
       staleMs,

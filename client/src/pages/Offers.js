@@ -17,6 +17,14 @@ const Offers = () => {
   const [sentOffers, setSentOffers] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  // Offers expire on a wall clock, not on a page reload. Re-evaluate expiry
+  // while the page stays open so a lapsed offer never keeps its action buttons.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const iv = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(iv);
+  }, []);
+
   // Counter-offer modal state
   const [counterOfferModal, setCounterOfferModal] = useState({
     isOpen: false,
@@ -147,22 +155,22 @@ const Offers = () => {
 
   const getStatusLabel = (s) => ({ pending: 'Pending', accepted: 'Accepted', declined: 'Declined', countered: 'Countered', buyer_countered: 'You Countered', completed: 'Completed', expired: 'Expired' }[s] || s);
 
-  const isOfferExpired = (offer) => {
+  const isOfferExpired = (offer, at = now) => {
     // Pending/countered offers expire 24 hours after creation or last counter
     if (offer.status === 'pending' || offer.status === 'countered' || offer.status === 'buyer_countered') {
       const expiryTime = offer.expiresAt ? new Date(offer.expiresAt) : new Date(new Date(offer.updatedAt).getTime() + 24 * 60 * 60 * 1000);
-      return new Date() > expiryTime;
+      return at > expiryTime.getTime();
     }
     // Accepted offers expire after acceptedUntil window
     if (offer.status === 'accepted' && offer.acceptedUntil) {
-      return new Date() > new Date(offer.acceptedUntil);
+      return at > new Date(offer.acceptedUntil).getTime();
     }
     return false;
   };
 
-  const getTimeRemaining = (offer) => {
+  const getTimeRemaining = (offer, at = now) => {
     const expiryTime = offer.expiresAt ? new Date(offer.expiresAt) : new Date(new Date(offer.updatedAt).getTime() + 24 * 60 * 60 * 1000);
-    const diff = expiryTime - new Date();
+    const diff = expiryTime - at;
     if (diff <= 0) return 'Expired';
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -224,7 +232,14 @@ const Offers = () => {
           )}
           {offer.status === 'accepted' && offer.acceptedUntil && (
             <p style={{ fontSize: 11, color: isOfferExpired(offer) ? 'var(--td-error)' : 'var(--td-text-secondary)', marginTop: 4 }}>
-              {isOfferExpired(offer) ? <><FaClock aria-hidden="true" /> Purchase window expired</> : <><FaClock aria-hidden="true" /> Purchase window: {Math.max(0, Math.floor((new Date(offer.acceptedUntil) - new Date()) / (1000 * 60 * 60)))}h remaining</>}
+              {isOfferExpired(offer) ? <><FaClock aria-hidden="true" /> Purchase window expired</> : (() => {
+                // Under an hour, "0h remaining" reads as already expired.
+                const minutesLeft = Math.max(0, Math.ceil((new Date(offer.acceptedUntil).getTime() - now) / 60000));
+                const label = minutesLeft >= 60
+                  ? `${Math.floor(minutesLeft / 60)}h ${minutesLeft % 60}m`
+                  : `${minutesLeft}m`;
+                return <><FaClock aria-hidden="true" /> Purchase window: {label} remaining</>;
+              })()}
             </p>
           )}
           <p className="offer-time">{timeAgo(offer.createdAt)}</p>

@@ -626,6 +626,28 @@ router.post('/void/:transactionId', auth, async (req, res) => {
       });
     }
 
+    // A legacy label recorded only a tracking number. There is no provider
+    // shipment to refund, and the sibling query below (a `shipmentId:
+    // undefined` filter matches EVERY transaction) reported phantom siblings,
+    // so such a label could never be closed at all.
+    if (!transaction.shipping.shipmentId) {
+      transaction.shipping = {
+        ...transaction.shipping,
+        voided: true,
+        voidedAt: new Date(),
+        voidedBy: req.user._id,
+        labelCreated: false,
+      };
+      await transaction.save();
+      return res.json({
+        voided: true,
+        refunded: false,
+        refundStatus: 'no_shipment',
+        refundAmount: 0,
+        message: 'Label voided. This legacy label has no carrier shipment, so no postage refund could be requested.',
+      });
+    }
+
     // A same-seller group shares one label. Voiding it from one line would
     // strand the other items in the parcel, so only the last active line may
     // release the carrier label.

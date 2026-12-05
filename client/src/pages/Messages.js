@@ -92,12 +92,17 @@ const Messages = () => {
     finally { if (!silent) setLoading(false); }
   };
 
+  // The counterparty may be exposed as `_id` (Mongoose) or `id` (legacy/API
+  // shape); treating only `_id` as valid made those threads unopenable.
+  const counterpartyId = (view) => view?.otherUser?._id || view?.otherUser?.id || null;
+
   const openThread = async (thread) => {
-    if (!thread?.otherUser?._id) return;
+    const otherId = counterpartyId(thread);
+    if (!otherId) return;
     // A draft belongs to the person it was written for. Carrying it into the
     // next thread left a message for Alice sitting in Bob's composer, one
     // click away from being sent to the wrong person.
-    if (String(activeThread?.otherUser?._id || '') !== String(thread.otherUser._id)) {
+    if (String(counterpartyId(activeThread) || '') !== String(otherId)) {
       setNewMessage('');
     }
     setActiveThread(thread);
@@ -106,7 +111,7 @@ const Messages = () => {
       // Unified thread: ALL past/current/future messages with this person
       // across every listing, plus every offer and every listing discussed.
       // The server auto-marks everything as read on load.
-      const res = await getConversationWithUser(thread.otherUser._id);
+      const res = await getConversationWithUser(otherId);
       const data = res.data || {};
       setThreadMessages(Array.isArray(data.messages) ? data.messages : []);
       setThreadOffers(Array.isArray(data.offers) ? data.offers : []);
@@ -132,7 +137,7 @@ const Messages = () => {
       if (listingId) {
         await startConversation({
           listingId,
-          sellerId: thread.otherUser._id,
+          sellerId: counterpartyId(thread),
           text: newMessage.trim(),
         });
         setNewMessage('');

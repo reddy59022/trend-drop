@@ -19,26 +19,32 @@ router.post('/', auth, async (req, res) => {
     const { durationDays } = req.body;
     const days = Math.max(7, Math.min(Number(durationDays) || SHOP_BOOST_DURATION_DAYS, 90));
 
-    let shopBoost = await ShopBoost.findOne({ seller: req.user._id });
-    if (!shopBoost) {
-      shopBoost = await ShopBoost.create({
-        seller: req.user._id,
-        active: true,
-        tier: boostShopConfig.tier,
-        startDate: new Date(),
-        endDate: new Date(Date.now() + days * 24 * 60 * 60 * 1000),
-        durationDays: days,
-        feePercent: boostShopConfig.feePercent,
-      });
-    } else {
-      shopBoost.active = true;
-      shopBoost.tier = boostShopConfig.tier;
-      shopBoost.startDate = new Date();
-      shopBoost.endDate = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-      shopBoost.durationDays = days;
-      shopBoost.feePercent = boostShopConfig.feePercent;
-      await shopBoost.save();
-    }
+    // Renewing a live shop boost must ADD to the time already paid for.
+    // Resetting endDate to now+days destroyed the unused remainder, so a
+    // seller who renewed a day early silently lost those days.
+    const existing = await ShopBoost.findOne({ seller: req.user._id });
+    const now = Date.now();
+    const currentEnd = existing?.active && existing.endDate
+      ? new Date(existing.endDate).getTime()
+      : 0;
+    const base = currentEnd > now ? currentEnd : now;
+
+    // Upsert instead of find-then-create: two concurrent activations raced on
+    // the unique seller index and the loser answered E11000 as a 500.
+    const shopBoost = await ShopBoost.findOneAndUpdate(
+      { seller: req.user._id },
+      {
+        $set: {
+          active: true,
+          tier: boostShopConfig.tier,
+          startDate: currentEnd > now && existing.startDate ? existing.startDate : new Date(),
+          endDate: new Date(base + days * 24 * 60 * 60 * 1000),
+          durationDays: days,
+          feePercent: boostShopConfig.feePercent,
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
 
     // Materialize onto every active listing right away.
     await applyShopBoostToSeller(req.user._id, SHOP_BOOST_PRIORITY_SCORE);

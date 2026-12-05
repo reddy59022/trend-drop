@@ -19,7 +19,7 @@ const { auth } = require('../middleware/auth');
 const pushService = require('../services/pushService');
 const { isValidObjectId } = require('../utils/validators');
 const { toUsdAmount } = require('../config/currencies');
-const { hasValidPrecision } = require('../utils/money');
+const { hasValidPrecision, roundToCurrency } = require('../utils/money');
 
 // Keep malformed resource IDs at the API boundary. Without this guard,
 // Mongoose throws a CastError and clients receive an opaque 500 response.
@@ -87,6 +87,15 @@ router.post('/', auth, async (req, res) => {
 
     if (!listingId || !isValidObjectId(listingId)) {
       return res.status(400).json({ message: 'Invalid listingId' });
+    }
+
+    // A non-string message reached Mongoose and crashed the request with a
+    // CastError -> 500 instead of telling the buyer their input was wrong.
+    if (message !== undefined && message !== null && typeof message !== 'string') {
+      return res.status(400).json({ message: 'message must be a string' });
+    }
+    if (typeof message === 'string' && message.length > 500) {
+      return res.status(400).json({ message: 'message must be at most 500 characters' });
     }
 
     const listing = await Listing.findById(listingId);
@@ -253,6 +262,28 @@ router.post('/bundle', auth, async (req, res) => {
       return res.status(400).json({ message: 'Name and discount percent are required' });
     }
 
+    // Malformed money/date fields must be answered as client errors: a bad
+    // expiry or a non-string name used to reach Mongoose and 500.
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+      return res.status(400).json({ message: 'name must be a non-empty string of at most 80 characters' });
+    }
+    if (expiresAt !== undefined && expiresAt !== null && Number.isNaN(new Date(expiresAt).getTime())) {
+      return res.status(400).json({ message: 'expiresAt must be a valid date' });
+    }
+    if (applicableCategories !== undefined && applicableCategories !== null
+      && (!Array.isArray(applicableCategories) || applicableCategories.some((c) => typeof c !== 'string'))) {
+      return res.status(400).json({ message: 'applicableCategories must be an array of strings' });
+    }
+    if (description !== undefined && description !== null && typeof description !== 'string') {
+      return res.status(400).json({ message: 'description must be a string' });
+    }
+    if (maxApplications !== undefined && maxApplications !== null) {
+      const numericCap = Number(maxApplications);
+      if (!Number.isInteger(numericCap) || numericCap < 0) {
+        return res.status(400).json({ message: 'maxApplications must be a whole number of 0 or more' });
+      }
+    }
+
     // Validate bounds up-front (same as BundleRule schema min/max): without
     // this, out-of-range values fell through to create() -> ValidationError
     // -> 500. Must be 400, never 500.
@@ -304,14 +335,59 @@ router.put('/bundle/:id', auth, async (req, res) => {
     if (rule.seller.toString() !== req.user._id.toString()) return res.status(403).json({ message: 'Not authorized' });
 
     const { name, minQuantity, discountPercent, applicableCategories, description, maxApplications, isActive, expiresAt } = req.body;
-    if (name) rule.name = name;
-    if (minQuantity) rule.minQuantity = minQuantity;
-    if (discountPercent) rule.discountPercent = discountPercent;
-    if (applicableCategories) rule.applicableCategories = applicableCategories;
-    if (description !== undefined) rule.description = description;
-    if (maxApplications !== undefined) rule.maxApplications = maxApplications;
-    if (isActive !== undefined) rule.isActive = isActive;
-    if (expiresAt !== undefined) rule.expiresAt = expiresAt;
+    // Validate before mutating: out-of-range values used to reach save() ->
+    // ValidationError -> 500, or were persisted with no bounds at all.
+    if (name !== undefined) {
+      if (typeof name !== 'string' || !name.trim() || name.trim().length > 80) {
+        return res.status(400).json({ message: 'name must be a non-empty string of at most 80 characters' });
+      }
+      rule.name = name.trim();
+    }
+    if (minQuantity !== undefined) {
+      const numericMin = Number(minQuantity);
+      if (!Number.isInteger(numericMin) || numericMin < 2) {
+        return res.status(400).json({ message: 'minQuantity must be an integer of at least 2' });
+      }
+      rule.minQuantity = numericMin;
+    }
+    if (discountPercent !== undefined) {
+      const numericDiscount = Number(discountPercent);
+      if (!Number.isFinite(numericDiscount) || numericDiscount < 1 || numericDiscount > 100) {
+        return res.status(400).json({ message: 'discountPercent must be a number between 1 and 100' });
+      }
+      rule.discountPercent = numericDiscount;
+    }
+    if (applicableCategories !== undefined && applicableCategories !== null) {
+      if (!Array.isArray(applicableCategories) || applicableCategories.some((c) => typeof c !== 'string')) {
+        return res.status(400).json({ message: 'applicableCategories must be an array of strings' });
+      }
+      rule.applicableCategories = applicableCategories;
+    }
+    if (description !== undefined) {
+      if (description !== null && typeof description !== 'string') {
+        return res.status(400).json({ message: 'description must be a string' });
+      }
+      rule.description = description || '';
+    }
+    if (maxApplications !== undefined) {
+      const numericCap = Number(maxApplications);
+      if (!Number.isInteger(numericCap) || numericCap < 0) {
+        return res.status(400).json({ message: 'maxApplications must be a whole number of 0 or more' });
+      }
+      rule.maxApplications = numericCap;
+    }
+    if (isActive !== undefined) {
+      if (typeof isActive !== 'boolean') {
+        return res.status(400).json({ message: 'isActive must be a boolean' });
+      }
+      rule.isActive = isActive;
+    }
+    if (expiresAt !== undefined) {
+      if (expiresAt !== null && Number.isNaN(new Date(expiresAt).getTime())) {
+        return res.status(400).json({ message: 'expiresAt must be a valid date' });
+      }
+      rule.expiresAt = expiresAt;
+    }
 
     await rule.save();
     res.json(rule);
@@ -356,11 +432,17 @@ router.post('/bundle/apply', auth, async (req, res) => {
     for (const item of items) {
       const listing = listings.find(l => l._id.toString() === item.listingId);
       if (!listing) continue;
+      // A sold, paused or draft listing cannot be bought, so it must never
+      // unlock a bundle discount (or count toward its quantity threshold).
+      if (listing.status !== 'active' || listing.available === false || listing.sold) continue;
       const sellerId = listing.seller.toString();
       if (!sellerGroups[sellerId]) sellerGroups[sellerId] = { seller: sellerId, items: [], totalPrice: 0, totalQuantity: 0 };
       // Bundle pricing is a discount decision: use the current listing price,
-      // never a client-supplied price that can inflate the seller's discount.
-      const quantity = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+      // never a client-supplied price that can inflate the seller's discount,
+      // and never more units than the listing actually has in stock.
+      const requested = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+      const stock = Number.isInteger(listing.quantity) ? Math.max(1, listing.quantity) : 1;
+      const quantity = Math.min(requested, stock);
       sellerGroups[sellerId].items.push({
         ...item, price: listing.price, currency: listing.currency || 'USD',
         category: listing.category, title: listing.title, quantity,
@@ -393,7 +475,7 @@ router.post('/bundle/apply', auth, async (req, res) => {
         );
 
         if (eligibleQuantity >= rule.minQuantity) {
-          const discountAmount = (eligibleTotal * rule.discountPercent) / 100;
+          const discountAmount = roundToCurrency((eligibleTotal * rule.discountPercent) / 100, 'USD');
           discounts.push({
             ruleId: rule._id, ruleName: rule.name, sellerId: group.seller,
             discountPercent: rule.discountPercent, discountAmount,
@@ -438,6 +520,18 @@ router.post('/to-likers', auth, async (req, res) => {
       return res.status(400).json({ message: 'Percentage discount cannot exceed 90%' });
     }
 
+    // `validHours` is the lifetime of an offer handed to every liker. A
+    // negative value created offers that were already expired, a huge one
+    // created offers that never expire, and a non-numeric one crashed on save.
+    let expiresInHours = 48;
+    if (validHours !== undefined && validHours !== null && validHours !== '') {
+      const parsedHours = Number(validHours);
+      if (!Number.isInteger(parsedHours) || parsedHours < 1 || parsedHours > 168) {
+        return res.status(400).json({ message: 'validHours must be a whole number of hours between 1 and 168' });
+      }
+      expiresInHours = parsedHours;
+    }
+
     const Listing = require('../models/Listing');
     const listing = await Listing.findById(listingId);
     if (!listing) return res.status(404).json({ message: 'Listing not found' });
@@ -452,14 +546,20 @@ router.post('/to-likers', auth, async (req, res) => {
     const existingBulkOffer = await Offer.findOne({ seller: req.user._id, 'bulkOffer.isBulk': true, createdAt: { $gt: oneWeekAgo } });
     if (existingBulkOffer) return res.status(400).json({ message: 'You can only send one bulk offer per week' });
 
+    // The offered price is money: round it onto the listing currency's grid so
+    // a liker is offered 66.99, not 66.9933.
+    const offerCurrency = listing.currency || 'USD';
     let discountedPrice;
     if (discountType === 'percentage') {
-      discountedPrice = listing.price - (listing.price * numericDiscount / 100);
+      discountedPrice = roundToCurrency(listing.price * (1 - numericDiscount / 100), offerCurrency);
     } else {
       if (numericDiscount >= listing.price) {
         return res.status(400).json({ message: 'Fixed discount must be less than the listing price' });
       }
-      discountedPrice = Math.max(1, listing.price - numericDiscount);
+      discountedPrice = roundToCurrency(listing.price - numericDiscount, offerCurrency);
+    }
+    if (!(discountedPrice > 0)) {
+      return res.status(400).json({ message: 'The discounted price must be greater than zero' });
     }
 
     const bulkOffer = await Offer.create({
@@ -469,7 +569,7 @@ router.post('/to-likers', auth, async (req, res) => {
       amount: discountedPrice,
       status: 'pending',
       currency: listing.currency || 'USD',
-      expiresAt: new Date(Date.now() + (validHours || 48) * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + expiresInHours * 60 * 60 * 1000),
       bulkOffer: { isBulk: true, discountType, discountValue, claimedBy: [] },
     });
 
