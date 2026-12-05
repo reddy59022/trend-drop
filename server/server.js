@@ -184,8 +184,12 @@ app.use(helmet({
 // The app uses the camera/microphone for live selling and virtual try-on, so
 // those two stay same-origin only. Everything else the browser can expose is
 // switched off for this origin.
+// Stripe's Payment Element (loaded from js.stripe.com) probes the Payment
+// Request API inside its own frame. Chromium 140 reports that as a policy
+// violation in the page console unless the frame's origin is delegated
+// `payment`, so the Stripe origins are allow-listed explicitly.
 app.use((req, res, next) => {
-  res.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), payment=(self), usb=(), interest-cohort=()');
+  res.set('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), payment=(self "https://js.stripe.com" "https://hooks.stripe.com" "https://checkout.stripe.com"), usb=(), interest-cohort=()');
   next();
 });
 
