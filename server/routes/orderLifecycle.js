@@ -14,7 +14,7 @@ const { calculatePaymentBreakdown, capturePaymentIntent, retrievePaymentIntent, 
 const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings, chargeSellerPostage, sellerSaleTotal } = require('../utils/balances');
 const { claimTransaction } = require('../utils/claims');
 const restoreListingInventory = require('../utils/restoreListingInventory');
-const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
+const { runReturnStep, clawbackVendorShares, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { reversePurchasePoints } = require('../services/loyaltyAwards');
@@ -91,7 +91,14 @@ const markPayoutRefunded = async (txn) => {
         },
       }
     );
-  } catch (e) { console.error('Failed to mark payout refunded:', e.message); }
+  } catch (e) {
+    console.error('Failed to mark payout refunded:', e.message);
+    // PROPAGATE. A payout row left payable for a sale whose money went back to
+    // the buyer is the exact shape of a double payout: the refund is recorded,
+    // the ledger still owes the seller. The caller's step claim is released so
+    // the write is retried instead of being swallowed as success.
+    throw e;
+  }
   // A refunded purchase must not also keep the cashback it earned.
   await reversePurchasePoints(txn).catch((e) => console.error('Loyalty reversal failed:', e.message));
 };
@@ -1655,11 +1662,11 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     if (seller) {
       // ATOMIC (round 25): the available→pending split is computed server-side
       // inside one update, so concurrent refunds can never over-refund.
-      await runReturnStep(txn, 'sellerClawedBackAt', async () => {
-        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-        }
-      });
+      await runReturnStep(txn, 'sellerClawedBackAt', () => clawbackVendorShares({
+        txnId: txn._id,
+        shares: allocateAcrossVendors(txn, sellerEarnings),
+        claw: (sellerId, amount) => clawbackSellerEarnings(sellerId, amount),
+      }));
       await runReturnStep(txn, 'postageChargedAt', async () => {
         if (responsibility === 'buyer' || returnDoc?.postageChargedToSeller > 0) return;
         const outboundPostage = Math.max(0,
@@ -1667,7 +1674,12 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
         const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
         if (postage > 0) {
           await chargeSellerPostage(seller._id, postage);
-          if (returnDoc) await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } });
+          // Mirror only. A failed mirror must never fail the step: the claim is
+          // released on a throw, and the retry would charge the seller again.
+          if (returnDoc) {
+            await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } })
+              .catch((mirrorErr) => console.error('Return postage mirror failed:', mirrorErr.message));
+          }
         }
       });
       seller.notifications.unshift({
@@ -1847,11 +1859,11 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     const seller = await User.findById(txn.seller);
     if (seller) {
       // ATOMIC (round 25): server-side split, no lost updates.
-      await runReturnStep(txn, 'sellerClawedBackAt', async () => {
-        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-        }
-      });
+      await runReturnStep(txn, 'sellerClawedBackAt', () => clawbackVendorShares({
+        txnId: txn._id,
+        shares: allocateAcrossVendors(txn, sellerEarnings),
+        claw: (sellerId, amount) => clawbackSellerEarnings(sellerId, amount),
+      }));
       await runReturnStep(txn, 'postageChargedAt', async () => {
         if (responsibility === 'buyer' || returnDoc?.postageChargedToSeller > 0) return;
         const outboundPostage = Math.max(0,
@@ -1859,7 +1871,12 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
         const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
         if (postage > 0) {
           await chargeSellerPostage(seller._id, postage);
-          if (returnDoc) await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } });
+          // Mirror only. A failed mirror must never fail the step: the claim is
+          // released on a throw, and the retry would charge the seller again.
+          if (returnDoc) {
+            await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } })
+              .catch((mirrorErr) => console.error('Return postage mirror failed:', mirrorErr.message));
+          }
         }
       });
       seller.notifications.unshift({

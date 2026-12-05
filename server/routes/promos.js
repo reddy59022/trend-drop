@@ -11,6 +11,12 @@ const { toUsdAmount } = require('../config/currencies');
 const { adminAuth } = require('../middleware/admin');
 const { isValidObjectId } = require('../utils/validators');
 const { findPromoForCart } = require('../utils/promoScope');
+const {
+  reservePromoCode,
+  bindPromoCode,
+  releasePromoCode,
+  releasePromoCodeOwnership,
+} = require('../utils/promoCodeRegistry');
 
 // POST /api/promos - Create promo code
 router.post('/', auth, async (req, res) => {
@@ -60,28 +66,56 @@ router.post('/', auth, async (req, res) => {
         return res.status(400).json({ message: `${field} must be a non-negative number` });
       }
     }
+    // A fractional usage limit silently rounds in comparisons while the counter
+    // only takes whole increments, so a "2.5 uses" campaign could serve 2 or 3.
+    if (usageLimit !== undefined && !Number.isInteger(usageLimit)) {
+      return res.status(400).json({ message: 'usageLimit must be a whole number' });
+    }
 
     // A buyer types one code at a combined, multi-seller checkout, so a code
     // can only ever map to one seller. Per-seller uniqueness let two sellers
     // both own "SAVE10" and the lookup then discounted (or rejected) whichever
     // row the database returned first.
-    const existing = await Promo.findOne({ code: code.toUpperCase() });
-    if (existing) {
+    //
+    // The check MUST be atomic: a `findOne` followed by `create` is a
+    // read-then-write window two concurrent creates both pass, and the per-seller
+    // index does not catch them. The claim document below serialises creation of
+    // one code platform-wide (see utils/promoCodeRegistry.js), so the loser of a
+    // race is rejected here rather than after it has already inserted a row.
+    const reservation = await reservePromoCode(code, req.user._id);
+    if (!reservation.ok) {
+      if (reservation.reason === 'invalid') {
+        return res.status(400).json({ message: 'Code must be a non-empty string' });
+      }
       return res.status(400).json({ message: 'A promo code with this name already exists' });
     }
 
-    const promo = await Promo.create({
-      code: code.toUpperCase(),
-      seller: req.user._id,
-      discountType,
-      discountValue,
-      minPurchaseAmount: minPurchaseAmount || 0,
-      maxDiscountAmount: maxDiscountAmount || 0,
-      expiresAt: expiresAt || null,
-      usageLimit: usageLimit || 0,
-      applicableCategories: applicableCategories || [],
-      description: description || '',
-    });
+    let promo;
+    try {
+      promo = await Promo.create({
+        code: reservation.code,
+        seller: req.user._id,
+        discountType,
+        discountValue,
+        minPurchaseAmount: minPurchaseAmount || 0,
+        maxDiscountAmount: maxDiscountAmount || 0,
+        expiresAt: expiresAt || null,
+        usageLimit: usageLimit || 0,
+        applicableCategories: applicableCategories || [],
+        description: description || '',
+      });
+    } catch (error) {
+      // Hand the code back, otherwise a failed create (validation error, a
+      // duplicate that raced us, a DB blip) would own the name for good.
+      await releasePromoCode(reservation.code, req.user._id, reservation.token);
+      // Defence in depth: if a unique index on `code` exists (fresh databases),
+      // a duplicate is a 400 for this seller — never a 500.
+      if (error && error.code === 11000) {
+        return res.status(400).json({ message: 'A promo code with this name already exists' });
+      }
+      throw error;
+    }
+    await bindPromoCode(reservation.code, req.user._id, reservation.token, promo._id);
 
     res.status(201).json(promo);
   } catch (error) {
@@ -104,6 +138,9 @@ router.get('/', auth, async (req, res) => {
 // PUT /api/promos/:id - Update promo code
 router.put('/:id', auth, async (req, res) => {
   try {
+    // A malformed id is a client error, not a server fault: findById would throw
+    // a CastError and the route answer 500 for a bad request.
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid promo code ID' });
     const promo = await Promo.findById(req.params.id);
     if (!promo) return res.status(404).json({ message: 'Promo code not found' });
     if (promo.seller.toString() !== req.user._id.toString()) return res.status(403).json({ message: 'Not authorized' });
@@ -177,11 +214,15 @@ router.put('/:id', auth, async (req, res) => {
 // DELETE /api/promos/:id - Delete promo code
 router.delete('/:id', auth, async (req, res) => {
   try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid promo code ID' });
     const promo = await Promo.findById(req.params.id);
     if (!promo) return res.status(404).json({ message: 'Promo code not found' });
     if (promo.seller.toString() !== req.user._id.toString()) return res.status(403).json({ message: 'Not authorized' });
 
     await Promo.deleteOne({ _id: req.params.id });
+    // The name becomes available again, exactly as it was before codes were
+    // platform-owned (a deleted code could always be recreated).
+    await releasePromoCodeOwnership(promo);
     res.json({ message: 'Promo code deleted' });
   } catch (error) {
     console.error(error);
@@ -329,6 +370,7 @@ router.post('/validate', auth, async (req, res) => {
 // the current count instead of charging the budget again.
 router.post('/:id/use', auth, async (req, res) => {
   try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid promo code ID' });
     const promo = await Promo.findById(req.params.id);
     if (!promo) return res.status(404).json({ message: 'Promo code not found' });
 

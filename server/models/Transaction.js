@@ -165,6 +165,39 @@ const transactionSchema = new mongoose.Schema({
     sellerClawedBackAt: { type: Date, default: null },
     postageChargedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
+    // Steps whose claim was taken by confirmation-aware code (i.e. the claim is
+    // expected to gain an `applied` stamp). Claims from older deploys are not
+    // listed, so the audit never reports them as stalled.
+    confirmed: [{ type: String }],
+    // Confirmation stamps written after the matching step's effect actually
+    // returned. The claim above says "someone owns this step, never run it
+    // again"; these say "and it really ran". Without the second half a crash
+    // between the claim and the action is indistinguishable from success, so
+    // the step is skipped forever and the platform keeps the loss (stock never
+    // restored, seller never clawed back). Detectable only audit-side, because
+    // re-running a claimed step is what caused double restocks.
+    applied: {
+      inventoryRestoredAt: { type: Date, default: null },
+      boostReversedAt: { type: Date, default: null },
+      payoutRefundedAt: { type: Date, default: null },
+      sellerClawedBackAt: { type: Date, default: null },
+      postageChargedAt: { type: Date, default: null },
+    },
+    // Per-vendor clawback stamps for multi-vendor sales: a fan-out that failed
+    // after crediting one partner must resume with the remaining partners
+    // instead of clawing the first one twice.
+    clawedBackVendors: [{
+      seller: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      amount: { type: Number, default: 0 },
+      at: { type: Date, default: null },
+    }],
+    // What the settlement audit concluded about unresolved claims.
+    audit: {
+      verdict: { type: String, default: '' },
+      unapplied: [{ type: String }],
+      blockers: [{ type: String }],
+      checkedAt: { type: Date, default: null },
+    },
   },
   // Shipping details
   shipping: {

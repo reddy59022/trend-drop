@@ -50,6 +50,7 @@ const { releaseSellerSettlement } = require('./settlement');
 const { sellerSaleTotal } = require('./balances');
 const { round2 } = require('./balances');
 const { orderStates, timeWindows } = require('../config/orderLifecycle');
+const { reconcileReturnSettlements } = require('./returnSettlementAudit');
 
 const verdicts = {
   ALREADY_PAID: 'already_paid',
@@ -345,7 +346,13 @@ const reconcileSettlements = async ({ apply = false, now = Date.now(), limit = 5
     }
   }
 
-  return { dryRun: !apply, scanned: candidates.length, counts, released, findings };
+  // The same run also audits the RETURN side of the ledger. A return settlement
+  // can claim a step and die before applying it, which leaves the sale settled
+  // while stock and seller money were never unwound — a loss no completed-order
+  // scan can see. Detection only: this never re-runs a claimed step.
+  const returnSettlements = await reconcileReturnSettlements({ apply, now, limit });
+
+  return { dryRun: !apply, scanned: candidates.length, counts, released, findings, returnSettlements };
 };
 
 /**

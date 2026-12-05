@@ -38,7 +38,7 @@ const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = re
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
-const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
+const { runReturnStep, clawbackVendorShares, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { markCashRefundIssued, cashRefundAlreadyIssued } = require('../utils/refunds');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { approveReturn } = require('../services/returnApproval');
@@ -724,13 +724,11 @@ router.put('/:id/receive', auth, async (req, res) => {
     // Claw back seller earnings atomically from available, then pending.
     // This prevents a return settlement from losing or duplicating balance
     // updates when another payout/refund changes the seller concurrently.
-    await runReturnStep(txn, 'sellerClawedBackAt', async () => {
-      const seller = await User.findById(txn.seller).select('_id').lean();
-      if (!seller) return;
-      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-      }
-    });
+    await runReturnStep(txn, 'sellerClawedBackAt', () => clawbackVendorShares({
+      txnId: txn._id,
+      shares: allocateAcrossVendors(txn, sellerEarnings),
+      claw: (sellerId, amount) => clawbackSellerEarnings(sellerId, amount),
+    }));
     // Legacy returns approved before label-cost recovery existed: charge now so
     // the seller-fault labels are not a permanent platform loss.
     await runReturnStep(txn, 'postageChargedAt', async () => {
@@ -740,7 +738,10 @@ router.put('/:id/receive', auth, async (req, res) => {
       const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
       if (postage <= 0) return;
       await chargeSellerPostage(txn.seller, postage);
-      await Return.updateOne({ _id: returnRequest._id }, { $set: { postageChargedToSeller: postage } });
+      // Mirror only, and non-fatal: a failed mirror would release the step
+      // claim, and the retry would charge the seller's postage a second time.
+      await Return.updateOne({ _id: returnRequest._id }, { $set: { postageChargedToSeller: postage } })
+        .catch((mirrorErr) => console.error('Return postage mirror failed:', mirrorErr.message));
       returnRequest.postageChargedToSeller = postage;
     });
     await User.updateOne(

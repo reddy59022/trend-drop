@@ -34,7 +34,7 @@ const { retryQueuedLabelRefunds } = require('../services/labelRefunds');
 const { finalizeAuction } = require('../services/auctionSettlement');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 const { reverseBoostFeeOwed, markPayoutRefunded } = require('../routes/orderLifecycle');
-const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
+const { runReturnStep, clawbackVendorShares, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { auditOrphanNotifications } = require('../utils/notificationAudit');
 const { increment, setGauge } = require('../utils/metrics');
 const { sendOperationalAlert, getOperationalAlertRecipientKey } = require('./email');
@@ -599,11 +599,11 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
     returnRequest.payoutMarkedRefunded = true;
     const returnClawbackAmount = sellerSaleTotal(claimed.paymentBreakdown);
     if (returnClawbackAmount > 0) {
-      await runReturnStep(claimed, 'sellerClawedBackAt', async () => {
-        for (const share of allocateAcrossVendors(claimed, returnClawbackAmount)) {
-          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-        }
-      });
+      await runReturnStep(claimed, 'sellerClawedBackAt', () => clawbackVendorShares({
+        txnId: claimed._id,
+        shares: allocateAcrossVendors(claimed, returnClawbackAmount),
+        claw: (sellerId, amount) => clawbackSellerEarnings(sellerId, amount),
+      }));
     }
     returnRequest.sellerLedgerClawedBack = true;
     if (responsibility !== 'buyer') {
@@ -918,27 +918,18 @@ async function autoProcessReturns() {
           await buyer.save();
         }
 
-        // ROBUST: Claw back seller earnings from available or pending balance
-        let seller = null;
-        await runReturnStep(txn, 'sellerClawedBackAt', async () => {
-          seller = await User.findById(txn.seller);
-          if (!seller) return;
-          const available = seller.balance.available || 0;
-          const pending = seller.balance.pending || 0;
-          let remaining = sellerEarnings;
-          if (available >= remaining) {
-            seller.balance.available = available - remaining;
-            remaining = 0;
-          } else {
-            seller.balance.available = 0;
-            remaining = remaining - available;
-          }
-          if (remaining > 0) {
-            seller.balance.pending = Math.max(0, pending - remaining);
-          }
-          seller.balance.totalEarned = Math.max(0, (seller.balance.totalEarned || 0) - sellerEarnings);
-          await seller.save();
-        });
+        // Claw back seller earnings with the shared, atomic helper. The old
+        // inline version floored `pending` at zero, which FORGAVE the shortfall
+        // when the seller had already withdrawn the money (a straight platform
+        // loss), and it ignored vendor splits, so co-vendors kept their share of
+        // a refunded sale. Both are the same clawback every other return path
+        // performs, including the per-vendor resume markers.
+        const seller = await User.findById(txn.seller);
+        await runReturnStep(txn, 'sellerClawedBackAt', () => clawbackVendorShares({
+          txnId: txn._id,
+          shares: allocateAcrossVendors(txn, sellerEarnings),
+          claw: (sellerId, amount) => clawbackSellerEarnings(sellerId, amount),
+        }));
         if (seller) {
           await User.updateOne(
             { _id: seller._id },

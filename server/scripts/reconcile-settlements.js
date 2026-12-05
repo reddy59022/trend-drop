@@ -75,13 +75,42 @@ const main = async () => {
     }
   }
 
+  // Return settlements: a step that was claimed and never applied leaves the
+  // sale refunded while stock and seller money were never unwound. Reported,
+  // never retried (re-running a claimed step is what double-applies it).
+  const returns = report.returnSettlements;
+  if (returns) {
+    console.log('');
+    console.log(`RETURN SETTLEMENT AUDIT (${returns.dryRun ? 'DRY RUN' : 'APPLIED'})`);
+    console.log(`scanned: ${returns.scanned}`);
+    for (const [verdict, count] of Object.entries(returns.counts)) {
+      if (count > 0) console.log(`  ${verdict}: ${count}`);
+    }
+    if (returns.stalled.length) {
+      console.log('');
+      console.log(`CLAIMED BUT NEVER APPLIED (${returns.stalled.length}):`);
+      for (const row of returns.stalled) {
+        console.log(`  ${row.transactionId} status=${row.status} steps=${row.steps.join(',')}`);
+      }
+      console.log('  These need a human: re-running a claimed step would apply it twice.');
+    }
+    if (returns.backfilled.length) {
+      console.log('');
+      console.log(`CONFIRMATION BACKFILLED FROM DURABLE EVIDENCE (${returns.backfilled.length}):`);
+      for (const row of returns.backfilled) {
+        console.log(`  ${row.transactionId} steps=${row.steps.join(',')}`);
+      }
+    }
+  }
+
   if (!apply) {
     console.log('');
     console.log('Dry run: nothing was written. Re-run with --apply to pay the withheld rows.');
   }
 
+  const stalledReturns = report.returnSettlements?.stalled?.length || 0;
   await mongoose.disconnect();
-  process.exit(report.counts.failed > 0 ? 1 : 0);
+  process.exit(report.counts.failed > 0 || stalledReturns > 0 ? 1 : 0);
 };
 
 main().catch(async (error) => {
