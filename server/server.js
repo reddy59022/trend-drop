@@ -253,7 +253,7 @@ const staticOptions = {
     if (filePath.endsWith('.js')) res.set('Content-Type', 'application/javascript');
     if (filePath.endsWith('index.html')) {
       res.setHeader('Cache-Control', 'no-cache');
-    } else if (filePath.includes(`${path.sep}static${path.sep}`)) {
+    } else if (filePath.includes(`${path.sep}static${path.sep}`) || filePath.includes(`${path.sep}assets${path.sep}`)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     } else {
       res.setHeader('Cache-Control', 'no-cache');

@@ -16,7 +16,8 @@ const {
   BRAND,
 } = require('./routeTitles');
 
-const appSource = fs.readFileSync(path.join(__dirname, '..', 'App.js'), 'utf8');
+const appPath = path.join(__dirname, '..', 'App.js');
+const appSource = fs.readFileSync(fs.existsSync(appPath) ? appPath : appPath.replace(/\.js$/, '.jsx'), 'utf8');
 const routePaths = [...appSource.matchAll(/<Route\s+path="([^"]+)"/g)].map((match) => match[1]);
 const concretePath = (pattern) => pattern.replace(/:[^/]+/g, 'sample-id');
 

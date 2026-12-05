@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
-import { FaComment, FaHeart, FaReply, FaHashtag, FaPaperPlane } from 'react-icons/fa';
+import { FaComment, FaHeart, FaReply, FaPaperPlane } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 
 const Comments = ({ listingId }) => {
@@ -11,11 +11,7 @@ const Comments = ({ listingId }) => {
   const [loading, setLoading] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
 
-  useEffect(() => {
-    fetchComments();
-  }, [listingId]);
-
-  const fetchComments = async () => {
+  const fetchComments = useCallback(async () => {
     try {
       const res = await api.get(`/comments/${listingId}`);
       setComments(res.data.comments || []);
@@ -23,7 +19,11 @@ const Comments = ({ listingId }) => {
       console.error('Failed to fetch comments', error);
       toast.error('Could not load comments');
     }
-  };
+  }, [listingId]);
+
+  useEffect(() => {
+    fetchComments();
+  }, [fetchComments]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();

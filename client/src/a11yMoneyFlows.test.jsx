@@ -15,7 +15,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const read = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
+const read = (p) => {
+  const full = path.join(__dirname, p);
+  return fs.readFileSync(fs.existsSync(full) ? full : full.replace(/\.js$/, '.jsx'), 'utf8');
+};
 
 describe('money-flow accessibility contract', () => {
   describe('messages', () => {

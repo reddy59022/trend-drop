@@ -11,7 +11,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const read = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+const read = (p) => {
+  const full = path.join(__dirname, p);
+  return fs.readFileSync(fs.existsSync(full) ? full : full.replace(/\.js$/, '.jsx'), 'utf8');
+};
 // Comments explain the fixes below and would otherwise match the patterns.
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '');
 

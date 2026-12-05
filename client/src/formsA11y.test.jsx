@@ -12,7 +12,10 @@ const path = require('path');
 // JSX comments are interleaved with markup in these files, so a comment
 // stripper can swallow real attributes; the assertions below are specific
 // enough (attribute strings) that comments cannot satisfy them.
-const read = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+const read = (p) => {
+  const full = path.join(__dirname, p);
+  return fs.readFileSync(fs.existsSync(full) ? full : full.replace(/\.js$/, '.jsx'), 'utf8');
+};
 
 describe('form controls have programmatic names', () => {
   test('every labelled field in Settings points its label at the control', () => {

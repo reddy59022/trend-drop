@@ -7,7 +7,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const APP_SOURCE = fs.readFileSync(path.join(__dirname, 'App.js'), 'utf8');
+const appPath = path.join(__dirname, 'App.js');
+const APP_SOURCE = fs.readFileSync(fs.existsSync(appPath) ? appPath : appPath.replace(/\.js$/, '.jsx'), 'utf8');
 
 const routeLine = (routePath) => {
   const line = APP_SOURCE.split('\n').find((l) => l.includes(`path="${routePath}"`));

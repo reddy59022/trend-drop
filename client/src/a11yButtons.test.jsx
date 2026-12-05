@@ -21,7 +21,7 @@ function collectJsFiles(dir, acc = []) {
     if (stat.isDirectory()) {
       if (entry === '__tests__' || entry === '__mocks__') continue;
       collectJsFiles(p, acc);
-    } else if (entry.endsWith('.js') && !entry.endsWith('.test.js')) {
+    } else if ((entry.endsWith('.js') || entry.endsWith('.jsx')) && !entry.endsWith('.test.js') && !entry.endsWith('.test.jsx')) {
       acc.push(p);
     }
   }

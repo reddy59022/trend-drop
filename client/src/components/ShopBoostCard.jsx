@@ -83,7 +83,7 @@ const ShopBoostCard = () => {
         </div>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-        {[<FaBolt size={10} />, <FaCrown size={10} />, <FaChartLine size={10} />].map((icon, i) => (
+        {[<FaBolt key="priority" size={10} />, <FaCrown key="placement" size={10} />, <FaChartLine key="visibility" size={10} />].map((icon, i) => (
           <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: active ? 600 : 400, color: active ? 'var(--td-success)' : 'var(--td-text-tertiary)', padding: '4px 10px', borderRadius: 'var(--td-radius-full)', background: active ? 'rgba(16,217,142,0.1)' : 'var(--td-surface-tertiary)' }}>{icon} {['Highest priority','Top placement','Max visibility'][i]}</span>
         ))}
       </div>

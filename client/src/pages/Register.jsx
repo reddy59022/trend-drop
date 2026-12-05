@@ -142,7 +142,7 @@ const Register = () => {
           </label>
         </div>
 
-        <form className="auth-form" onSubmit={handleSubmit}>
+        <form className="auth-form" onSubmit={handleSubmit} noValidate>
           <div className="form-group">
             <label className="form-label" htmlFor="reg-name">Full Name</label>
             <div style={{ position: 'relative' }}>

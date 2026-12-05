@@ -88,6 +88,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
                 title="Instagram product video"
                 frameBorder="0"
                 scrolling="no"
+                // eslint-disable-next-line react/no-unknown-property -- legacy HTML attribute still honoured by browsers
                 allowtransparency
                 allowFullScreen
                 className="media-carousel-iframe"
@@ -162,6 +163,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
                 ref={videoRef}
                 controls
                 playsInline
+                // eslint-disable-next-line react/no-unknown-property -- legacy Safari attribute that enables inline playback
                 webkit-playsinline="true"
                 preload="metadata"
                 className="media-carousel-video-element"

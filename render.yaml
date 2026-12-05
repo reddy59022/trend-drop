@@ -2,8 +2,9 @@ services:
   - type: web
     name: trend-drop
     env: node
-    # Stable LTS Node version compatible with react-scripts (v5.x)
-    nodeVersion: 20
+    # Stable LTS Node version compatible with Vite 8 and the pinned transitive
+    # dependencies (glob 14 / minimatch 11 / tar 8).
+    nodeVersion: 22
     # Install client dependencies with a clean install (npm ci), build the React
     # app, then install server dependencies.
     buildCommand: cd client && npm ci && npm run build && cd ../server && npm ci

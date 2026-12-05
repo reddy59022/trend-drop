@@ -30,7 +30,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Cache server deps
         uses: actions/cache@v4
@@ -59,7 +59,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Cache client deps
         uses: actions/cache@v4
@@ -75,4 +75,4 @@ jobs:
         working-directory: client
         env:
           CI: "true"
-        run: npx react-scripts test --watchAll=false --testPathPattern=marketPages --forceExit
+        run: npx jest --testPathPatterns=marketPages --forceExit

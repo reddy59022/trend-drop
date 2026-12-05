@@ -51,7 +51,9 @@ const stripComments = (source) => source
   .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
 const sourceOf = new Map(FILES.map((file) => [file, stripComments(fs.readFileSync(file, 'utf8'))]));
-const relative = (file) => path.relative(SRC, file);
+// Sources are .jsx now; report them with a .js label so the excused-file
+// table below (and the failure text) stays stable.
+const relative = (file) => path.relative(SRC, file).replace(/\.jsx$/, '.js');
 
 /** Every catch block with its body, brace-balanced. Nested catches report separately. */
 const catchBlocks = (source) => {
