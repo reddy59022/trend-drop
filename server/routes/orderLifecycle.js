@@ -14,6 +14,7 @@ const { calculatePaymentBreakdown, capturePaymentIntent, retrievePaymentIntent, 
 const { releaseSellerEarnings, settlementAlreadyApplied, clawbackSellerEarnings, chargeSellerPostage, sellerSaleTotal } = require('../utils/balances');
 const { claimTransaction } = require('../utils/claims');
 const restoreListingInventory = require('../utils/restoreListingInventory');
+const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { refundTransactionLabel } = require('../services/shippingPurchase');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { reversePurchasePoints } = require('../services/loyaltyAwards');
@@ -1626,13 +1627,16 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
 
     // Provider refund succeeded (or authorization was released); now apply
     // the local zero-sum unwind. No inventory or ledger mutation occurs before
-    // this point, so provider failures remain fully retryable.
-    await restoreListingInventory(txn.listing, {
+    // this point, so provider failures remain fully retryable. Each local step
+    // is claimed on the transaction first, so a retry after a later write fails
+    // resumes here instead of restoring stock or clawing back money twice.
+    await runReturnStep(txn, 'inventoryRestoredAt', () => restoreListingInventory(txn.listing, {
       quantity: txn.quantity || 1,
       quantitySold: -(txn.quantity || 1),
-    });
-    await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
-    await markPayoutRefunded(txn);
+    }));
+    await runReturnStep(txn, 'boostReversedAt',
+      () => reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0));
+    await runReturnStep(txn, 'payoutRefundedAt', () => markPayoutRefunded(txn));
 
     // Notify buyer of refund
     const buyer = await User.findById(txn.buyer);
@@ -1651,10 +1655,13 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     if (seller) {
       // ATOMIC (round 25): the available→pending split is computed server-side
       // inside one update, so concurrent refunds can never over-refund.
-      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-      }
-      if (responsibility !== 'buyer' && !(returnDoc?.postageChargedToSeller > 0)) {
+      await runReturnStep(txn, 'sellerClawedBackAt', async () => {
+        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        }
+      });
+      await runReturnStep(txn, 'postageChargedAt', async () => {
+        if (responsibility === 'buyer' || returnDoc?.postageChargedToSeller > 0) return;
         const outboundPostage = Math.max(0,
           (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
         const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
@@ -1662,7 +1669,7 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
           await chargeSellerPostage(seller._id, postage);
           if (returnDoc) await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } });
         }
-      }
+      });
       seller.notifications.unshift({
         type: 'sale',
         listing: txn.listing,
@@ -1686,6 +1693,7 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     // After the save, so this document's stale copy of paymentBreakdown cannot
     // erase the restoration marker.
     await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
+    await markReturnSettlementComplete(txn._id);
 
     // A Returns Center record must settle with the order it belongs to, so the
     // seller and buyer never see Delivered there but Refunded in the order.
@@ -1812,13 +1820,16 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
 
     // Provider refund succeeded (or authorization was released); now apply
     // the local zero-sum unwind. No inventory or ledger mutation occurs before
-    // this point, so provider failures remain fully retryable.
-    await restoreListingInventory(txn.listing, {
+    // this point, so provider failures remain fully retryable. Each local step
+    // is claimed on the transaction first, so a retry after a later write fails
+    // resumes here instead of restoring stock or clawing back money twice.
+    await runReturnStep(txn, 'inventoryRestoredAt', () => restoreListingInventory(txn.listing, {
       quantity: txn.quantity || 1,
       quantitySold: -(txn.quantity || 1),
-    });
-    await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
-    await markPayoutRefunded(txn);
+    }));
+    await runReturnStep(txn, 'boostReversedAt',
+      () => reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0));
+    await runReturnStep(txn, 'payoutRefundedAt', () => markPayoutRefunded(txn));
 
     // Notify buyer of refund
     const buyer = await User.findById(txn.buyer);
@@ -1836,10 +1847,13 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     const seller = await User.findById(txn.seller);
     if (seller) {
       // ATOMIC (round 25): server-side split, no lost updates.
-      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-      }
-      if (responsibility !== 'buyer' && !(returnDoc?.postageChargedToSeller > 0)) {
+      await runReturnStep(txn, 'sellerClawedBackAt', async () => {
+        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        }
+      });
+      await runReturnStep(txn, 'postageChargedAt', async () => {
+        if (responsibility === 'buyer' || returnDoc?.postageChargedToSeller > 0) return;
         const outboundPostage = Math.max(0,
           (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
         const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
@@ -1847,7 +1861,7 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
           await chargeSellerPostage(seller._id, postage);
           if (returnDoc) await Return.updateOne({ _id: returnDoc._id }, { $set: { postageChargedToSeller: postage } });
         }
-      }
+      });
       seller.notifications.unshift({
         type: 'sale',
         listing: txn.listing,
@@ -1871,6 +1885,7 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     // After the save, so this document's stale copy of paymentBreakdown cannot
     // erase the restoration marker.
     await restoreTransactionCredit(txn, { reason: 'return_refund', amount: creditRefund.credit });
+    await markReturnSettlementComplete(txn._id);
 
     // Keep the consolidated Enterprise Order in sync after a processed return
     await syncOrderFromTransaction(txn, 'refunded', refundAmount);

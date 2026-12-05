@@ -130,6 +130,7 @@ const INTERNAL_RECONCILIATION_FIELDS = [
   'disputeResolutionClaimedAt',
   'labelPurchasingAt',
   'settlementAudit',
+  'returnSettlement',
 ];
 
 const INTERNAL_RECONCILIATION_BREAKDOWN_FIELDS = [

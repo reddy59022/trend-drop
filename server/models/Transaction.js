@@ -155,6 +155,17 @@ const transactionSchema = new mongoose.Schema({
   // Set when the buyer's money is already back but the local unwind failed.
   // The order must stay cancelled (never shippable) until finance reconciles.
   refundReconciliationPending: { type: Boolean, default: false },
+  // Per-step return settlement ledger (utils/returnSettlement.js). A return
+  // retry resumes at the step that failed instead of restoring stock or
+  // clawing back earnings again. Dates are the claim stamps.
+  returnSettlement: {
+    inventoryRestoredAt: { type: Date, default: null },
+    boostReversedAt: { type: Date, default: null },
+    payoutRefundedAt: { type: Date, default: null },
+    sellerClawedBackAt: { type: Date, default: null },
+    postageChargedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+  },
   // Shipping details
   shipping: {
     carrier: { type: String, default: '' },

@@ -10,6 +10,7 @@ const restoreListingInventory = require('../utils/restoreListingInventory');
 const Payout = require('../models/Payout');
 const Offer = require('../models/Offer');
 const Promo = require('../models/Promo');
+const { findPromoForCart } = require('../utils/promoScope');
 const BundleRule = require('../models/BundleRule');
 const Order = require('../models/Order');
 const { toUsdCents, toUsdAmount, convertPrice } = require('../config/currencies');
@@ -544,18 +545,18 @@ router.post('/create-intent', auth, async (req, res) => {
 
     // ===== Promo Code Application =====
     if (promoCode) {
-      // No seller restriction on the lookup: a code owned by a seller whose
-      // items are not in this cart must surface as "does not apply" (400)
-      // instead of silently charging full price.
-      const promo = await Promo.findOne({
-        code: promoCode.toUpperCase(),
-        isActive: true,
-        $or: [
-          { expiresAt: { $exists: false } },
-          { expiresAt: null },
-          { expiresAt: { $gt: new Date() } },
-        ],
-      });
+      // Resolve the code against the cart's sellers. A code owned by a seller
+      // with nothing in this cart must surface as "does not apply" (400)
+      // instead of silently charging full price, and legacy duplicate codes
+      // must never pick a seller by database order.
+      const cartSellerIds = [...new Set(itemData.map((d) => String(d.listing.seller)))];
+      const resolved = await findPromoForCart(promoCode, cartSellerIds);
+      if (resolved.ambiguous) {
+        return res.status(409).json({
+          message: 'This promo code belongs to more than one seller in your cart. Please contact support.',
+        });
+      }
+      const promo = resolved.promo;
       if (promo) {
         if (promo.usageLimit && promo.usageCount >= promo.usageLimit) {
           return res.status(400).json({ message: 'Promo code usage limit reached' });

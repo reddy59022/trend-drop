@@ -34,6 +34,7 @@ const { retryQueuedLabelRefunds } = require('../services/labelRefunds');
 const { finalizeAuction } = require('../services/auctionSettlement');
 const { applyProviderRefundResult, recordProviderSettlement } = require('../utils/providerRefund');
 const { reverseBoostFeeOwed, markPayoutRefunded } = require('../routes/orderLifecycle');
+const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { auditOrphanNotifications } = require('../utils/notificationAudit');
 const { increment, setGauge } = require('../utils/metrics');
 const { sendOperationalAlert, getOperationalAlertRecipientKey } = require('./email');
@@ -388,23 +389,22 @@ async function autoProcessOrders() {
           // Create payout record if not exists
           try {
             const existingPayout = await Payout.findOne({ transaction: txn._id });
+            // An order whose payout was deferred by a hold is not paid yet.
+            // Recording it as 'completed' reports the money as available while
+            // it is still escrowed; releaseHeldSettlements upgrades it later.
+            const fundsHeld = Boolean(txn.settlementHold?.releaseAfter);
+            const itemPrice = txn.paymentBreakdown?.subtotal || txn.itemPrice || 0;
+            // Keep the payout ledger aligned with the checkout breakdown.
+            // Falling back to 10% here overstates seller commission and leaks
+            // 2% of every legacy/auto-completed sale whose breakdown omits the
+            // field. The platform rule is 8%.
+            const commissionRate = (txn.paymentBreakdown?.platformFeePercent ?? 8) / 100;
+            const storedCommission = txn.paymentBreakdown?.platformFee;
+            const commissionAmount = Number.isFinite(storedCommission) && storedCommission > 0
+              ? storedCommission
+              : Math.round(itemPrice * commissionRate * 100) / 100;
+            const payoutAmount = txn.paymentBreakdown?.sellerEarnings || 0;
             if (!existingPayout) {
-              const itemPrice = txn.paymentBreakdown?.subtotal || txn.itemPrice || 0;
-              // Keep the payout ledger aligned with the checkout breakdown.
-              // Falling back to 10% here overstates seller commission and leaks
-              // 2% of every legacy/auto-completed sale whose breakdown omits the
-              // field. The platform rule is 8%.
-              const commissionRate = (txn.paymentBreakdown?.platformFeePercent ?? 8) / 100;
-              const storedCommission = txn.paymentBreakdown?.platformFee;
-              const commissionAmount = Number.isFinite(storedCommission) && storedCommission > 0
-                ? storedCommission
-                : Math.round(itemPrice * commissionRate * 100) / 100;
-              const payoutAmount = txn.paymentBreakdown?.sellerEarnings || 0;
-              // An order whose payout was deferred by a hold is not paid yet.
-              // Recording it as 'completed' reports the money as available
-              // while it is still escrowed; releaseHeldSettlements upgrades
-              // this row once the hold matures.
-              const fundsHeld = Boolean(txn.settlementHold?.releaseAfter);
               await Payout.create({
                 seller: txn.seller,
                 transaction: txn._id,
@@ -417,6 +417,19 @@ async function autoProcessOrders() {
                 status: fundsHeld ? 'pending' : 'completed',
                 paidAt: fundsHeld ? undefined : new Date(),
               });
+            } else if (existingPayout.status === 'pending' && !fundsHeld) {
+              // Checkout creates the payout row as 'pending'. Without this
+              // upgrade an auto-completed batch sale kept a pending ledger row
+              // forever: the seller's balance was released but the payout could
+              // never be processed/cashed out. Mirrors the manual completion
+              // path and keeps the row's amounts on this sale's breakdown.
+              existingPayout.status = 'completed';
+              existingPayout.paidAt = new Date();
+              existingPayout.salePrice = itemPrice;
+              existingPayout.commissionRate = commissionRate;
+              existingPayout.commissionAmount = commissionAmount;
+              existingPayout.payoutAmount = payoutAmount;
+              await existingPayout.save();
             }
           } catch (pErr) {
             console.error('[CRON] Auto-payout error:', pErr.message);
@@ -570,41 +583,39 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
       }
     }
 
-    if (!returnRequest.inventoryRestored) {
-      await Listing.findByIdAndUpdate(claimed.listing, {
-        $inc: { quantity: claimed.quantity || 1, quantitySold: -(claimed.quantity || 1) },
-        $set: { sold: false, available: true },
-      });
-      returnRequest.inventoryRestored = true;
-      await returnRequest.save();
-    }
-    if (!returnRequest.boostReversed) {
-      await reverseBoostFeeOwed(claimed.listing, claimed.paymentBreakdown?.boostFee || 0);
-      returnRequest.boostReversed = true;
-      await returnRequest.save();
-    }
-    if (!returnRequest.payoutMarkedRefunded) {
-      await markPayoutRefunded(claimed);
-      returnRequest.payoutMarkedRefunded = true;
-      await returnRequest.save();
-    }
+    // The stock/ledger unwind is shared with the manual return routes through
+    // the transaction's per-step ledger, so a settlement that failed halfway in
+    // one path is never restocked or clawed back again by this one. The Return
+    // flags stay as an audit mirror and are written with the final save.
+    await runReturnStep(claimed, 'inventoryRestoredAt', () => Listing.findByIdAndUpdate(claimed.listing, {
+      $inc: { quantity: claimed.quantity || 1, quantitySold: -(claimed.quantity || 1) },
+      $set: { sold: false, available: true },
+    }));
+    returnRequest.inventoryRestored = true;
+    await runReturnStep(claimed, 'boostReversedAt',
+      () => reverseBoostFeeOwed(claimed.listing, claimed.paymentBreakdown?.boostFee || 0));
+    returnRequest.boostReversed = true;
+    await runReturnStep(claimed, 'payoutRefundedAt', () => markPayoutRefunded(claimed));
+    returnRequest.payoutMarkedRefunded = true;
     const returnClawbackAmount = sellerSaleTotal(claimed.paymentBreakdown);
-    if (!returnRequest.sellerLedgerClawedBack && returnClawbackAmount > 0) {
-      for (const share of allocateAcrossVendors(claimed, returnClawbackAmount)) {
-        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-      }
-      returnRequest.sellerLedgerClawedBack = true;
-      await returnRequest.save();
+    if (returnClawbackAmount > 0) {
+      await runReturnStep(claimed, 'sellerClawedBackAt', async () => {
+        for (const share of allocateAcrossVendors(claimed, returnClawbackAmount)) {
+          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
+        }
+      });
     }
-    if (responsibility !== 'buyer' && !(returnRequest.postageChargedToSeller > 0)) {
-      const outboundPostage = Math.max(0,
-        (Number(claimed.shipping?.labelCost) || 0) - (Number(claimed.paymentBreakdown?.sellerPostageSubsidy) || 0));
-      const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
-      if (postage > 0) {
+    returnRequest.sellerLedgerClawedBack = true;
+    if (responsibility !== 'buyer') {
+      await runReturnStep(claimed, 'postageChargedAt', async () => {
+        if (returnRequest.postageChargedToSeller > 0) return;
+        const outboundPostage = Math.max(0,
+          (Number(claimed.shipping?.labelCost) || 0) - (Number(claimed.paymentBreakdown?.sellerPostageSubsidy) || 0));
+        const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
+        if (postage <= 0) return;
         await chargeSellerPostage(claimed.seller, postage);
         returnRequest.postageChargedToSeller = postage;
-        await returnRequest.save();
-      }
+      });
     }
 
     returnRequest.status = 'refunded';
@@ -618,6 +629,7 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
     claimed.returnDetails = { ...claimed.returnDetails, receivedAt: returnRequest.deliveredAt, autoRefunded: true, autoRefundedAt: new Date(now), refundAmount };
     claimed.payout = { status: 'refunded', processedAt: new Date(now) };
     await claimed.save();
+    await markReturnSettlementComplete(claimed._id);
     const { syncOrderFromTransaction } = require('../routes/orderLifecycle');
     await syncOrderFromTransaction(claimed, orderStates.REFUNDED, refundAmount);
     return true;
@@ -838,16 +850,19 @@ async function autoProcessReturns() {
       if (now - shippedAt < timeWindows.RETURN_DELIVERY_WINDOW) continue;
 
       try {
-        // Restore listing inventory — exact quantity bought
-        await Listing.findByIdAndUpdate(txn.listing, {
+        // Restore listing inventory — exact quantity bought. Every local step
+        // is claimed on the transaction first so an hourly retry after a later
+        // failure resumes here instead of restocking or clawing back twice.
+        await runReturnStep(txn, 'inventoryRestoredAt', () => Listing.findByIdAndUpdate(txn.listing, {
           $inc: { quantity: txn.quantity || 1, quantitySold: -(txn.quantity || 1) },
           $set: { sold: false, available: true },
-        });
+        }));
 
         // Reverse any boost fee owed (boost fee is never charged for a returned order)
         const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = require('../routes/orderLifecycle');
-        await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
-        await markPayoutRefunded(txn);
+        await runReturnStep(txn, 'boostReversedAt',
+          () => reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0));
+        await runReturnStep(txn, 'payoutRefundedAt', () => markPayoutRefunded(txn));
 
         const refundAmount = txn.paymentBreakdown?.totalPaid || 0;
         const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
@@ -904,8 +919,10 @@ async function autoProcessReturns() {
         }
 
         // ROBUST: Claw back seller earnings from available or pending balance
-        const seller = await User.findById(txn.seller);
-        if (seller) {
+        let seller = null;
+        await runReturnStep(txn, 'sellerClawedBackAt', async () => {
+          seller = await User.findById(txn.seller);
+          if (!seller) return;
           const available = seller.balance.available || 0;
           const pending = seller.balance.pending || 0;
           let remaining = sellerEarnings;
@@ -920,13 +937,25 @@ async function autoProcessReturns() {
             seller.balance.pending = Math.max(0, pending - remaining);
           }
           seller.balance.totalEarned = Math.max(0, (seller.balance.totalEarned || 0) - sellerEarnings);
-          seller.notifications.unshift({
-            type: 'sale',
-            listing: txn.listing,
-            transaction: txn._id,
-            message: `Return auto-confirmed after ${timeWindows.RETURN_DELIVERY_WINDOW / (24 * 60 * 60 * 1000)} days without receipt confirmation. ${refundAmount} ${txn.currency} refunded to buyer.`,
-          });
           await seller.save();
+        });
+        if (seller) {
+          await User.updateOne(
+            { _id: seller._id },
+            {
+              $push: {
+                notifications: {
+                  $each: [{
+                    type: 'sale',
+                    listing: txn.listing,
+                    transaction: txn._id,
+                    message: `Return auto-confirmed after ${timeWindows.RETURN_DELIVERY_WINDOW / (24 * 60 * 60 * 1000)} days without receipt confirmation. ${refundAmount} ${txn.currency} refunded to buyer.`,
+                  }],
+                  $position: 0,
+                },
+              },
+            },
+          ).catch((notifyErr) => console.error('[CRON 5c] Failed to notify seller:', notifyErr.message));
         }
 
         txn.status = orderStates.REFUNDED;
@@ -940,6 +969,7 @@ async function autoProcessReturns() {
         txn.payout = { status: 'refunded', processedAt: new Date() };
         await txn.save();
         await restoreTransactionCredit(txn, { reason: 'auto_return_refund', amount: creditRefund.credit });
+        await markReturnSettlementComplete(txn._id);
 
         // Sync linked Return doc (Returns Center path)
         try {

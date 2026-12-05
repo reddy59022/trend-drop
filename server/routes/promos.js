@@ -10,6 +10,7 @@ const { toUsdAmount } = require('../config/currencies');
 // needs an admin gate (the bare object is not a middleware function).
 const { adminAuth } = require('../middleware/admin');
 const { isValidObjectId } = require('../utils/validators');
+const { findPromoForCart } = require('../utils/promoScope');
 
 // POST /api/promos - Create promo code
 router.post('/', auth, async (req, res) => {
@@ -60,8 +61,11 @@ router.post('/', auth, async (req, res) => {
       }
     }
 
-    // Check for duplicate code for this seller
-    const existing = await Promo.findOne({ code: code.toUpperCase(), seller: req.user._id });
+    // A buyer types one code at a combined, multi-seller checkout, so a code
+    // can only ever map to one seller. Per-seller uniqueness let two sellers
+    // both own "SAVE10" and the lookup then discounted (or rejected) whichever
+    // row the database returned first.
+    const existing = await Promo.findOne({ code: code.toUpperCase() });
     if (existing) {
       return res.status(400).json({ message: 'A promo code with this name already exists' });
     }
@@ -195,7 +199,22 @@ router.post('/validate', auth, async (req, res) => {
       return res.status(400).json({ message: 'Promo code is required' });
     }
 
-    const promo = await Promo.findOne({ code: code.trim().toUpperCase(), isActive: true });
+    // Resolve against this cart's sellers: a code issued by another seller must
+    // not apply, and legacy duplicate codes must never pick a seller by chance.
+    const cartListingIds = (items && Array.isArray(items) ? items : [])
+      .filter((item) => item && typeof item === 'object' && !Array.isArray(item) && isValidObjectId(item.listingId))
+      .map((item) => item.listingId);
+    const cartListings = cartListingIds.length > 0
+      ? await Listing.find({ _id: { $in: cartListingIds } }).select('seller')
+      : [];
+    const cartSellerIds = [...new Set(cartListings.map((listing) => String(listing.seller)))];
+    const resolved = await findPromoForCart(code, cartSellerIds);
+    if (resolved.ambiguous) {
+      return res.status(409).json({
+        message: 'This promo code belongs to more than one seller in your cart. Please contact support.',
+      });
+    }
+    const promo = resolved.promo;
     if (!promo) return res.status(400).json({ message: 'Invalid promo code' });
 
     // Check expiration

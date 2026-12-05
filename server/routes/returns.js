@@ -38,6 +38,7 @@ const { reverseBoostFeeOwed, markPayoutRefunded, syncOrderFromTransaction } = re
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { clawbackSellerEarnings, sellerSaleTotal, chargeSellerPostage } = require('../utils/balances');
 const { restoreTransactionCredit, splitCreditRefund } = require('../utils/accountCredit');
+const { runReturnStep, markReturnSettlementComplete } = require('../utils/returnSettlement');
 const { markCashRefundIssued, cashRefundAlreadyIssued } = require('../utils/refunds');
 const { allocateAcrossVendors } = require('../services/vendorPayouts');
 const { approveReturn } = require('../services/returnApproval');
@@ -709,50 +710,50 @@ router.put('/:id/receive', auth, async (req, res) => {
     }
 
     // Provider refund succeeded; now unwind local inventory and ledger exactly
-    // once. Ordering these steps prevents a failed provider call from leaving
-    // a retry that can restore stock or claw back funds twice.
-    try {
-      await restoreListingInventory(txn.listing, {
-        quantity: txn.quantity || 1,
-        quantitySold: -(txn.quantity || 1),
-      });
-    } catch (listingErr) { console.error('Restore listing on receive:', listingErr.message); }
-    await reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0);
-    await markPayoutRefunded(txn);
+    // once. Each step is claimed on the transaction before it runs, so a retry
+    // resumes at the step that failed instead of restoring stock or clawing
+    // back funds twice. A failed step releases its claim, keeping it retryable.
+    await runReturnStep(txn, 'inventoryRestoredAt', () => restoreListingInventory(txn.listing, {
+      quantity: txn.quantity || 1,
+      quantitySold: -(txn.quantity || 1),
+    }));
+    await runReturnStep(txn, 'boostReversedAt',
+      () => reverseBoostFeeOwed(txn.listing, txn.paymentBreakdown?.boostFee || 0));
+    await runReturnStep(txn, 'payoutRefundedAt', () => markPayoutRefunded(txn));
 
     // Claw back seller earnings atomically from available, then pending.
     // This prevents a return settlement from losing or duplicating balance
     // updates when another payout/refund changes the seller concurrently.
-    try {
+    await runReturnStep(txn, 'sellerClawedBackAt', async () => {
       const seller = await User.findById(txn.seller).select('_id').lean();
-      if (seller) {
-        for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
-          if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
-        }
-        // Legacy returns approved before label-cost recovery existed: charge
-        // now so the seller-fault labels are not a permanent platform loss.
-        if (responsibility !== 'buyer' && !(returnRequest.postageChargedToSeller > 0)) {
-          const outboundPostage = Math.max(0,
-            (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
-          const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
-          if (postage > 0) {
-            await chargeSellerPostage(seller._id, postage);
-            returnRequest.postageChargedToSeller = postage;
-          }
-        }
-        await User.updateOne(
-          { _id: seller._id },
-          {
-            $push: {
-              notifications: {
-                $each: [{ type: 'sale', listing: txn.listing, transaction: txn._id, message: `Return received and confirmed. ${buyerRefund} ${txn.currency || 'USD'} refunded to buyer.` }],
-                $position: 0,
-              },
-            },
-          },
-        );
+      if (!seller) return;
+      for (const share of allocateAcrossVendors(txn, sellerEarnings)) {
+        if (share.amount > 0) await clawbackSellerEarnings(share.seller, share.amount);
       }
-    } catch (sellerErr) { console.error('Claw back seller earnings:', sellerErr.message); }
+    });
+    // Legacy returns approved before label-cost recovery existed: charge now so
+    // the seller-fault labels are not a permanent platform loss.
+    await runReturnStep(txn, 'postageChargedAt', async () => {
+      if (responsibility === 'buyer' || returnRequest.postageChargedToSeller > 0) return;
+      const outboundPostage = Math.max(0,
+        (Number(txn.shipping?.labelCost) || 0) - (Number(txn.paymentBreakdown?.sellerPostageSubsidy) || 0));
+      const postage = Math.round((returnLabelCost + outboundPostage) * 100) / 100;
+      if (postage <= 0) return;
+      await chargeSellerPostage(txn.seller, postage);
+      await Return.updateOne({ _id: returnRequest._id }, { $set: { postageChargedToSeller: postage } });
+      returnRequest.postageChargedToSeller = postage;
+    });
+    await User.updateOne(
+      { _id: txn.seller },
+      {
+        $push: {
+          notifications: {
+            $each: [{ type: 'sale', listing: txn.listing, transaction: txn._id, message: `Return received and confirmed. ${buyerRefund} ${txn.currency || 'USD'} refunded to buyer.` }],
+            $position: 0,
+          },
+        },
+      },
+    ).catch((sellerErr) => console.error('Notify seller of return:', sellerErr.message));
 
     // Update Return model + sync Transaction to REFUNDED.
     // Reconcile refundAmount with what was actually refunded (per
@@ -773,6 +774,7 @@ router.put('/:id/receive', auth, async (req, res) => {
       txn.returnDetails = { ...txn.returnDetails, receivedAt: new Date(), inspectionNotes: req.body.inspectionNotes || '' };
       txn.payout = { status: 'refunded', processedAt: new Date() };
       await txn.save();
+      await markReturnSettlementComplete(txn._id);
       try { await syncOrderFromTransaction(txn, orderStates.REFUNDED); } catch {}
     }
 
