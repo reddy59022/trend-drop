@@ -30,7 +30,10 @@ env:
 jobs:
   test:
     name: Jest + build + Playwright E2E
-    runs-on: ubuntu-latest
+    # Pin the LTS image: ubuntu-latest moved to 26.04, which Playwright only
+    # supports from 1.61 — and 1.61 dropped the macOS 12 the local E2E run
+    # needs. 1.55.1 is the patched version that still supports both.
+    runs-on: ubuntu-24.04
     # The full server suite uses an in-memory MongoDB and intentionally runs
     # serially for database isolation. GitHub-hosted runners are materially
     # slower than the local workstation, so leave enough headroom for npm,
