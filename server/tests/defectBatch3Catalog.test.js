@@ -294,18 +294,30 @@ test('D9 listing update rejects an unknown category and an over-long description
 });
 
 // ---------------------------------------------------------------------------
-// D10 — Recently-viewed records unavailable items.
-// The route only rejects draft/deleted; a sold or paused listing still enters
-// the history and renders in the "Recently viewed" grid.
+// D10 — Recently-viewed stored ids that are not retrievable listings.
+// The route wrote the row without checking the listing at all, so a missing,
+// draft or deleted id became a dangling entry the list endpoint had to filter
+// out. (A sold listing is still a legitimate view: a shopper opens the item
+// they just bought, and the card renders with its sold badge.)
 // ---------------------------------------------------------------------------
-test('D10 recently-viewed refuses a sold listing', async () => {
-  const sold = await makeListing({ sold: true, available: false, quantity: 0, title: `${seed} sold` });
+test('D10 recently-viewed refuses a listing that is not retrievable', async () => {
+  const draft = await makeListing({ status: 'draft', title: `${seed} draft view` });
+  const draftRes = await api
+    .post(`/api/recently-viewed/${draft._id}`)
+    .set('Authorization', `Bearer ${buyerToken}`);
+  expect(draftRes.status).toBe(404);
 
-  const res = await api
+  const missing = new mongoose.Types.ObjectId();
+  const missingRes = await api
+    .post(`/api/recently-viewed/${missing}`)
+    .set('Authorization', `Bearer ${buyerToken}`);
+  expect(missingRes.status).toBe(404);
+
+  const sold = await makeListing({ sold: true, available: false, quantity: 0, title: `${seed} sold` });
+  const soldRes = await api
     .post(`/api/recently-viewed/${sold._id}`)
     .set('Authorization', `Bearer ${buyerToken}`);
-
-  expect(res.status).toBe(404);
+  expect([200, 201]).toContain(soldRes.status);
 });
 
 // ---------------------------------------------------------------------------

@@ -101,6 +101,12 @@ async function requestReturnWithEvidence(api, {
     const ticket = await api.req('post', '/api/returns/capture-ticket', {
       token, body: { transactionId },
     });
+    // Opening the session is the first step of a return, so the server applies
+    // the same eligibility policy as creating one. A purchase outside the
+    // return window (or otherwise ineligible) is refused with a policy code;
+    // callers decide what that means (13-returns accepts 201 or 400), so
+    // surface the refusal instead of asserting a ticket that was never issued.
+    if (ticket.status === 400 && ticket.data && ticket.data.code) return ticket;
     expect(ticket.status, `capture ticket: ${JSON.stringify(ticket.data)}`).toBe(201);
     captureTicket = ticket.data.ticketId;
     files = Array.from({ length: photos }, (_, i) => evidenceFile(transactionId, i));

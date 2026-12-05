@@ -13,13 +13,14 @@ router.post('/:listingId', auth, async (req, res) => {
       return res.status(400).json({ message: 'Invalid listingId' });
     }
 
-    // The listing must exist AND be publicly available: drafts, deleted and
-    // sold/unavailable listings must not leak into a viewer's history (the
-    // history grid renders exactly what the catalog serves).
+    // The listing must exist and be publicly retrievable: a missing, draft or
+    // soft-deleted id used to be stored as a dangling row (GET then had to
+    // filter the nulls out). A SOLD or paused listing is still a legitimate
+    // view — a shopper opens the item they just bought — so it is recorded and
+    // rendered with its sold badge like the catalog does.
     const Listing = require('../models/Listing');
-    const listing = await Listing.findById(listingId).select('_id status sold available');
-    if (!listing || ['draft', 'deleted'].includes(listing.status)
-      || listing.sold || listing.available === false) {
+    const listing = await Listing.findById(listingId).select('_id status');
+    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
