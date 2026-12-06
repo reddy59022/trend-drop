@@ -4,6 +4,16 @@ import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import { FaEnvelope, FaLock, FaEye, FaEyeSlash, FaGoogle, FaApple, FaFacebook, FaSpinner, FaExclamationCircle } from 'react-icons/fa';
 
+// Only a same-origin absolute path is a safe post-login destination. A
+// protocol-relative `//evil.example` (or a full URL) pushed through
+// navigate() changes origin, so an attacker-supplied `from` was an open
+// redirect. Anything else falls back to the feed.
+export const safeRedirectTarget = (from) => {
+  if (typeof from !== 'string' || !from.startsWith('/')) return '/feed';
+  if (from.startsWith('//') || from.startsWith('/\\')) return '/feed';
+  return from;
+};
+
 const Login = () => {
   const [form, setForm] = useState({ email: '', password: '' });
   const [errors, setErrors] = useState({});
@@ -19,8 +29,7 @@ const Login = () => {
   // Redirect if already logged in
   useEffect(() => {
     if (user) {
-      const from = location.state?.from || '/feed';
-      navigate(from, { replace: true });
+      navigate(safeRedirectTarget(location.state?.from), { replace: true });
     }
   }, [user, navigate, location]);
 
@@ -47,8 +56,7 @@ const Login = () => {
     try {
       await login(form.email, form.password);
       toast.success('Welcome back!');
-      const from = location.state?.from || '/feed';
-      navigate(from, { replace: true });
+      navigate(safeRedirectTarget(location.state?.from), { replace: true });
     } catch (error) {
       const msg = error.response?.data?.message || 'Invalid email or password';
       toast.error(msg);

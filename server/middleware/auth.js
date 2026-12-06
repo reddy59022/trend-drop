@@ -4,14 +4,34 @@ const { getJwtSecret } = require('../config/security');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
 
+/**
+ * Extract the credential from an Authorization header.
+ *
+ * RFC 7235 makes the scheme case-insensitive, so `bearer`, `Bearer` and
+ * `BEARER` are all valid; the old `replace('Bearer ', '')` rejected every
+ * variant but one. Anything that is not a Bearer credential is ignored.
+ */
+const bearerToken = (header) => {
+  if (typeof header !== 'string') return null;
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) return null;
+  const token = match[1].trim();
+  return token || null;
+};
+
+// Only the algorithm this service signs with may verify a session. Leaving the
+// allow-list open let a token signed with HS384/HS512 and the same secret pass
+// as valid (algorithm confusion).
+const JWT_ALGORITHMS = ['HS256'];
+
 const auth = async (req, res, next) => {
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
+    const token = bearerToken(req.header('Authorization'));
     if (!token) {
       return res.status(401).json({ message: 'No token, authorization denied' });
     }
 
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: JWT_ALGORITHMS });
     const user = await User.findById(decoded.id).select('-password');
     if (!user || user.deletedAt) {
       return res.status(401).json({ message: 'Token is not valid' });
@@ -40,9 +60,9 @@ const auth = async (req, res, next) => {
 
 const optionalAuth = async (req, res, next) => {
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
+    const token = bearerToken(req.header('Authorization'));
     if (token) {
-      const decoded = jwt.verify(token, getJwtSecret());
+      const decoded = jwt.verify(token, getJwtSecret(), { algorithms: JWT_ALGORITHMS });
       const user = await User.findById(decoded.id).select('-password');
       // optionalAuth must enforce the same account-state rules as auth for
       // the routes that use it to expose private resources (collections,
@@ -59,4 +79,4 @@ const optionalAuth = async (req, res, next) => {
   next();
 };
 
-module.exports = { auth, optionalAuth };
+module.exports = { auth, optionalAuth, bearerToken, JWT_ALGORITHMS };

@@ -7,7 +7,11 @@ const crypto = require('crypto');
 // GET /api/seller-communities - Get all communities
 router.get('/', auth, async (req, res) => {
   try {
+    // inviteCode is the credential that unlocks a community. The public list
+    // shipped it with every row, so any signed-in account could read the code
+    // for an open community and keep it after the community turned private.
     const communities = await SellerCommunity.find({ isPrivate: false })
+      .select('-inviteCode')
       .populate('members', 'name')
       .populate('moderators', 'name')
       .limit(50);
@@ -27,8 +31,14 @@ router.post('/', auth, async (req, res) => {
     if (typeof name !== 'string' || !name.trim()) {
       return res.status(400).json({ message: 'Community name is required' });
     }
+    if (name.trim().length > 120) {
+      return res.status(400).json({ message: 'Community name must be at most 120 characters' });
+    }
     if (description !== undefined && description !== null && typeof description !== 'string') {
       return res.status(400).json({ message: 'description must be a string' });
+    }
+    if (typeof description === 'string' && description.length > 1000) {
+      return res.status(400).json({ message: 'Community description must be at most 1000 characters' });
     }
     if (isPrivate !== undefined && typeof isPrivate !== 'boolean') {
       return res.status(400).json({ message: 'isPrivate must be a boolean' });
@@ -131,6 +141,13 @@ router.post('/:id/challenges', auth, async (req, res) => {
       if (Number.isNaN(parsed.getTime())) {
         return res.status(400).json({ message: 'endDate must be a valid date' });
       }
+      // A challenge that already ended can never be completed; it used to be
+      // accepted and then sat permanently expired in the community. A short
+      // grace covers a client sending "now" (the request takes a moment to
+      // arrive) without accepting an end date that is genuinely in the past.
+      if (parsed.getTime() < Date.now() - 60 * 1000) {
+        return res.status(400).json({ message: 'endDate must be in the future' });
+      }
       normalizedEndDate = parsed;
     }
 
@@ -189,6 +206,18 @@ router.post('/:id/achievements', auth, async (req, res) => {
     }
     if (typeof badge !== 'string' || !badge.trim()) {
       return res.status(400).json({ message: 'badge is required' });
+    }
+    if (badge.trim().length > 80) {
+      return res.status(400).json({ message: 'badge must be at most 80 characters' });
+    }
+
+    // Repeating an award inflated the leaderboard count for the same badge.
+    const duplicate = community.achievements.some(
+      (entry) => String(entry.member) === String(memberId)
+        && String(entry.badge) === badge.trim(),
+    );
+    if (duplicate) {
+      return res.status(400).json({ message: 'This member already has that achievement' });
     }
 
     community.achievements.push({ member: memberId, badge: badge.trim() });

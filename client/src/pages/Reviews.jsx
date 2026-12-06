@@ -17,6 +17,9 @@ const Reviews = () => {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ listingId: '', rating: 5, review: '' });
   const [submitting, setSubmitting] = useState(false);
+  // Deleting had no in-flight guard, so a double tap sent two DELETEs and the
+  // second surfaced a spurious failure toast.
+  const [deletingId, setDeletingId] = useState(null);
   // Which seller the page is showing right now. A response for a seller the
   // user has already navigated away from is dropped: the page used to keep
   // the previous seller's reviews (and rating summary) on screen under the
@@ -75,15 +78,33 @@ const Reviews = () => {
   };
 
   const handleDelete = async (id) => {
+    if (deletingId) return;
+    setDeletingId(id);
     const ok = await confirmDialog({
       title: 'Delete review?',
       message: 'Delete this review?',
       confirmLabel: 'Delete',
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) { setDeletingId(null); return; }
     try { await deleteRating(id); toast.success('Review deleted'); fetchRatings(); } catch (error) { toast.error('Failed'); }
+    finally { setDeletingId(null); }
   };
+
+  // No :sellerId route param (e.g. /reviews opened from an old link): there is
+  // no seller to review, so do not fabricate a 0.0 rating summary.
+  if (!sellerId) {
+    return (
+      <div className="page-container" style={{ maxWidth: 600, margin: '0 auto' }}>
+        <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 12 }}><FaStar color="var(--td-primary)" /> Seller Reviews</h1>
+        <div className="empty-state">
+          <div className="empty-state-icon"><FaStar aria-hidden="true" /></div>
+          <h2>No seller selected</h2>
+          <p>Open a seller&apos;s profile and choose Reviews to read or write one.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (loading) return (
     <div className="page-container">
@@ -156,7 +177,7 @@ const Reviews = () => {
               </div>
               {r.review && <p style={{ fontSize: 14, color: 'var(--td-text-secondary)', margin: 0, lineHeight: 1.6 }}>{r.review}</p>}
               {user && r.reviewer?._id === user._id && (
-                <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(r._id)} style={{ marginTop: 8, color: 'var(--td-error)', padding: '4px 8px' }}>
+                <button className="btn btn-ghost btn-sm" onClick={() => handleDelete(r._id)} disabled={deletingId === r._id} style={{ marginTop: 8, color: 'var(--td-error)', padding: '4px 8px' }}>
                   <FaTrash size={12} /> Delete
                 </button>
               )}

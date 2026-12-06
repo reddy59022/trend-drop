@@ -36,7 +36,13 @@ router.get('/status', async (req, res) => {
   try {
     const { detectCountry } = require('../config/geo');
     const detected = detectCountry(req);
-    const hinted = req.query.country ? String(req.query.country).toUpperCase() : null;
+    // Repeated/array params (?country=US&country=FR) stringify to "US,FR",
+    // which then answered as an unsupported country code. Only a real ISO-ish
+    // two-letter hint is accepted; anything else is ignored.
+    const rawHint = req.query.country;
+    const hinted = typeof rawHint === 'string' && /^[a-z]{2}$/i.test(rawHint.trim())
+      ? rawHint.trim().toUpperCase()
+      : null;
     // IP evidence (header/db) outranks the explicit hint; the hint applies
     // only for client-hint / unresolved / unknown sources.
     const ipEvidence = detected && detected.country

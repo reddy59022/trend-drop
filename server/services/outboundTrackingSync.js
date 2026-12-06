@@ -101,6 +101,9 @@ async function syncOutboundTracking({ now = new Date(), limit = DEFAULT_LIMIT, c
   const transactions = await Transaction.find({
     status: { $in: ELIGIBLE_STATUSES },
     'shipping.trackerId': { $exists: true, $nin: ['', null] },
+    // recordPoll sets nextCheck a day ahead; ignoring it re-polled the same
+    // head of the queue on every run, so the backlog behind the limit starved.
+    'autoTracking.nextCheck': { $not: { $gt: now } },
   })
     // Never-checked / longest-unchecked first, so a large backlog drains in
     // order instead of starving the same tail every run.

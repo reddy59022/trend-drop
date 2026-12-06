@@ -41,7 +41,10 @@ const SellerAnalytics = () => {
       if (seq !== revenueSeqRef.current) return; // superseded
       setRevenueData(res.data.revenue || []);
     } catch (error) {
-      if (seq === revenueSeqRef.current) console.error('Failed to load revenue data:', error);
+      // A superseded request (the seller switched period while it was in
+      // flight) must not raise an error toast for data nobody is waiting on.
+      if (seq !== revenueSeqRef.current) return;
+      console.error('Failed to load revenue data:', error);
       toast.error('Could not load revenue data');
     }
   }, [period]);
@@ -53,7 +56,8 @@ const SellerAnalytics = () => {
       if (seq !== topListingsSeqRef.current) return; // superseded
       setTopListings(res.data.topListings || []);
     } catch (error) {
-      if (seq === topListingsSeqRef.current) console.error('Failed to load top listings:', error);
+      if (seq !== topListingsSeqRef.current) return;
+      console.error('Failed to load top listings:', error);
       toast.error('Could not load your top listings');
     }
   }, [period]);
@@ -90,11 +94,18 @@ const SellerAnalytics = () => {
       <div className="container">
         <div className="analytics-header">
           <h1>Sales Analytics</h1>
-          <div className="period-selector">
-            <button className={period === '7d' ? 'active' : ''} onClick={() => setPeriod('7d')}>7D</button>
-            <button className={period === '30d' ? 'active' : ''} onClick={() => setPeriod('30d')}>30D</button>
-            <button className={period === '90d' ? 'active' : ''} onClick={() => setPeriod('90d')}>90D</button>
-            <button className={period === '1y' ? 'active' : ''} onClick={() => setPeriod('1y')}>1Y</button>
+          <div className="period-selector" role="group" aria-label="Analytics period">
+            {[['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['1y', '1Y']].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={period === value ? 'active' : ''}
+                aria-pressed={period === value}
+                onClick={() => setPeriod(value)}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
 

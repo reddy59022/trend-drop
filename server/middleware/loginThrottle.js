@@ -28,8 +28,17 @@ const createLoginThrottle = ({
 } = {}) => {
   const failures = new Map();
 
+  /**
+   * Normalise the submitted email into a throttle key.
+   *
+   * Express leaves body arrays/objects untouched, and Mongoose casts
+   * `['victim@x.com']` to the same String path the login route queries — so
+   * accepting only a plain string let `{"email":["..."]}` skip the throttle
+   * while still authenticating. Take the first usable scalar.
+   */
   const keyFor = (req) => {
-    const email = req.body && req.body.email;
+    let email = req.body && req.body.email;
+    if (Array.isArray(email)) email = email.find((value) => typeof value === 'string');
     return typeof email === 'string' ? email.trim().toLowerCase().slice(0, 254) : '';
   };
 
@@ -69,7 +78,10 @@ const createLoginThrottle = ({
         failures.delete(key);
         return;
       }
-      if (![400, 401, 403].includes(res.statusCode)) return;
+      // Only credential failures count. A 403 marks a correct password on an
+      // account that is unverified/suspended: counting it let a user (or
+      // anyone who knew the address) lock a valid login for five minutes.
+      if (![400, 401].includes(res.statusCode)) return;
 
       const current = failures.get(key);
       if (!current || finishedAt - current.firstAt > windowMs) {

@@ -270,7 +270,10 @@ async function recordReturnTrackingEvent({
     returnRequest.trackingHistory = returnRequest.trackingHistory || [];
     if (entries.length) returnRequest.trackingHistory.push(...entries);
     if (advanced || !returnRequest.trackingStatus) returnRequest.trackingStatus = status;
-    if (trackingNumber) returnRequest.trackingNumber = trackingNumber;
+    // Only the FIRST tracking number is authoritative. A late (or hostile)
+    // carrier event used to re-point an in-flight return at another parcel;
+    // the outbound path already trusts only the first number.
+    if (trackingNumber && !returnRequest.trackingNumber) returnRequest.trackingNumber = trackingNumber;
     if (!returnRequest.returnTrackingNumber && trackingNumber) {
       returnRequest.returnTrackingNumber = trackingNumber;
     }
@@ -291,7 +294,7 @@ async function recordReturnTrackingEvent({
   txn.returnDetails.trackingHistory = txn.returnDetails.trackingHistory || [];
   if (entries.length) txn.returnDetails.trackingHistory.push(...entries);
   if (advanced || !txn.returnDetails.trackingStatus) txn.returnDetails.trackingStatus = status;
-  if (trackingNumber) txn.returnDetails.trackingNumber = trackingNumber;
+  if (trackingNumber && !txn.returnDetails.trackingNumber) txn.returnDetails.trackingNumber = trackingNumber;
   if (status === 'delivered' && advanced) {
     txn.returnDetails.deliveredAt = txn.returnDetails.deliveredAt || eventTimeFor(timestamp);
   }

@@ -31,7 +31,9 @@ const Feed = () => {
         : `/listings?page=${pageNum}&limit=20&sort=${sort}`;
       const res = await api.get(url);
       if (!isCurrent()) return; // superseded by a newer request
-      const listingsData = res.data.listings || res.data.docs || [];
+      // A malformed body (e.g. `listings: {}`) used to reach `.map` and crash.
+      const listingsData = [res.data.listings, res.data.docs]
+        .find((value) => Array.isArray(value)) || [];
       setListings(listingsData);
       setPagination({
         total: res.data.total || 0,
@@ -43,7 +45,7 @@ const Feed = () => {
         try {
           const res = await api.get(`/listings?page=${pageNum}&limit=20&sort=${sort}`);
           if (!isCurrent()) return;
-          setListings(res.data.listings || []);
+          setListings(Array.isArray(res.data.listings) ? res.data.listings : []);
           setPagination({
             total: res.data.total || 0,
             totalPages: res.data.totalPages || 1,
@@ -93,7 +95,13 @@ const Feed = () => {
             className="form-input"
             aria-label="Sort listings"
             value={sort}
-            onChange={(e) => setSort(e.target.value)}
+            onChange={(e) => {
+              // The previous sort's cards stayed under the new heading until the
+              // replacement request answered.
+              setListings([]);
+              setPagination(null);
+              setSort(e.target.value);
+            }}
             style={{ width: 'auto', minWidth: 180, padding: '8px 32px 8px 12px' }}
           >
             {sortOptions.map(opt => (

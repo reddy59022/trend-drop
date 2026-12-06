@@ -97,8 +97,14 @@ const deliveryFor = ({ transaction, shipment } = {}) => {
   }
   if (DELIVERED_SHIPMENT_STATUSES.includes(shipment?.status)) {
     // The parcel says delivered but carries no timestamp; the order's last
-    // write is the best available evidence.
-    return { at: new Date(transaction?.updatedAt || Date.now()), basis: 'parcel' };
+    // write is the best available evidence. NEVER fall back to `Date.now()`:
+    // that re-dated an item delivered weeks ago as delivered today and reopened
+    // the return window (and the escrow clock). With no evidence at all the
+    // delivery date is genuinely unknown and the caller must treat it as such.
+    if (transaction?.updatedAt) {
+      return { at: new Date(transaction.updatedAt), basis: 'parcel' };
+    }
+    return { at: null, basis: 'none' };
   }
   return { at: null, basis: 'none' };
 };
@@ -197,13 +203,14 @@ const returnDeadline = ({ transaction, order, deliveredAt } = {}) => {
  */
 const refundFor = ({ responsibility, totalPaid = 0, itemPrice = 0, labelCost = 0 }) => {
   const round = (value) => Math.round(Number(value || 0) * 100) / 100;
+  // Never refund more than the buyer actually paid. A promo code or a waived
+  // shipping cost leaves totalPaid BELOW the item's list price, and refunding
+  // the list price turned a buyer-remorse return into a small profit at the
+  // platform's expense. A totalPaid of 0 means the buyer paid nothing (a fully
+  // discounted order), not "unknown": falling back to itemPrice paid them out.
+  const paid = round(totalPaid);
   if (responsibility === 'buyer') {
-    // Never refund more than the buyer actually paid. A promo code or a waived
-    // shipping cost leaves totalPaid BELOW the item's list price, and refunding
-    // the list price turned a buyer-remorse return into a small profit at the
-    // platform's expense.
-    const paid = round(totalPaid);
-    const itemShare = paid > 0 ? Math.min(round(itemPrice), paid) : round(itemPrice);
+    const itemShare = paid > 0 ? Math.min(round(itemPrice), paid) : 0;
     return {
       responsibility,
       refundAmount: round(Math.max(0, itemShare - round(labelCost))),
@@ -213,7 +220,7 @@ const refundFor = ({ responsibility, totalPaid = 0, itemPrice = 0, labelCost = 0
   }
   return {
     responsibility,
-    refundAmount: round(totalPaid || itemPrice),
+    refundAmount: paid,
     paysReturnLabel: 'seller',
     labelDeductedFromRefund: false,
   };

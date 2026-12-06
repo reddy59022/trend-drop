@@ -25,9 +25,24 @@ const GUEST_INTENT_MAX = 5;
  * ran out. Cloudflare overwrites `CF-Connecting-IP` on the way in, so it is
  * the real client and cannot be rotated from the browser.
  */
+/** True for a single bare IPv4 or IPv6 address (no list, no port, no junk). */
+const isIpAddress = (value) => {
+  if (typeof value !== 'string') return false;
+  const v = value.trim();
+  if (!v || v.length > 45) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(v)) {
+    return v.split('.').every((part) => Number(part) <= 255);
+  }
+  return /^[0-9a-f:]+$/i.test(v) && v.includes(':');
+};
+
 const clientKey = (req) => {
   const cf = req.headers['cf-connecting-ip'];
-  if (typeof cf === 'string' && cf.trim()) return cf.trim();
+  // The header is only trustworthy when Cloudflare is in front of this origin.
+  // A direct caller could otherwise rotate an arbitrary string per request
+  // ("not-an-ip-1", …) and never exhaust the guest budget, so anything that is
+  // not a real single address falls back to the resolved socket IP.
+  if (isIpAddress(cf)) return cf.trim();
   return req.ip;
 };
 
@@ -52,4 +67,4 @@ const createGuestIntentLimiter = () => rateLimit({
   skip: () => process.env.NODE_ENV === 'test' && process.env.FORCE_GUEST_INTENT_LIMIT !== '1',
 });
 
-module.exports = { createGuestIntentLimiter, clientKey, GUEST_INTENT_MAX, GUEST_INTENT_WINDOW_MS };
+module.exports = { createGuestIntentLimiter, clientKey, isIpAddress, GUEST_INTENT_MAX, GUEST_INTENT_WINDOW_MS };

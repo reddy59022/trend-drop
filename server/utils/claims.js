@@ -68,11 +68,19 @@ const claimTransaction = async ({
     }
   }
 
+  // `{ _id, ...extraFilter }` let a caller's extraFilter._id silently override
+  // the row being claimed: the update then landed on a different transaction
+  // than the one reported back. Refuse it instead of claiming the wrong money.
+  if (Object.prototype.hasOwnProperty.call(extraFilter, '_id')) {
+    throw new Error("claimTransaction: extraFilter may not override '_id'");
+  }
+  // The staleness test is an `$or`; a caller's own `$or` used to be overwritten
+  // by it, turning a filtered claim into an unconditional one. Both are kept
+  // by combining them with `$and`.
+  const { $or: extraOr, ...extraRest } = extraFilter;
   const staleBefore = new Date(now - staleMs);
-  return Transaction.findOneAndUpdate(
+  const conditions = [
     {
-      _id,
-      ...extraFilter,
       $or: [
         { [flag]: { $ne: true } },
         // "Not claimed recently" also matches a missing or null timestamp, so
@@ -80,6 +88,14 @@ const claimTransaction = async ({
         // rather than stuck forever.
         { [claimedAt]: { $not: { $gte: staleBefore } } },
       ],
+    },
+  ];
+  if (extraOr) conditions.push({ $or: extraOr });
+  return Transaction.findOneAndUpdate(
+    {
+      _id,
+      ...extraRest,
+      $and: conditions,
     },
     { $set: { [flag]: true, [claimedAt]: new Date(now), ...extraSet } },
     { new: true },

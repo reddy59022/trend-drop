@@ -19,17 +19,16 @@ const { getJwtSecret } = require('../config/security');
 const { BLOCKED_REGION_MESSAGE } = require('../config/marketplace');
 const { detectCountry } = require('../config/geo');
 const { isCountryPolicyPublished } = require('../config/legalRuntime');
+const { bearerToken, JWT_ALGORITHMS } = require('./auth');
 
 // Lightweight country lookup for the Bearer token (when present). Runs
 // BEFORE route-level auth so the region gate applies uniformly, including
 // on public/optionalAuth routes.
 const resolveTokenUserCountry = async (req) => {
-  const header = req.headers['authorization'];
-  if (!header || typeof header !== 'string') return null;
-  const token = header.replace('Bearer ', '');
+  const token = bearerToken(req.headers['authorization']);
   if (!token) return null;
   try {
-    const decoded = jwt.verify(token, getJwtSecret());
+    const decoded = jwt.verify(token, getJwtSecret(), { algorithms: JWT_ALGORITHMS });
     if (!decoded || !decoded.id) return null;
     const user = await User.findById(decoded.id).select('country');
     return user && user.country ? String(user.country).toUpperCase() : null;
@@ -57,9 +56,15 @@ const resolveRequestCountry = async (req) => {
   // Layer 3 — explicit client hint (only reached when no IP evidence).
   // Kept for native apps on networks where IP lookup fails (e.g. carrier
   // NAT) and for backward compatibility with existing clients/tests.
+  //
+  // Only a bare ISO 3166-1 alpha-2 code is evidence. A junk hint (`zz-top`, a
+  // locale like `en-US`) used to be uppercased and treated as a country, so a
+  // stray header resolved to an unpublished market and the global gate
+  // answered 403 for a perfectly valid user.
   const header = req.headers['x-country-code'];
-  if (header && typeof header === 'string' && header.trim()) {
-    return header.trim().toUpperCase();
+  if (typeof header === 'string') {
+    const hint = header.trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(hint)) return hint;
   }
   return null;
 };

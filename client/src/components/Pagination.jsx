@@ -3,14 +3,19 @@ import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 
 const Pagination = ({ currentPage, totalPages, onPageChange }) => {
   const pageCount = Number(totalPages);
-  const activePage = Number(currentPage);
+  const requestedPage = Number(currentPage);
 
   // API responses can be partial while a search is loading or when a legacy
   // endpoint omits pagination metadata. Never render controls with an
   // "undefined" page; wait until the contract is complete instead.
-  if (!Number.isInteger(pageCount) || pageCount <= 1 || !Number.isInteger(activePage) || activePage < 1) {
+  if (!Number.isInteger(pageCount) || pageCount <= 1 || !Number.isInteger(requestedPage) || requestedPage < 1) {
     return null;
   }
+
+  // A stale page (e.g. page 9 after a filter shrank the result set to 5 pages)
+  // used to leave no aria-current at all and a next button pointing past the
+  // end. Clamp onto the last real page.
+  const activePage = Math.min(requestedPage, pageCount);
 
   const getPageNumbers = () => {
     const pages = [];

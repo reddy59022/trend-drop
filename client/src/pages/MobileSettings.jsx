@@ -25,6 +25,9 @@ function MobileSettings() {
   const [registeringPush, setRegisteringPush] = useState(false);
   const nativeApp = isNative();
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  // A failed load used to be swallowed, leaving DEFAULT_PREFERENCES on screen;
+  // Save then wrote those defaults over the seller's real stored preferences.
+  const [loadError, setLoadError] = useState(false);
   const [shippingEstimate, setShippingEstimate] = useState(null);
 
   useEffect(() => {
@@ -32,6 +35,7 @@ function MobileSettings() {
   }, []);
 
   const fetchPreferences = async () => {
+    setLoadError(false);
     try {
       const res = await api.get('/mobile/preferences');
       const data = res.data || {};
@@ -47,6 +51,7 @@ function MobileSettings() {
       });
     } catch (error) {
       console.debug('No existing preferences, using defaults');
+      setLoadError(true);
     }
   };
 
@@ -138,6 +143,14 @@ function MobileSettings() {
           />
         </label>
       </div>
+
+      {loadError && (
+        <div className="empty-state" role="alert" style={{ marginBottom: 'var(--td-space-lg)', padding: 'var(--td-space-lg)' }}>
+          <h2 style={{ fontSize: 18 }}>Could not load your mobile settings</h2>
+          <p>Check your connection and try again. Saving is disabled so the stored settings are not overwritten.</p>
+          <button type="button" className="btn btn-primary btn-sm" onClick={fetchPreferences}>Try again</button>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit}>
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)' }}>
@@ -320,7 +333,7 @@ function MobileSettings() {
         <button
           type="submit"
           className="btn btn-primary btn-block btn-lg"
-          disabled={loading}
+          disabled={loading || loadError}
         >
           {loading ? <><span className="spinner spinner-sm" /> Saving...</> : <><FaSave /> Save Mobile Settings</>}
         </button>

@@ -25,6 +25,11 @@ const Closet = () => {
   if (loadedClosetId !== id) {
     setLoadedClosetId(id);
     setPage(1);
+    // The previous seller's item count stayed in the heading while the new
+    // closet was still loading.
+    setTotal(0);
+    setTotalPages(1);
+    setListings([]);
   }
 
   useEffect(() => { fetchCloset(); }, [id, sort, page]); // eslint-disable-line
@@ -39,9 +44,18 @@ const Closet = () => {
     try {
       const res = await api.get(`/users/${id}/closet?sort=${sort}&page=${page}&limit=20`);
       if (seq !== fetchSeqRef.current) return; // superseded by a newer request
-      setListings(res.data.listings || []);
-      setTotalPages(res.data.totalPages || 1);
-      setTotal(res.data.total || res.data.listings?.length || 0);
+      const pages = Math.max(1, Number(res.data.totalPages) || 1);
+      const nextListings = Array.isArray(res.data.listings) ? res.data.listings : [];
+      // Items can disappear while the shopper sits on a late page; asking for
+      // page 3 of a two-page closet showed "no items" for a populated shop.
+      if (nextListings.length === 0 && page > pages) {
+        setTotalPages(pages);
+        setPage(pages);
+        return;
+      }
+      setListings(nextListings);
+      setTotalPages(pages);
+      setTotal(res.data.total || nextListings.length || 0);
     } catch (error) {
       if (seq === fetchSeqRef.current) {
         console.error(error);

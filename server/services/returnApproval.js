@@ -149,7 +149,15 @@ const approveReturn = async ({ returnId, sellerId } = {}) => {
       trackingNumber: label.trackingNumber || txn.returnDetails?.trackingNumber,
       trackerId: label.trackerId || txn.returnDetails?.trackerId,
     };
-    await txn.save();
+    try {
+      await txn.save();
+    } catch (mirrorErr) {
+      // The label is already bought and the Return is already approved. Turning
+      // a transient mirror-write failure into a 500 left the seller charged for
+      // postage, the buyer un-notified and the retry refused as "not pending".
+      // The tracking sync below (and the reconciliation cron) repair the mirror.
+      console.error('Return approval transaction mirror failed:', mirrorErr.message);
+    }
   }
   if (txn) {
     // The approved return parcel must be visible on the order to both parties

@@ -13,6 +13,11 @@ const CLOCK_SKEW_MS = 15 * 1000;
 
 const MIN_PHOTOS = 1;
 const MAX_PHOTOS = 5;
+// The upload never reaches a real image pipeline (evidence is hashed, not
+// re-encoded), so the service itself has to bound what it will accept: a 20 MB
+// payload or a text file used to be hashed and stored as a "live photo".
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 
 const evidenceError = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -55,6 +60,15 @@ const consumeCaptureEvidence = async ({ ticketId, buyerId, transactionId, files,
   }
   if (uploaded.length > MAX_PHOTOS) {
     throw evidenceError(400, 'TOO_MANY_PHOTOS', `Attach at most ${MAX_PHOTOS} photos.`);
+  }
+  for (const file of uploaded) {
+    const type = String(file.mimetype || '').toLowerCase().split(';')[0].trim();
+    if (!ALLOWED_IMAGE_TYPES.has(type)) {
+      throw evidenceError(400, 'EVIDENCE_NOT_IMAGE', 'Return evidence must be a JPEG, PNG, WebP or HEIC photo.');
+    }
+    if (!file.buffer.length || file.buffer.length > MAX_PHOTO_BYTES) {
+      throw evidenceError(400, 'EVIDENCE_TOO_LARGE', 'Each return photo must be at most 5 MB.');
+    }
   }
 
   const ticket = ticketId && /^[a-f0-9]{24}$/i.test(String(ticketId))
@@ -149,6 +163,8 @@ module.exports = {
   consumeCaptureEvidence,
   MIN_PHOTOS,
   MAX_PHOTOS,
+  MAX_PHOTO_BYTES,
+  ALLOWED_IMAGE_TYPES,
   CAPTURE_WINDOW_MS,
   CLOCK_SKEW_MS,
 };

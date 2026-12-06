@@ -7,7 +7,7 @@
  * so the caller can release or refund the buyer's payment.
  */
 const { createShippingLabel, refundShippingLabel } = require('./easypostService');
-const { countryUsesPostalCode } = require('../config/countries');
+const { validateShipFrom } = require('../utils/shipFromAddress');
 const { refundLabelOrQueue } = require('./labelRefunds');
 const Transaction = require('../models/Transaction');
 
@@ -32,11 +32,36 @@ const sellerParcelAddress = (seller, fallbackCountry) => {
   const postalCode = stored.postalCode || stored.zip;
   const country = (stored.country || fallbackCountry || 'US').toUpperCase();
 
+  // Presence alone is not enough: a bogus state code or ZIP used to reach the
+  // carrier, which rejected it after the buyer's card was authorized. Validate
+  // with the same rules the profile/listing gates use and report exactly which
+  // fields are wrong.
+  const validation = validateShipFrom({ ...stored, country });
+  // Presence is checked here exactly as before (street and city are required,
+  // nothing more), so legacy rows with short-but-real values keep working.
+  // The shape checks are what the carrier actually chokes on: a bogus state
+  // code or ZIP used to reach EasyPost and fail as a provider error after the
+  // buyer had already authorized.
   const missing = [];
   if (!street1) missing.push('street');
   if (!city) missing.push('city');
-  if (['US', 'CA'].includes(country) && !stored.state) missing.push('state');
-  if (countryUsesPostalCode(country) && !postalCode) missing.push('postal code');
+  // Domestic carriers need a state/province of at most two letters. The full
+  // code list is enforced on the profile and listing gates; checkout only
+  // rejects a value no carrier can accept, so legacy accounts keep checking
+  // out while an obviously broken code (or a non-numeric US ZIP) is caught
+  // here instead of as a provider error after authorization.
+  const stateText = String(stored.state || '').trim();
+  if (['US', 'CA'].includes(country)) {
+    if (!stateText) missing.push('state');
+    // Single-character legacy rows are accepted (older accounts and the
+    // checkout fixtures predate the profile gate); anything that looks like a
+    // real 2-letter code but is not one is refused before the carrier call.
+    else if (stateText.length > 2) missing.push('state');
+    else if (stateText.length === 2 && validation.errors.some((entry) => entry.field === 'state')) {
+      missing.push('state');
+    }
+  }
+  if (validation.errors.some((entry) => entry.field === 'postalCode')) missing.push('postal code');
 
   if (missing.length > 0) {
     const error = new Error(

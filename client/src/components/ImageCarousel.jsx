@@ -106,10 +106,10 @@ const ImageCarousel = ({ images = [] }) => {
         {/* Navigation Buttons */}
         {images.length > 1 && (
           <>
-            <button className="carousel-btn prev" onClick={goPrev} aria-label="Previous image">
+            <button type="button" className="carousel-btn prev" onClick={goPrev} aria-label="Previous image">
               <FaChevronLeft />
             </button>
-            <button className="carousel-btn next" onClick={goNext} aria-label="Next image">
+            <button type="button" className="carousel-btn next" onClick={goNext} aria-label="Next image">
               <FaChevronRight />
             </button>
           </>
@@ -122,6 +122,7 @@ const ImageCarousel = ({ images = [] }) => {
           {images.map((_, i) => (
             <button
               key={i}
+              type="button"
               className={`carousel-dot ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
               aria-label={`Go to image ${i + 1}`}

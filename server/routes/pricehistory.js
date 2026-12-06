@@ -15,7 +15,12 @@ router.post('/', auth, async (req, res) => {
     if (!isValidObjectId(listingId)) {
       return res.status(400).json({ message: 'Invalid listingId', param: 'listingId' });
     }
-    const numericPrice = Number(price);
+    // Number(true) is 1 and Number([5]) is 5, so coercing blindly let
+    // non-numeric JSON record a real price (and a fake "drop"). Only a number
+    // or a numeric string is a price.
+    const numericPrice = typeof price === 'number'
+      ? price
+      : (typeof price === 'string' && price.trim() !== '' ? Number(price) : NaN);
     if (!Number.isFinite(numericPrice) || numericPrice < 1) {
       return res.status(400).json({ message: 'Price must be a number of at least 1' });
     }
@@ -26,6 +31,25 @@ router.post('/', auth, async (req, res) => {
     }
     if (listing.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the listing seller can record price history' });
+    }
+    // GET refuses draft/deleted listings, so accepting a write for one would
+    // create buyer-facing price-drop evidence nobody can retrieve.
+    if (['draft', 'deleted'].includes(listing.status)) {
+      return res.status(400).json({ message: 'Price history is unavailable for draft or deleted listings' });
+    }
+    // A listing's history is unbounded by design otherwise: the seller can
+    // post to this route in a loop and grow the collection without limit.
+    // Keep the newest PRICE_HISTORY_MAX rows.
+    const PRICE_HISTORY_MAX = 100;
+    const existing = await PriceHistory.countDocuments({ listing: listingId });
+    if (existing >= PRICE_HISTORY_MAX) {
+      const stale = await PriceHistory.find({ listing: listingId })
+        .sort({ createdAt: 1 })
+        .limit(existing - PRICE_HISTORY_MAX + 1)
+        .select('_id');
+      if (stale.length) {
+        await PriceHistory.deleteMany({ _id: { $in: stale.map((row) => row._id) } });
+      }
     }
     const record = await PriceHistory.create({ listing: listingId, price: numericPrice });
     res.status(201).json(record);
@@ -41,6 +65,10 @@ router.post('/', auth, async (req, res) => {
 // still reveals the title's price moves — must not be served either.
 router.get('/:listingId', async (req, res) => {
   try {
+    // A malformed id reached findById and its CastError was answered as 500.
+    if (!isValidObjectId(req.params.listingId)) {
+      return res.status(400).json({ message: 'Invalid listingId', param: 'listingId' });
+    }
     const Listing = require('../models/Listing');
     const listing = await Listing.findById(req.params.listingId).select('_id status');
     if (!listing || ['draft', 'deleted'].includes(listing.status)) {

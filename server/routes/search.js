@@ -36,6 +36,15 @@ router.get('/brands', async (req, res) => {
 router.get('/colors', async (req, res) => {
   try {
     const { category } = req.query;
+    // Express parses ?category[$ne]=x into an object. Copying it into the
+    // aggregation $match turned it into a query operator (filter bypass /
+    // arbitrary selector), so only a plain string is accepted.
+    if (category !== undefined && typeof category !== 'string') {
+      return res.status(400).json({ message: 'category must be a string' });
+    }
+    if (typeof category === 'string' && category.trim().length > 100) {
+      return res.status(400).json({ message: 'category must be at most 100 characters' });
+    }
     const match = withCountryMatch(
       {
         available: true, sold: false, status: 'active', quantity: { $gt: 0 },
@@ -62,6 +71,12 @@ router.get('/colors', async (req, res) => {
 router.get('/sizes', async (req, res) => {
   try {
     const { category } = req.query;
+    if (category !== undefined && typeof category !== 'string') {
+      return res.status(400).json({ message: 'category must be a string' });
+    }
+    if (typeof category === 'string' && category.trim().length > 100) {
+      return res.status(400).json({ message: 'category must be at most 100 characters' });
+    }
     const match = withCountryMatch(
       {
         available: true, sold: false, status: 'active', quantity: { $gt: 0 },
@@ -114,6 +129,16 @@ router.post('/save', auth, async (req, res) => {
       return res.status(400).json({ message: `name must be at most ${MAX_SAVED_NAME_LENGTH} characters` });
     }
     const safeFilters = filters || {};
+    // Only the documented filter keys are persisted. The object is stored as
+    // written and replayed by clients, so an unknown key (e.g. {"price":
+    // {"$gt": 0}}) would smuggle a raw query operator into a saved search.
+    const allowedFilterKeys = new Set([
+      'category', 'brand', 'size', 'condition', 'color', 'location', 'minPrice', 'maxPrice',
+    ]);
+    const unknownFilterKey = Object.keys(safeFilters).find((key) => !allowedFilterKeys.has(key));
+    if (unknownFilterKey) {
+      return res.status(400).json({ message: `Unknown filter: ${unknownFilterKey}` });
+    }
     for (const field of ['category', 'brand', 'size', 'condition', 'color', 'location']) {
       const value = safeFilters[field];
       if (value !== undefined && value !== null && typeof value !== 'string') {

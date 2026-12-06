@@ -25,8 +25,13 @@ const getActiveShopBoost = async (sellerId) =>
 
 // Materialize the shop boost onto every active listing of the shop.
 // Idempotent — safe to re-run on listing create/update/boost changes.
-const applyShopBoostToSeller = async (sellerId, priorityScore = SHOP_BOOST_PRIORITY_SCORE) => {
+const applyShopBoostToSeller = async (
+  sellerId,
+  priorityScore = SHOP_BOOST_PRIORITY_SCORE,
+  paidEndDate = null,
+) => {
   const now = new Date();
+  const shopEnd = paidEndDate || new Date(now.getTime() + SHOP_BOOST_DURATION_DAYS * 24 * 60 * 60 * 1000);
   return Listing.updateMany(
     { seller: sellerId, available: true, sold: false },
     [
@@ -44,8 +49,13 @@ const applyShopBoostToSeller = async (sellerId, priorityScore = SHOP_BOOST_PRIOR
           // Keep the individually-bought tier when present; else standard.
           'boost.tier': { $cond: [{ $eq: ['$boost.individuallyBoosted', true] }, '$boost.tier', 'standard'] },
           'boost.startDate': { $ifNull: ['$boost.startDate', now] },
+          // Keep the pre-shop endDate so removal can restore it instead of
+          // leaving the paid shop period attached to an unboosted listing.
+          'boost.originalEndDate': { $ifNull: ['$boost.originalEndDate', '$boost.endDate'] },
+          // The boosted listing must stay boosted for the whole period that
+          // was paid for: a 90-day shop boost used to leave a 30-day endDate.
           'boost.endDate': {
-            $ifNull: ['$boost.endDate', new Date(now.getTime() + SHOP_BOOST_DURATION_DAYS * 24 * 60 * 60 * 1000)],
+            $max: [{ $ifNull: ['$boost.endDate', now] }, shopEnd],
           },
           'boost.durationDays': { $ifNull: ['$boost.durationDays', SHOP_BOOST_DURATION_DAYS] },
           // Remember the pre-shop values so 'both' listings can revert.
@@ -94,10 +104,11 @@ const removeShopBoostFromSeller = async (sellerId) => {
           'boost.source': 'listing',
           'boost.tier': { $ifNull: ['$boost.originalTier', { $cond: [{ $eq: ['$boost.tier', 'standard'] }, '', '$boost.tier'] }] },
           'boost.priorityScore': { $ifNull: ['$boost.originalPriorityScore', { $ifNull: ['$boost.priorityScore', 0] }] },
+          'boost.endDate': { $ifNull: ['$boost.originalEndDate', '$boost.endDate'] },
         },
       },
       {
-        $unset: ['boost.shopBoostApplied', 'boost.originalTier', 'boost.originalPriorityScore'],
+        $unset: ['boost.shopBoostApplied', 'boost.originalTier', 'boost.originalPriorityScore', 'boost.originalEndDate'],
       },
     ]
   );
@@ -113,7 +124,7 @@ const removeShopBoostFromSeller = async (sellerId) => {
         },
       },
       {
-        $unset: ['boost.shopBoostApplied', 'boost.originalTier', 'boost.originalPriorityScore'],
+        $unset: ['boost.shopBoostApplied', 'boost.originalTier', 'boost.originalPriorityScore', 'boost.originalEndDate'],
       },
     ]
   );
@@ -123,7 +134,7 @@ const removeShopBoostFromSeller = async (sellerId) => {
 const syncListingShopBoost = async (sellerId) => {
   const active = await getActiveShopBoost(sellerId);
   if (!active) return null;
-  return applyShopBoostToSeller(sellerId);
+  return applyShopBoostToSeller(sellerId, SHOP_BOOST_PRIORITY_SCORE, active.endDate);
 };
 
 // Auto-expire shop boosts whose endDate has passed and revert the listings.

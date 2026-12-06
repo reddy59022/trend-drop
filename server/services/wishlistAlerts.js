@@ -9,6 +9,9 @@ const Wishlist = require('../models/Wishlist');
 const User = require('../models/User');
 
 const WRITE_BATCH_SIZE = 500;
+// The inbox is embedded in the user document, so an uncapped fan-out made a
+// popular listing grow every watcher's document without bound.
+const MAX_NOTIFICATIONS = 200;
 
 async function getWishlistUserIds(listingId, excludeUserId) {
   const rows = await Wishlist.find({ 'items.listing': listingId })
@@ -32,6 +35,7 @@ async function pushNotifications(userIds, notification) {
             notifications: {
               $each: [{ ...notification, read: false, createdAt: new Date() }],
               $position: 0,
+              $slice: MAX_NOTIFICATIONS,
             },
           },
         },
@@ -67,6 +71,7 @@ async function notifyWishlisters(sourceListingId, {
 }
 
 module.exports = {
+  MAX_NOTIFICATIONS,
   getWishlistUserIds,
   notifyWishlisters,
 };

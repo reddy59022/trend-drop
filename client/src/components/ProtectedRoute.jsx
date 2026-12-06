@@ -30,16 +30,9 @@ const ProtectedRoute = ({ children, requiredRole }) => {
 
   if (!user) {
     // Redirect to login, preserving the intended page
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
-  }
-
-  // Check role-based access
-  if (requiredRole) {
-    const roles = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
-    if (!roles.includes(user.role)) {
-      // User doesn't have the required role - redirect to home
-      return <Navigate to="/" replace />;
-    }
+    // Keep the query string and hash: dropping them sent the user back to a
+    // different view (an unfiltered list, the top of the page) after login.
+    return <Navigate to="/login" state={{ from: `${location.pathname}${location.search}${location.hash}` }} replace />;
   }
 
   // A suspended account is still an authenticated session. Redirecting to
@@ -59,6 +52,16 @@ const ProtectedRoute = ({ children, requiredRole }) => {
         </button>
       </div>
     );
+  }
+
+  // Check role-based access — after the suspension notice, so a suspended
+  // admin sees why instead of being silently redirected to the home page.
+  if (requiredRole) {
+    const roles = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+    if (!roles.includes(user.role)) {
+      // User doesn't have the required role - redirect to home
+      return <Navigate to="/" replace />;
+    }
   }
 
   return children;

@@ -18,8 +18,15 @@ const FREE_PLATFORM_FEE_PERCENT = PLATFORM_FEE_PERCENT.free;
  */
 async function sellerPlatformFeePercent(sellerId) {
   if (!sellerId) return FREE_PLATFORM_FEE_PERCENT;
-  const subscription = await Subscription.findOne({ seller: sellerId, status: 'active' })
-    .sort({ updatedAt: -1 })
+  // A plan cancelled at period end is still paid through its endDate (Stripe
+  // semantics): dropping it to the free rate the moment it is cancelled takes
+  // back a period the seller already paid for. Only rows whose paid period has
+  // actually run out fall back to free.
+  const subscription = await Subscription.findOne({
+    seller: sellerId,
+    status: { $in: ['active', 'cancelled'] },
+  })
+    .sort({ endDate: -1, updatedAt: -1 })
     .lean();
 
   if (!subscription || subscription.tier === 'free' || !subscription.paymentIntentId) {

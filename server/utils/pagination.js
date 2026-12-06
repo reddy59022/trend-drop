@@ -127,6 +127,11 @@ const paginate = async (Model, {
   }
 
   const totalPages = Math.ceil(total / safeLimit);
+  // In cursor mode effectivePage is always 1, so `1 < totalPages` stayed true
+  // on the final window and told infinite-scroll clients to keep asking for a
+  // page that no longer exists. The cursor window is authoritative: if there
+  // is no next row, there is no next page.
+  const hasNextPage = cursor ? hasMore : effectivePage < totalPages;
 
   return {
     docs,
@@ -136,9 +141,9 @@ const paginate = async (Model, {
       currentPage: effectivePage,
       limit: safeLimit,
       hasMore,
-      hasNextPage: effectivePage < totalPages,
+      hasNextPage,
       hasPrevPage: effectivePage > 1,
-      nextPage: effectivePage < totalPages ? effectivePage + 1 : null,
+      nextPage: hasNextPage ? effectivePage + 1 : null,
       prevPage: effectivePage > 1 ? effectivePage - 1 : null,
     },
     // Always returned: the FIRST page is requested without a cursor, so a

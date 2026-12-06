@@ -19,6 +19,13 @@ const BODY_PARSER_ERROR_TYPES = new Set([
 ]);
 
 const errorHandler = (err, req, res, next) => {
+  // Once the response has started, nothing can be sent: hand the error back to
+  // Express (which destroys the socket for the incomplete request) instead of
+  // calling res.status().json() and throwing ERR_HTTP_HEADERS_SENT.
+  if (res.headersSent) {
+    return next(err);
+  }
+
   if (BODY_PARSER_ERROR_TYPES.has(err.type)) {
     const status = err.type === 'entity.too.large' ? 413 : 400;
     // Never log the body: it may carry credentials or PII.

@@ -50,6 +50,21 @@ router.post('/:listingId', auth, async (req, res) => {
 
     await recentView.save();
 
+    // The history is otherwise unbounded: one account browsing the catalog
+    // grows this collection forever (the read only shows 50 of them). Keep the
+    // newest HISTORY_MAX entries, like the other per-user lists are capped.
+    const HISTORY_MAX = 200;
+    const total = await RecentlyViewed.countDocuments({ userId: req.user._id });
+    if (total > HISTORY_MAX) {
+      const stale = await RecentlyViewed.find({ userId: req.user._id })
+        .sort({ viewedAt: 1 })
+        .limit(total - HISTORY_MAX)
+        .select('_id');
+      if (stale.length) {
+        await RecentlyViewed.deleteMany({ _id: { $in: stale.map((row) => row._id) } });
+      }
+    }
+
     res.status(201).json({ success: true });
   } catch (error) {
     // Duplicate key error is expected - user already viewed this item
@@ -101,6 +116,10 @@ router.delete('/clear', auth, async (req, res) => {
 // DELETE /api/recently-viewed/:listingId - Remove specific listing from history
 router.delete('/:listingId', auth, async (req, res) => {
   try {
+    // CastError from an unvalidated param surfaced as a 500.
+    if (!isValidObjectId(req.params.listingId)) {
+      return res.status(400).json({ message: 'Invalid listingId' });
+    }
     await RecentlyViewed.deleteOne({
       userId: req.user._id,
       listingId: req.params.listingId,

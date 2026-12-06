@@ -28,6 +28,10 @@ const Collections = () => {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({ name: '', description: '' });
+  // Saving used to be fire-and-forget: a double tap created two collections,
+  // and a blank name closed over a silent `return` with no explanation.
+  const [creating, setCreating] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // Which seller / collection the page is showing right now. Responses for a
   // seller or collection the visitor has already navigated away from are
@@ -53,12 +57,15 @@ const Collections = () => {
     try {
       const res = await getSellerCollections(requestedSeller);
       if (sellerIdRef.current !== requestedSeller) return;
-      setCollections(res.data || []);
+      // A malformed body (an object instead of an array) used to reach
+      // `collections.map` and blank the whole page.
+      const list = Array.isArray(res.data) ? res.data : [];
+      setCollections(list);
       // Use the ref, not the closure value: on a seller change this fetch still
       // sees the previous seller's active collection and would skip selecting
       // the new seller's first one, leaving nothing highlighted or loaded.
-      if (res.data?.length > 0 && !activeCollectionRef.current) {
-        setActiveCollection(res.data[0]);
+      if (list.length > 0 && !activeCollectionRef.current) {
+        setActiveCollection(list[0]);
       }
     } catch (error) {
       if (sellerIdRef.current !== requestedSeller) return;
@@ -89,7 +96,13 @@ const Collections = () => {
   };
 
   const handleCreate = async () => {
-    if (!form.name.trim()) return;
+    if (creating) return;
+    if (!form.name.trim()) {
+      setFormError('Enter a collection name');
+      return;
+    }
+    setCreating(true);
+    setFormError('');
     try {
       await createCollection({ name: form.name, description: form.description });
       setForm({ name: '', description: '' });
@@ -98,13 +111,23 @@ const Collections = () => {
     } catch (error) {
       console.error('Error creating collection:', error);
       toast.error('Could not create the collection');
+    } finally {
+      setCreating(false);
     }
   };
 
   const handleUpdate = async (id) => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim()) {
+      setFormError('Enter a collection name');
+      return;
+    }
+    setFormError('');
     try {
       await updateCollection(id, { name: form.name, description: form.description });
+      // The open collection kept its old name until it was reselected.
+      if (activeCollection?._id === id) {
+        setActiveCollection((prev) => (prev ? { ...prev, name: form.name, description: form.description } : prev));
+      }
       setEditingId(null);
       setForm({ name: '', description: '' });
       fetchCollections();
@@ -171,12 +194,15 @@ const Collections = () => {
       {showCreateForm && (
         <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 'var(--td-space-lg)', animation: 'fadeInUp 0.2s ease-out' }}>
           <h3 style={{ marginBottom: 12, fontWeight: 600 }}>New Collection</h3>
+          {formError && (
+            <div role="alert" style={{ fontSize: 13, color: 'var(--td-error)', marginBottom: 8 }}>{formError}</div>
+          )}
           <input
             type="text"
             aria-label="Collection name"
             placeholder="Collection name"
             value={form.name}
-            onChange={e => setForm({ ...form, name: e.target.value })}
+            onChange={e => { setForm({ ...form, name: e.target.value }); setFormError(''); }}
             className="input"
             style={{ marginBottom: 8 }}
           />
@@ -189,7 +215,7 @@ const Collections = () => {
             style={{ marginBottom: 12, minHeight: 60 }}
           />
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={handleCreate} className="btn btn-primary btn-sm"><FaSave /> Create</button>
+            <button onClick={handleCreate} className="btn btn-primary btn-sm" disabled={creating}><FaSave /> Create</button>
             <button onClick={() => setShowCreateForm(false)} className="btn btn-outline btn-sm"><FaTimes /> Cancel</button>
           </div>
         </div>

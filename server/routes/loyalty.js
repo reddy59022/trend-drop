@@ -3,17 +3,27 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const LoyaltyProgram = require('../models/LoyaltyProgram');
 
+// The status payload carries only recent activity: a long-standing member has
+// thousands of ledger rows and used to download every one on each page load.
+const RECENT_HISTORY_LIMIT = 50;
+const DEFAULT_HISTORY_LIMIT = 100;
+const MAX_HISTORY_LIMIT = 500;
+
 // GET /api/loyalty - Get user loyalty status
 router.get('/', auth, async (req, res) => {
   try {
-    let loyalty = await LoyaltyProgram.findOne({ user: req.user._id });
+    // Upsert instead of findOne-then-create: two concurrent first reads both
+    // saw no ledger, and the loser hit the unique user index (E11000 -> 500).
+    const loyalty = await LoyaltyProgram.findOneAndUpdate(
+      { user: req.user._id },
+      { $setOnInsert: { points: 0, tier: 'Silver' } },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
 
-    if (!loyalty) {
-      loyalty = await LoyaltyProgram.create({ user: req.user._id, points: 0, tier: 'Silver' });
-    }
-
+    const doc = loyalty.toObject();
     res.json({
-      ...loyalty.toObject(),
+      ...doc,
+      pointsHistory: (doc.pointsHistory || []).slice(-RECENT_HISTORY_LIMIT),
       currency: req.user.balance?.currency || 'USD',
     });
   } catch (error) {
@@ -135,11 +145,18 @@ router.post('/redeem', auth, async (req, res) => {
   });
 });
 
-// GET /api/loyalty/history - Get points history
+// GET /api/loyalty/history - Get points history (bounded, newest kept)
 router.get('/history', auth, async (req, res) => {
   try {
-    const loyalty = await LoyaltyProgram.findOne({ user: req.user._id });
-    res.json(loyalty?.pointsHistory || []);
+    const requested = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(requested) && requested > 0
+      ? Math.min(requested, MAX_HISTORY_LIMIT)
+      : DEFAULT_HISTORY_LIMIT;
+    const loyalty = await LoyaltyProgram.findOne({ user: req.user._id })
+      .select('pointsHistory')
+      .lean();
+    const history = loyalty?.pointsHistory || [];
+    res.json(history.slice(-limit));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch history' });
   }

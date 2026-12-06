@@ -44,6 +44,17 @@ const sellerLookupStages = () => ([
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 
+/**
+ * MongoDB only accepts 1/-1 in $sort. A caller passing 0, "asc" or a string
+ * from the query produced an aggregation error (500 at the route) instead of
+ * the intended order, so normalize to the only two valid values.
+ */
+const normalizeDirection = (direction) => {
+  if (direction === -1 || direction === '-1' || direction === 'desc' || direction === 'descending') return -1;
+  const numeric = Number(direction);
+  return Number.isFinite(numeric) && numeric < 0 ? -1 : 1;
+};
+
 /** A positive integer, or `fallback` for missing/zero/negative/non-numeric. */
 const positiveInt = (value, fallback) => {
   const n = parseInt(value, 10);
@@ -71,11 +82,12 @@ const sortByUsdPrice = async (Model, {
   // catalog. Coerce before building the pipeline.
   const safeLimit = limit === null || limit === undefined ? null : positiveInt(limit, null);
   const safeSkip = Math.max(0, parseInt(skip, 10) || 0);
+  const safeDirection = normalizeDirection(direction);
   const pipeline = [
     { $match: filter },
     { $addFields: { _priceUsd: usdPriceExpression() } },
     // _id keeps ties in a stable order so paging cannot repeat or skip a row.
-    { $sort: { _priceUsd: direction, _id: 1 } },
+    { $sort: { _priceUsd: safeDirection, _id: 1 } },
   ];
   if (safeSkip > 0) pipeline.push({ $skip: safeSkip });
   if (safeLimit) pipeline.push({ $limit: safeLimit });

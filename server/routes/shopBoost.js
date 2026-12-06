@@ -58,8 +58,14 @@ router.post('/', auth, async (req, res) => {
       { new: true, upsert: true, setDefaultsOnInsert: true },
     );
 
-    // Materialize onto every active listing right away.
-    await applyShopBoostToSeller(req.user._id, SHOP_BOOST_PRIORITY_SCORE);
+    // Materialize onto every active listing right away, and make the paid
+    // period reach the listings: the old call used the fixed 30-day default, so
+    // a 90-day purchase stopped surfacing boosted items on day 30.
+    await applyShopBoostToSeller(
+      req.user._id,
+      SHOP_BOOST_PRIORITY_SCORE,
+      new Date(base + days * 24 * 60 * 60 * 1000),
+    );
 
     const boosted = await Listing.countDocuments({
       seller: req.user._id,
@@ -78,10 +84,12 @@ router.post('/', auth, async (req, res) => {
 // PATCH /api/shop-boost/deactivate - Turn off the shop boost.
 router.patch('/deactivate', auth, async (req, res) => {
   try {
-    let shopBoost = await ShopBoost.findOne({ seller: req.user._id });
-    if (!shopBoost) {
-      shopBoost = await ShopBoost.create({ seller: req.user._id, active: false });
-    }
+    // Upsert: concurrent first deactivations raced the unique seller index.
+    const shopBoost = await ShopBoost.findOneAndUpdate(
+      { seller: req.user._id },
+      { $setOnInsert: { active: false } },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
 
     if (!shopBoost.active) {
       return res.json({ message: 'Shop boost is already disabled.', shopBoost });
@@ -101,10 +109,13 @@ router.patch('/deactivate', auth, async (req, res) => {
 // GET /api/shop-boost - Current seller's shop boost status.
 router.get('/', auth, async (req, res) => {
   try {
-    let shopBoost = await ShopBoost.findOne({ seller: req.user._id });
-    if (!shopBoost) {
-      shopBoost = await ShopBoost.create({ seller: req.user._id, active: false });
-    }
+    // Upsert instead of findOne-then-create: two concurrent first reads both
+    // saw no row and the loser hit the unique seller index (E11000 -> 500).
+    const shopBoost = await ShopBoost.findOneAndUpdate(
+      { seller: req.user._id },
+      { $setOnInsert: { active: false } },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
 
     // Count boosted listings (same logic as POST endpoint) so the frontend
     // can display the count on page reload.

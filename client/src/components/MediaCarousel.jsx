@@ -300,10 +300,10 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
         {/* Navigation Buttons */}
         {items.length > 1 && (
           <>
-            <button className="carousel-btn prev" onClick={goPrev} aria-label="Previous">
+            <button type="button" className="carousel-btn prev" onClick={goPrev} aria-label="Previous">
               <FaChevronLeft />
             </button>
-            <button className="carousel-btn next" onClick={goNext} aria-label="Next">
+            <button type="button" className="carousel-btn next" onClick={goNext} aria-label="Next">
               <FaChevronRight />
             </button>
           </>
@@ -316,6 +316,7 @@ const MediaCarousel = ({ images = [], videoUrl }) => {
           {items.map((item, i) => (
             <button
               key={i}
+              type="button"
               className={`carousel-dot ${i === safeIndex ? 'active' : ''}`}
               onClick={() => goTo(i)}
               aria-label={`Go to ${item.type === 'video' ? 'video' : 'image'} ${i + 1}`}

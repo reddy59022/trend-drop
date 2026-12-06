@@ -14,7 +14,11 @@ const fileFilter = (req, file, cb) => {
   if (isImage) {
     return cb(null, true);
   }
-  cb(new Error('Only image files are allowed'));
+  // A client mistake must not reach the final handler as an untyped Error:
+  // that surfaced as a 500 "Internal Server Error" for a plain .txt upload.
+  const error = new Error('Only image files are allowed');
+  error.status = 400;
+  cb(error);
 };
 
 // Performance: Smaller file limit (2MB) since Cloudinary compresses further

@@ -36,10 +36,19 @@ const shipmentStatusFor = (transactionStatus) => {
 };
 
 const timestampFor = (transaction) => {
-  if (transaction.shipping?.actualDelivery) return new Date(transaction.shipping.actualDelivery);
+  const usable = (value) => {
+    if (!value) return null;
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  };
+  const actual = usable(transaction.shipping?.actualDelivery);
+  if (actual) return actual;
   const history = transaction.shipping?.trackingHistory || [];
   const latest = history[history.length - 1];
-  return latest?.timestamp ? new Date(latest.timestamp) : new Date();
+  // Never invent "now": a delivered transaction with no carrier timestamp used
+  // to have its parcel stamped with the reconciliation time, which restarted
+  // the return window and the escrow clock. Unknown stays unknown.
+  return usable(latest?.timestamp);
 };
 
 /** Copy one transaction's shipping state onto one seller parcel. */
@@ -54,7 +63,8 @@ const applyTransactionToShipment = (shipment, transaction) => {
   if (nextRank > currentRank) {
     shipment.status = nextStatus;
     if (nextStatus === 'delivered' || nextStatus === 'confirmed') {
-      shipment.deliveredAt = shipment.deliveredAt || timestampFor(transaction);
+      const deliveredStamp = timestampFor(transaction);
+      if (deliveredStamp) shipment.deliveredAt = shipment.deliveredAt || deliveredStamp;
     }
     touched = true;
   }
@@ -77,8 +87,12 @@ const applyTransactionToShipment = (shipment, transaction) => {
     touched = true;
   }
   if (!shipment.shippedAt && SHIPMENT_RANK[nextStatus] >= SHIPMENT_RANK.shipped) {
-    shipment.shippedAt = transaction.shipping?.labelCreatedDate || timestampFor(transaction);
-    touched = true;
+    const shippedStamp = timestampFor(transaction)
+      || (transaction.shipping?.labelCreatedDate ? new Date(transaction.shipping.labelCreatedDate) : null);
+    if (shippedStamp && !Number.isNaN(shippedStamp.getTime())) {
+      shipment.shippedAt = shippedStamp;
+      touched = true;
+    }
   }
   return touched;
 };
@@ -176,6 +190,7 @@ module.exports = {
   syncOrderShipmentsFromTransaction,
   syncOrderShipmentsForOrder,
   syncOrderShipmentsBatch,
+  applyTransactionToShipment,
   shipmentStatusFor,
   SHIPMENT_RANK,
 };

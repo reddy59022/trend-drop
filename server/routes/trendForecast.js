@@ -28,14 +28,21 @@ router.get('/personalized', auth, async (req, res) => {
   try {
     const user = req.user;
     
-    // Get user's past listings to personalize recommendations
-    const myListings = await Listing.find({ seller: user._id });
-    const userCategories = [...new Set(myListings.map(l => l.category))];
+    // Get user's past listing categories to personalize recommendations. A
+    // distinct projection avoids loading every listing (and every field of it)
+    // a high-volume seller ever created, just to build a Set of categories.
+    const userCategories = (await Listing.distinct('category', { seller: user._id }))
+      .filter((category) => typeof category === 'string' && category.trim());
 
+    // Bounded like GET /trend-forecast: the collection holds one row per
+    // category per regeneration, and this response was unbounded.
     const forecasts = await TrendForecast.find({
       category: { $in: userCategories.length > 0 ? userCategories : ['Women', 'Men', 'Kids'] },
       isActive: true
-    }).populate('trendingItems.listing', 'title price images category');
+    })
+      .sort({ confidence: -1, lastUpdated: -1 })
+      .limit(50)
+      .populate('trendingItems.listing', 'title price images category');
 
     res.json(forecasts);
   } catch (error) {
@@ -147,6 +154,11 @@ router.post('/alerts', auth, async (req, res) => {
     if (!Array.isArray(categories) || categories.length === 0 || categories.length > 20
       || categories.some((category) => typeof category !== 'string' || !category.trim())) {
       return res.status(400).json({ message: 'categories must be a non-empty array of names' });
+    }
+    // Each name was unbounded, so a single client could store a megabyte
+    // category string that is then echoed by GET /alerts.
+    if (categories.some((category) => category.trim().length > 50)) {
+      return res.status(400).json({ message: 'each category must be at most 50 characters' });
     }
     if (!['email', 'push'].includes(notificationType)) {
       return res.status(400).json({ message: 'notificationType must be email or push' });

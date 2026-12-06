@@ -11,6 +11,11 @@ router.get('/', async (req, res) => {
     // Coerce hostile query shapes (?limit[$gt]=1, ?limit[]=x) to scalars so
     // Number({}) -> NaN never reaches .limit() (NaN limit throws -> 500).
     const timeframe = asText(req.query.timeframe) || 'week';
+    // An unknown timeframe used to fall into the all-time branch, so a typo
+    // silently returned the entire trend history instead of a client error.
+    if (!['day', 'week', 'month', 'all'].includes(timeframe)) {
+      return res.status(400).json({ message: 'timeframe must be day, week, month or all' });
+    }
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     let startDate;
 
@@ -34,7 +39,9 @@ router.get('/', async (req, res) => {
 
     res.json(trends);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    // Driver/stack detail stays server-side; the client gets a stable message.
+    console.error('Trend fetch failed:', error.message);
+    res.status(500).json({ message: 'Failed to fetch trends' });
   }
 });
 
@@ -47,7 +54,8 @@ router.get('/viral', async (req, res) => {
 
     res.json(trends);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    console.error('Viral trend fetch failed:', error.message);
+    res.status(500).json({ message: 'Failed to fetch trends' });
   }
 });
 
@@ -58,9 +66,14 @@ router.get('/viral', async (req, res) => {
 // refreshes are coalesced with a short cooldown instead of spending the
 // provider quota once per request.
 const REFRESH_COOLDOWN_MS = 60 * 1000;
-let lastRefreshAt = 0;
+// Per-account cooldown. A single process-wide timestamp meant the first user
+// to refresh blocked every other account for the full minute (a one-request
+// denial of the feature), so each account is throttled independently.
+const lastRefreshByUser = new Map();
 router.post('/refresh', auth, async (req, res) => {
   const now = Date.now();
+  const userKey = String(req.user._id);
+  const lastRefreshAt = lastRefreshByUser.get(userKey) || 0;
   const sinceLast = now - lastRefreshAt;
   if (sinceLast < REFRESH_COOLDOWN_MS) {
     const retryAfterMs = REFRESH_COOLDOWN_MS - sinceLast;
@@ -70,7 +83,13 @@ router.post('/refresh', auth, async (req, res) => {
       retryAfterMs,
     });
   }
-  lastRefreshAt = now;
+  lastRefreshByUser.set(userKey, now);
+  // Keep the map from growing without bound across many accounts.
+  if (lastRefreshByUser.size > 1000) {
+    for (const [key, at] of lastRefreshByUser) {
+      if (now - at >= REFRESH_COOLDOWN_MS) lastRefreshByUser.delete(key);
+    }
+  }
   try {
     const trends = await fetchTrends();
     res.json(trends);
