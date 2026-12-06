@@ -12,11 +12,13 @@ export const NO_POSTAL_CODE_COUNTRIES = new Set([
   'SY', 'TD', 'TG', 'TL', 'TO', 'TT', 'TV', 'UG', 'VC', 'VU', 'WS', 'YE', 'ZW',
 ]);
 
+const normalizeCountry = (code) => String(code || '').trim().toUpperCase();
+
 export const countryUsesPostalCode = (code) =>
-  !NO_POSTAL_CODE_COUNTRIES.has(String(code || '').toUpperCase());
+  !NO_POSTAL_CODE_COUNTRIES.has(normalizeCountry(code));
 
 export const countryRequiresState = (code) =>
-  ['US', 'CA'].includes(String(code || '').toUpperCase());
+  ['US', 'CA'].includes(normalizeCountry(code));
 
 export const postalCodeLabel = (code) =>
   (countryUsesPostalCode(code) ? 'ZIP / Postal code' : 'Postal code (not used here)');

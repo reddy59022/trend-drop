@@ -47,7 +47,9 @@ const dateFilter = (startDate, endDate) => {
 // a client bug or an attempt to make the platform validate work for free.
 const MAX_WEBHOOK_EVENT_ENTRIES = 25;
 const isInternalHost = (hostname) => {
-  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  // A trailing dot is the fully-qualified form of the same name ("localhost."
+  // resolves to loopback), so it is normalised before the comparisons below.
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host) return true;
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     return true;

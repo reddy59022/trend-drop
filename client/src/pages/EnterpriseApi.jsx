@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaCode, FaDownload, FaChartBar, FaShareSquare } from 'react-icons/fa';
@@ -11,6 +11,11 @@ const EnterpriseApi = () => {
   const [loading, setLoading] = useState(true);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [registeringWebhook, setRegisteringWebhook] = useState(false);
+  // The access check failing used to be invisible: the page then rendered the
+  // whole suite as if the account were entitled.
+  const [loadError, setLoadError] = useState('');
+  const exportingRef = useRef(new Set());
+  const [exporting, setExporting] = useState('');
 
   useEffect(() => {
     if (!user) {
@@ -22,19 +27,23 @@ const EnterpriseApi = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       // Fetched to validate the enterprise key/scopes; the payload itself is
       // not rendered anywhere on this page.
       await api.get('/enterprise/listings');
     } catch (error) {
       console.error('Error fetching data:', error);
-      toast.error('Could not load your API data');
+      setLoadError(error.response?.data?.message || 'Could not load your API data');
     } finally {
       setLoading(false);
     }
   };
 
   const handleExport = async (type) => {
+    if (exportingRef.current.has(type)) return;
+    exportingRef.current.add(type);
+    setExporting(type);
     try {
       const res = await api.post('/enterprise/export', { type });
       const recordCount = Number(res?.data?.recordCount);
@@ -43,6 +52,9 @@ const EnterpriseApi = () => {
         : 'Export ready');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Export failed');
+    } finally {
+      exportingRef.current.delete(type);
+      setExporting('');
     }
   };
 
@@ -94,6 +106,13 @@ const EnterpriseApi = () => {
         <FaCode /> Enterprise API Suite
       </h1>
 
+      {loadError && (
+        <div role="alert" className="glass-card" style={{ padding: 16, marginBottom: 20, border: '1px solid var(--td-error)', color: 'var(--td-error)', fontSize: 13 }}>
+          {loadError}
+          <button type="button" className="btn btn-outline btn-sm" style={{ marginLeft: 10 }} onClick={() => fetchData()}>Try again</button>
+        </div>
+      )}
+
       <div className="glass-card" style={{ padding: 24, marginBottom: 24 }}>
         <h3 style={{ marginTop: 0 }}>API Access</h3>
         <p>
@@ -121,11 +140,11 @@ const EnterpriseApi = () => {
       </div>
 
       <div style={{ display: 'flex', gap: 16, marginBottom: 24, flexWrap: 'wrap' }}>
-        <button onClick={() => handleExport('listings')} className="btn btn-primary">
-          <FaDownload /> Export Listings
+        <button onClick={() => handleExport('listings')} className="btn btn-primary" disabled={exporting === 'listings'}>
+          <FaDownload /> {exporting === 'listings' ? 'Exporting…' : 'Export Listings'}
         </button>
-        <button onClick={() => handleExport('orders')} className="btn btn-primary">
-          <FaDownload /> Export Orders
+        <button onClick={() => handleExport('orders')} className="btn btn-primary" disabled={exporting === 'orders'}>
+          <FaDownload /> {exporting === 'orders' ? 'Exporting…' : 'Export Orders'}
         </button>
       </div>
 

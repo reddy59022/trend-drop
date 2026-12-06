@@ -27,7 +27,7 @@ export function normalizeDeepLinkUrl(rawUrl) {
         // parsing leaves the route entirely in pathname, so do not add an
         // extra slash or the router will receive //listing/123.
         const route = host ? `/${host}${rest}` : rest;
-        return new URL(`https://trenddrop.local${route || '/'}${query}`);
+        return new URL(`https://trenddrop.local${route || '/'}${query}${parsed.hash}`);
       }
       return parsed;
     }
@@ -49,10 +49,15 @@ const TRUSTED_OAUTH_HOSTS = new Set([
   'trend-drop.onrender.com',
 ]);
 
+const isTrustedHost = (hostname) => {
+  const host = String(hostname || '').toLowerCase();
+  return TRUSTED_OAUTH_HOSTS.has(host) || host.endsWith('.trend-drop.app');
+};
+
 export function isOAuthCallbackUrl(rawUrl) {
   if (!rawUrl) return false;
   const parsed = normalizeDeepLinkUrl(rawUrl);
-  if (!parsed || !TRUSTED_OAUTH_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+  if (!parsed || !isTrustedHost(parsed.hostname)) return false;
   const path = parsed.pathname.replace(/\/+$/, '');
   if (path.endsWith('/oauth-callback') || path.endsWith('/callback') || path.endsWith('/oauth')) return true;
   return Boolean(parsed.searchParams.get('token') || parsed.searchParams.get('id_token'));
@@ -63,6 +68,9 @@ export function isOAuthCallbackUrl(rawUrl) {
 export function deepLinkPath(rawUrl) {
   const parsed = normalizeDeepLinkUrl(rawUrl);
   if (!parsed) return null;
+  // Only an app-owned origin may drive in-app navigation: otherwise any web
+  // page could deep link the app to any route it names.
+  if (!isTrustedHost(parsed.hostname)) return null;
   const path = parsed.pathname;
   if (!path || path === '/') return '/';
   return `${path}${parsed.search}${parsed.hash}`;

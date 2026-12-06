@@ -42,6 +42,7 @@ router.get('/settings', async (req, res) => {
 router.post('/session', auth, async (req, res) => {
   try {
     const { listingId, sessionType, measurements } = req.body;
+    const MEASUREMENT_RANGES = { bust: [20, 300], waist: [15, 300], hip: [20, 300], inseam: [10, 150], height: [50, 300] };
     
     if (!listingId) {
       return res.status(400).json({ message: 'Listing ID is required' });
@@ -63,9 +64,12 @@ router.post('/session', auth, async (req, res) => {
       }
       for (const field of ['bust', 'waist', 'hip', 'inseam', 'height']) {
         const value = measurements[field];
-        if (value !== undefined && value !== null
-            && (typeof value !== 'number' || !Number.isFinite(value))) {
-          return res.status(400).json({ message: `measurements.${field} must be a number` });
+        if (value === undefined || value === null) continue;
+        const [min, max] = MEASUREMENT_RANGES[field];
+        // Any finite number used to be accepted, so bust -5 (or 1e6) produced
+        // a confident-looking size recommendation.
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+          return res.status(400).json({ message: `measurements.${field} must be a number between ${min} and ${max}` });
         }
       }
     }
@@ -73,6 +77,11 @@ router.post('/session', auth, async (req, res) => {
     const listing = await Listing.findById(listingId);
     if (!listing) {
       return res.status(404).json({ message: 'Listing not found' });
+    }
+    // A deleted/draft listing has no live detail page; a try-on session for it
+    // is dead weight that also leaks an unpublished item's photos.
+    if (listing.status !== 'active' || listing.deletedAt) {
+      return res.status(400).json({ message: 'Try-on is only available for active listings' });
     }
     
     // Calculate fit analysis based on measurements and listing category
@@ -130,15 +139,27 @@ router.put('/:id', auth, async (req, res) => {
   try {
     const { id } = req.params;
     const { imageUrl, thumbnailUrl, durationSeconds } = req.body;
+    const isResultUrl = (value) => typeof value === 'string'
+      && (/^https?:\/\//i.test(value) || /^data:image\//i.test(value))
+      && value.length <= 5000;
+    for (const [field, value] of [['imageUrl', imageUrl], ['thumbnailUrl', thumbnailUrl]]) {
+      if (value !== undefined && value !== null && !isResultUrl(value)) {
+        return res.status(400).json({ message: `${field} must be an http(s) or data image URL` });
+      }
+    }
+    if (durationSeconds !== undefined && durationSeconds !== null
+      && (!Number.isInteger(durationSeconds) || durationSeconds < 0 || durationSeconds > 86400)) {
+      return res.status(400).json({ message: 'durationSeconds must be a whole number between 0 and 86400' });
+    }
     
     const tryOn = await VirtualTryOn.findOne({ _id: id, userId: req.user._id });
     if (!tryOn) {
       return res.status(404).json({ message: 'Try-on session not found' });
     }
     
-    if (imageUrl) tryOn.imageUrl = imageUrl;
-    if (thumbnailUrl) tryOn.thumbnailUrl = thumbnailUrl;
-    if (durationSeconds) tryOn.durationSeconds = durationSeconds;
+    if (imageUrl !== undefined && imageUrl !== null) tryOn.imageUrl = imageUrl;
+    if (thumbnailUrl !== undefined && thumbnailUrl !== null) tryOn.thumbnailUrl = thumbnailUrl;
+    if (durationSeconds !== undefined && durationSeconds !== null) tryOn.durationSeconds = durationSeconds;
     
     await tryOn.save();
     

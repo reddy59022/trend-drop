@@ -11,6 +11,9 @@ const BulkListingManager = () => {
   const [listings, setListings] = useState([]);
   const [selectedListings, setSelectedListings] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load used to render the "No Listings Yet" empty state, telling a
+  // seller with a full catalogue that they had nothing to manage.
+  const [loadError, setLoadError] = useState(false);
   const [csvFile, setCsvFile] = useState(null);
   const [bulkPrice, setBulkPrice] = useState('');
   const [operationLoading, setOperationLoading] = useState(false);
@@ -21,11 +24,14 @@ const BulkListingManager = () => {
   }, []);
 
   const fetchListings = async () => {
+    setLoading(true);
     try {
       const res = await api.get('/listings?seller=me&limit=100');
-      setListings(res.data.listings || []);
+      setListings(res.data?.listings || []);
+      setLoadError(false);
     } catch (error) {
       console.error(error);
+      setLoadError(true);
       toast.error('Failed to load listings');
     } finally {
       setLoading(false);
@@ -95,10 +101,11 @@ const BulkListingManager = () => {
             confirmLabel: 'Delete',
             danger: true,
           });
-          if (ok) {
-            await api.delete('/listings/bulk', { data: { listingIds: selectedListings } });
-            toast.success(`${selectedListings.length} listings deleted`);
-          }
+          // Declining used to fall through to the shared clear-selection code,
+          // so a cancelled delete silently deselected everything.
+          if (!ok) return;
+          await api.delete('/listings/bulk', { data: { listingIds: selectedListings } });
+          toast.success(`${selectedListings.length} listings deleted`);
           break;
         }
         default:
@@ -150,6 +157,7 @@ const BulkListingManager = () => {
     a.href = url;
     a.download = 'trenddrop-listings-template.csv';
     a.click();
+    URL.revokeObjectURL(url);
   };
 
   // The server exposes GET /listings/bulk-export and POST /listings/bulk-boost
@@ -325,6 +333,14 @@ const BulkListingManager = () => {
         </div>
       </div>
 
+      {loadError && (
+        <div className="empty-state" role="alert" style={{ marginBottom: 'var(--td-space-md)' }}>
+          <h2>Could not load your listings</h2>
+          <p>Nothing was changed. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={fetchListings}>Try again</button>
+        </div>
+      )}
+
       <div style={{ display: 'grid', gap: 'var(--td-space-md)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, background: 'var(--td-surface)', borderRadius: 'var(--td-radius-sm)' }}>
           <input 
@@ -381,7 +397,7 @@ const BulkListingManager = () => {
           </div>
         ))}
 
-        {listings.length === 0 && (
+        {!loadError && listings.length === 0 && (
           <div className="empty-state" style={{ padding: 40 }}>
             <div className="empty-state-icon"><FaBox aria-hidden="true" /></div>
             <h3>No Listings Yet</h3>

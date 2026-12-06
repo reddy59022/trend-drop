@@ -30,14 +30,20 @@ const PriceSuggestion = () => {
     try {
       const res = await api.post('/price-suggestions/suggest', formData);
       setSuggestion(res.data);
-      
-      // Also fetch similar listings
-      const similarRes = await api.post('/price-suggestions/similar', {
-        title: formData.title,
-        category: formData.category,
-        brand: formData.brand,
-      });
-      setSimilarListings(similarRes.data.similar || []);
+
+      // Similar sold items are a secondary hint: a failure there used to throw
+      // away the suggestion the seller had just been given and replace it with
+      // an error about the whole request.
+      try {
+        const similarRes = await api.post('/price-suggestions/similar', {
+          title: formData.title,
+          category: formData.category,
+          brand: formData.brand,
+        });
+        setSimilarListings(similarRes.data?.similar || []);
+      } catch {
+        setSimilarListings([]);
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to get price suggestion');
     } finally {
@@ -102,24 +108,38 @@ const PriceSuggestion = () => {
           </button>
         </form>
 
-        {error && <div className="error-message">{error}</div>}
+        {error && <div className="error-message" role="alert">{error}</div>}
 
         {suggestion && (
           <div className="suggestion-result">
             <h2>Suggested Price: {formatPrice(suggestion.suggestedPrice)}</h2>
-            <div className="price-range">
-              <span>Recommended Range: {formatPrice(suggestion.priceRange.min)} – {formatPrice(suggestion.priceRange.max)}</span>
-            </div>
+            {suggestion.priceRange?.min !== undefined && suggestion.priceRange?.max !== undefined && (
+              <div className="price-range">
+                <span>Recommended Range: {formatPrice(suggestion.priceRange.min)} – {formatPrice(suggestion.priceRange.max)}</span>
+              </div>
+            )}
 
-            <div className="price-breakdown">
-              <h3>Price Breakdown:</h3>
-              <ul>
-                <li>Base Price: {formatPrice(suggestion.breakdown.basePrice)}</li>
-                <li>Brand Multiplier: {suggestion.breakdown.brandMultiplier}x</li>
-                <li>Condition Multiplier: {suggestion.breakdown.conditionMultiplier}x</li>
-                <li>Seasonality: {suggestion.breakdown.seasonality}x</li>
-              </ul>
-            </div>
+            {/* Older/partial responses omit the breakdown; reading into it
+                crashed the whole page after a successful suggestion. */}
+            {suggestion.breakdown && (
+              <div className="price-breakdown">
+                <h3>Price Breakdown:</h3>
+                <ul>
+                  {suggestion.breakdown.basePrice !== undefined && (
+                    <li>Base Price: {formatPrice(suggestion.breakdown.basePrice)}</li>
+                  )}
+                  {suggestion.breakdown.brandMultiplier !== undefined && (
+                    <li>Brand Multiplier: {suggestion.breakdown.brandMultiplier}x</li>
+                  )}
+                  {suggestion.breakdown.conditionMultiplier !== undefined && (
+                    <li>Condition Multiplier: {suggestion.breakdown.conditionMultiplier}x</li>
+                  )}
+                  {suggestion.breakdown.seasonality !== undefined && (
+                    <li>Seasonality: {suggestion.breakdown.seasonality}x</li>
+                  )}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
@@ -23,7 +23,12 @@ const SellerOnboarding = () => {
   const [onboarding, setOnboarding] = useState({ completed: false, currentStep: 0, steps: {} });
   const [tips, setTips] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load rendered a 0%-complete onboarding with every step pending,
+  // which looks like real lost progress and invites duplicate submissions.
+  const [loadError, setLoadError] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [acceptingRules, setAcceptingRules] = useState(false);
+  const acceptingRulesRef = useRef(false);
   const [sellerVersion, setSellerVersion] = useState('');
   const [sellerAccepted, setSellerAccepted] = useState(false);
 
@@ -36,11 +41,14 @@ const SellerOnboarding = () => {
   }, []);
 
   const fetchOnboarding = async () => {
+    setLoading(true);
+    setLoadError(false);
     try {
       const res = await api.get('/users/me/onboarding');
       setOnboarding(res.data.onboarding);
     } catch (error) {
       console.error('Failed to fetch onboarding:', error);
+      setLoadError(true);
       toast.error('Could not load your onboarding');
     } finally {
       setLoading(false);
@@ -76,11 +84,19 @@ const SellerOnboarding = () => {
 
   const acceptSellerRules = async () => {
     if (!sellerAccepted || !sellerVersion) return;
+    // The button stayed live while the request was in flight, so a double click
+    // recorded the same legal agreement twice.
+    if (acceptingRulesRef.current) return;
+    acceptingRulesRef.current = true;
+    setAcceptingRules(true);
     try {
       await acceptLegalDocuments({ termsVersion: user?.legalConsent?.termsVersion, privacyVersion: user?.legalConsent?.privacyVersion, sellerVersion, ageConfirmed: true });
       toast.success('Seller rules accepted');
     } catch (error) {
       toast.error(error.response?.data?.message || 'Could not record seller agreement');
+    } finally {
+      acceptingRulesRef.current = false;
+      setAcceptingRules(false);
     }
   };
 
@@ -127,6 +143,18 @@ const SellerOnboarding = () => {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="page-container" style={{ maxWidth: 720, margin: '0 auto', padding: 'var(--td-space-lg)' }}>
+        <div className="glass-card" role="alert" style={{ padding: 'var(--td-space-lg)' }}>
+          <h2 style={{ marginTop: 0 }}>Could not load your onboarding</h2>
+          <p>Your progress is safe. Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={fetchOnboarding}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="onboarding-page">
       <div className="container">
@@ -138,7 +166,7 @@ const SellerOnboarding = () => {
 
         <div className="glass-card" style={{ padding: 16, marginBottom: 20 }}>
           <label style={{ display: 'block', fontSize: 13 }}><input type="checkbox" checked={sellerAccepted} onChange={(e) => setSellerAccepted(e.target.checked)} /> I have reviewed and agree to the <Link to="/legal/seller" target="_blank" rel="noreferrer">Seller Rules and Payouts</Link> (version {sellerVersion || 'loading'}).</label>
-          <button type="button" className="btn btn-outline btn-sm" style={{ marginTop: 10 }} disabled={!sellerAccepted || !sellerVersion} onClick={acceptSellerRules}>Record seller agreement</button>
+          <button type="button" className="btn btn-outline btn-sm" style={{ marginTop: 10 }} disabled={!sellerAccepted || !sellerVersion || acceptingRules} onClick={acceptSellerRules}>{acceptingRules ? 'Recording…' : 'Record seller agreement'}</button>
         </div>
 
         {/* Progress Bar */}

@@ -28,7 +28,16 @@ const LegalDocument = () => {
     return () => { active = false; };
   }, [type, country]);
 
-  if (error) return <div className="page-container"><h1>Legal information</h1><p>{error}</p></div>;
+  if (error) {
+    return (
+      <div className="page-container">
+        <p><Link to="/legal">Legal center</Link></p>
+        <h1>Legal information</h1>
+        <p role="alert">{error}</p>
+        <p><Link to="/legal">Back to the legal center</Link></p>
+      </div>
+    );
+  }
   if (!document) return <div className="page-container"><div className="spinner" /></div>;
   const content = document.content || document;
   const sections = Array.isArray(content.sections) ? content.sections : [];

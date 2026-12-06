@@ -13,6 +13,10 @@ const Parties = () => {
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Creating or joining used to be fire-and-forget: two taps made two parties
+  // (or joined one twice, inflating the participant count).
+  const [creating, setCreating] = useState(false);
+  const [joiningId, setJoiningId] = useState(null);
   const [newParty, setNewParty] = useState({
     title: '',
     description: '',
@@ -37,7 +41,9 @@ const Parties = () => {
         ? '/parties'
         : `/parties?category=${selectedCategory}`;
       const res = await api.get(url);
-      setParties(res.data.parties);
+      // The list is rendered with .map and .length; a malformed payload used to
+      // blank the whole page instead of showing the empty state.
+      setParties(Array.isArray(res.data?.parties) ? res.data.parties : []);
     } catch (error) {
       toast.error('Failed to load parties');
     }
@@ -50,6 +56,7 @@ const Parties = () => {
 
   const handleCreateParty = async (e) => {
     e.preventDefault();
+    if (creating) return;
     // Guard the numeric + date fields: a cleared input parses to NaN (sent as
     // null) and empty dates become Invalid Date (also serialized as null).
     const discount = Number(newParty.discountPercent);
@@ -68,6 +75,7 @@ const Parties = () => {
       toast.error('The end time must be after the start time');
       return;
     }
+    setCreating(true);
     try {
       await api.post('/parties', {
         ...newParty,
@@ -80,8 +88,10 @@ const Parties = () => {
       fetchParties();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to create party');
+    } finally {
+      setCreating(false);
     }
-  };
+  };", "
 
   const handleShare = async (partyId) => {
     try {
@@ -94,14 +104,18 @@ const Parties = () => {
   };
 
   const handleJoin = async (partyId) => {
+    if (joiningId) return;
+    setJoiningId(partyId);
     try {
       await api.post(`/parties/${partyId}/join`);
       toast.success('Joined party!');
       fetchParties();
     } catch (error) {
       toast.error('Failed to join');
+    } finally {
+      setJoiningId(null);
     }
-  };
+  };", "
 
   if (loading) {
     return (
@@ -214,8 +228,9 @@ const Parties = () => {
                       className="btn btn-primary btn-sm" 
                       onClick={() => handleJoin(party._id)}
                       style={{ flex: 1 }}
+                      disabled={joiningId === party._id}
                     >
-                      <FaHeart /> Join Party
+                      <FaHeart /> {joiningId === party._id ? 'Joining…' : 'Join Party'}", "
                     </button>
                   ) : (
                     // A guest's join request can only 401; send them to sign in.
@@ -311,9 +326,9 @@ const Parties = () => {
                 <button type="button" className="btn btn-outline" onClick={() => setShowCreateModal(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
-                  Create Party
-                </button>
+                <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={creating}>
+                  {creating ? 'Creating…' : 'Create Party'}
+                </button>", "
               </div>
             </form>
           </div>

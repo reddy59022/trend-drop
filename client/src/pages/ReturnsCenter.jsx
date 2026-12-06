@@ -38,6 +38,10 @@ const ReturnsCenter = () => {
   const [photos, setPhotos] = useState([]);
   const [ticket, setTicket] = useState(null);
   const [ticketError, setTicketError] = useState('');
+  // Approving, denying, shipping or receiving a return moves the refund; the
+  // buttons used to stay live while the request was in flight (Receive &
+  // Refund could be sent twice).
+  const [pendingAction, setPendingAction] = useState(null);
 
   useEffect(() => {
     if (!user) return;
@@ -152,6 +156,9 @@ const ReturnsCenter = () => {
   };
 
   const updateStatus = async (id, action, extra = {}) => {
+    const key = `${id}:${action}`;
+    if (pendingAction) return;
+    setPendingAction(key);
     try {
       const res = await api.put(`/returns/${id}/${action}`, extra);
       toast.success(action === 'approve' ? 'Return approved' : action === 'deny' ? 'Return denied' : action === 'ship' ? 'Return shipped' : 'Return received & refunded');
@@ -160,6 +167,8 @@ const ReturnsCenter = () => {
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || `Failed to ${action} return`);
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -378,6 +387,9 @@ const ReturnsCenter = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {filtered.map((r) => {
             const buyerSide = isBuyer(r);
+            // Returns belong to the transaction's currency; printing them as USD
+            // made a €25 refund read as $25.
+            const returnCurrency = r.currency || r.transaction?.currency || r.listing?.currency || 'USD';
             const canApprove = !buyerSide && r.status === 'pending';
             const canDeny = !buyerSide && r.status === 'pending';
             const canShip = buyerSide && r.status === 'approved';
@@ -408,7 +420,7 @@ const ReturnsCenter = () => {
                       </div>
                       <div style={{ fontSize: 13, marginTop: 4 }}>
                         {getStatusBadge(r.status)} {r.refundAmount > 0 && (
-                          <span style={{ color: 'var(--td-success)', fontWeight: 600 }}>Refund: {formatPrice(r.refundAmount, 'USD')}</span>
+                          <span style={{ color: 'var(--td-success)', fontWeight: 600 }}>Refund: {formatPrice(r.refundAmount, returnCurrency)}</span>
                         )}
                       </div>
                     </div>
@@ -433,8 +445,8 @@ const ReturnsCenter = () => {
                       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                         {canApprove && (
                           <>
-                            <button className="btn btn-sm btn-primary" onClick={(e) => { e.stopPropagation(); updateStatus(r._id, 'approve'); }}><FaCheckCircle size={12} /> Approve</button>
-                            <button className="btn btn-sm btn-outline" style={{ color: 'var(--td-error)' }} onClick={async (e) => {
+                            <button className="btn btn-sm btn-primary" disabled={pendingAction === `${r._id}:approve`} onClick={(e) => { e.stopPropagation(); updateStatus(r._id, 'approve'); }}><FaCheckCircle size={12} /> Approve</button>
+                            <button className="btn btn-sm btn-outline" style={{ color: 'var(--td-error)' }} disabled={pendingAction === `${r._id}:deny`} onClick={async (e) => {
                               e.stopPropagation();
                               const res = await promptText({ title: 'Denial reason', placeholder: 'Why are you denying this return?', confirmLabel: 'Deny' });
                               const reason = res.ok && res.value ? res.value : 'Return denied by seller';
@@ -443,7 +455,7 @@ const ReturnsCenter = () => {
                           </>
                         )}
                         {canShip && (
-                          <button className="btn btn-sm btn-primary" onClick={async (e) => {
+                          <button className="btn btn-sm btn-primary" disabled={pendingAction === `${r._id}:ship`} onClick={async (e) => {
                             e.stopPropagation();
                             const res = await promptText({ title: 'Enter return tracking number', placeholder: 'Tracking number from the label', confirmLabel: 'Submit' });
                             const tracking = res.ok ? (res.value || r.returnTrackingNumber) : r.returnTrackingNumber;
@@ -451,7 +463,7 @@ const ReturnsCenter = () => {
                           }}><FaTruck size={12} /> Mark Shipped</button>
                         )}
                         {canReceive && (
-                          <button className="btn btn-sm btn-success" onClick={(e) => { e.stopPropagation(); updateStatus(r._id, 'receive'); }}>
+                          <button className="btn btn-sm btn-success" disabled={pendingAction === `${r._id}:receive`} onClick={(e) => { e.stopPropagation(); updateStatus(r._id, 'receive'); }}>
                             <FaCheckCircle size={12} /> Confirm Received & Refund
                           </button>
                         )}
@@ -479,7 +491,7 @@ const ReturnsCenter = () => {
                         <a href={r.returnLabel} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-primary" onClick={(e) => e.stopPropagation()}>
                           View / Print Return Label
                         </a>
-                        {r.labelCost > 0 && <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginLeft: 10 }}>Label cost: {formatPrice(r.labelCost, 'USD')} (prepaid)</span>}
+                        {r.labelCost > 0 && <span style={{ fontSize: 12, color: 'var(--td-text-tertiary)', marginLeft: 10 }}>Label cost: {formatPrice(r.labelCost, returnCurrency)} (prepaid)</span>}
                       </div>
                     )}
                     {/* Return tracking — visible to BOTH buyer and seller */}

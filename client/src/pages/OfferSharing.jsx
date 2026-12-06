@@ -19,6 +19,9 @@ const OfferSharing = () => {
   const [selectedListing, setSelectedListing] = useState(null);
   const [selectedListings, setSelectedListings] = useState([]);
   const [shareData, setShareData] = useState({ discountValue: 10, discountType: 'percentage' });
+  // Sending offers creates real, buyable discounts for every liker; a double
+  // click used to fan out two batches.
+  const [sharing, setSharing] = useState(false);
   // Not editable in the current UI, so a plain object is enough — useState
   // would only add a setter that is never called.
   const bundleData = { buyerId: '', discountPercent: 10 };
@@ -45,7 +48,10 @@ const OfferSharing = () => {
   const fetchStats = async () => {
     try {
       const res = await getOfferSharingStats();
-      setStats(res.data);
+      // A null/partial payload used to be stored verbatim and then crash the
+      // counters (reading totalOffers of null).
+      const payload = res.data && typeof res.data === 'object' ? res.data : {};
+      setStats((current) => ({ ...current, ...payload }));
     } catch (error) {
       console.error('Error fetching stats:', error);
       toast.error('Could not load your offer stats');
@@ -65,7 +71,8 @@ const OfferSharing = () => {
   };
 
   const handleShareToLikers = async () => {
-    if (!selectedListing) return;
+    if (!selectedListing || sharing) return;
+    setSharing(true);
     try {
       const res = await shareOfferToLikers(selectedListing, shareData);
       toast.success(`Share offers sent to ${res.data.offersCount} likers!`);
@@ -74,8 +81,10 @@ const OfferSharing = () => {
     } catch (error) {
       console.error('Error sharing offer:', error);
       toast.error('Error: ' + (error.response?.data?.message || error.message));
+    } finally {
+      setSharing(false);
     }
-  };
+  };", "
 
   const handleCreateBundle = async () => {
     if (selectedListings.length < 2) return;
@@ -85,17 +94,24 @@ const OfferSharing = () => {
         buyerId: bundleData.buyerId,
       });
       toast.success('Bundle offer created!');
-      setShowBundleModal(false);
-      setSelectedListings([]);
+      closeBundleModal();
     } catch (error) {
-      console.error('Error creating bundle:', error);
+      console.error('Error creating bundle:', error);", "
       toast.error('Error: ' + (error.response?.data?.message || error.message));
     }
   };
 
+  // Closing without submitting must not leave the previous picks armed: the
+  // reopen used to show them still selected and one tap from creating a bundle
+  // of items the seller never re-confirmed.
+  const closeBundleModal = () => {
+    setShowBundleModal(false);
+    setSelectedListings([]);
+  };
+
   if (loading) {
     return (
-      <div className="page-container" style={{ maxWidth: 800, margin: '0 auto' }}>
+      <div className="page-container" style={{ maxWidth: 800, margin: '0 auto' }}>", "
         <div className="skeleton" style={{ height: 60, borderRadius: 'var(--td-radius-lg)', marginBottom: 20 }} />
         <div className="skeleton" style={{ height: 120, borderRadius: 'var(--td-radius-lg)', marginBottom: 12 }} />
         <div className="skeleton" style={{ height: 120, borderRadius: 'var(--td-radius-lg)' }} />
@@ -223,9 +239,9 @@ const OfferSharing = () => {
               />
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-              <button onClick={handleShareToLikers} className="btn btn-primary" style={{ flex: 1 }}>
-                Send Offers
-              </button>
+              <button onClick={handleShareToLikers} className="btn btn-primary" style={{ flex: 1 }} disabled={sharing}>
+                {sharing ? 'Sending…' : 'Send Offers'}
+              </button>", "
               <button onClick={() => setShowShareModal(false)} className="btn btn-outline" style={{ flex: 1 }}>
                 Cancel
               </button>
@@ -287,9 +303,9 @@ const OfferSharing = () => {
               <button onClick={handleCreateBundle} className="btn btn-primary" style={{ flex: 1 }} disabled={selectedListings.length < 2}>
                 Create Bundle ({selectedListings.length} selected)
               </button>
-              <button onClick={() => setShowBundleModal(false)} className="btn btn-outline" style={{ flex: 1 }}>
+              <button onClick={closeBundleModal} className="btn btn-outline" style={{ flex: 1 }}>
                 Cancel
-              </button>
+              </button>", "
             </div>
           </div>
         </div>

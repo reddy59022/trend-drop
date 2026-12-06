@@ -19,6 +19,8 @@ const LiveEvents = () => {
     totalViewers: 0,
   });
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // A submit in flight used to accept a second tap, creating duplicate events.
+  const [creating, setCreating] = useState(false);
   const [newEvent, setNewEvent] = useState({
     title: '',
     description: '',
@@ -41,13 +43,15 @@ const LiveEvents = () => {
     try {
       if (activeTab === 'upcoming') {
         const res = await api.get('/live-events/upcoming');
-        setMyEvents(res.data || []);
+        // Rendered with .map/.length: a malformed payload must not blank the tab.
+        setMyEvents(Array.isArray(res.data) ? res.data : []);
       } else if (activeTab === 'live') {
         const res = await api.get('/live-events?status=live');
-        setLiveEvents(res.data?.events || []);
+        setLiveEvents(Array.isArray(res.data?.events) ? res.data.events : []);
       } else if (activeTab === 'stats') {
         const res = await api.get(`/live-events/stats/${user._id}`);
-        setEventStats(res.data || {});
+        const payload = res.data && typeof res.data === 'object' ? res.data : {};
+        setEventStats((current) => ({ ...current, ...payload }));
       }
     } catch (error) {
       console.error('Error fetching live events data:', error);
@@ -67,11 +71,25 @@ const LiveEvents = () => {
 
   const handleCreateEvent = async (e) => {
     e.preventDefault();
+    if (creating) return;
+    // An empty field becomes an Invalid Date (serialized as null) and an end
+    // before the start schedules an event that never opens.
+    const startTime = new Date(newEvent.startTime);
+    const endTime = new Date(newEvent.endTime);
+    if (Number.isNaN(startTime.getTime()) || Number.isNaN(endTime.getTime())) {
+      toast.error('Please provide a valid start and end time');
+      return;
+    }
+    if (endTime.getTime() <= startTime.getTime()) {
+      toast.error('The end time must be after the start time');
+      return;
+    }
+    setCreating(true);
     try {
       const eventData = {
         ...newEvent,
-        startTime: new Date(newEvent.startTime),
-        endTime: new Date(newEvent.endTime),
+        startTime,
+        endTime,
         listingIds: newEvent.listingIds.map(id => id.trim()).filter(Boolean),
       };
       await api.post('/live-events', eventData);
@@ -89,6 +107,8 @@ const LiveEvents = () => {
     } catch (error) {
       console.error('Error creating event:', error);
       toast.error('Could not create the event');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -373,8 +393,8 @@ const LiveEvents = () => {
                 <button type="button" onClick={() => setShowCreateModal(false)} className="btn btn-outline">
                   Cancel
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  Create Event
+                <button type="submit" className="btn btn-primary" disabled={creating}>
+                  {creating ? 'Creating…' : 'Create Event'}
                 </button>
               </div>
             </form>

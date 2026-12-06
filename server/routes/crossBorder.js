@@ -9,6 +9,8 @@ const { currencies } = require('../config/currencies');
 // The previous read-then-create raced: two concurrent reads both saw "no row"
 // and inserted, leaving a seller with two live cross-border profiles (and two
 // sets of carrier multipliers).
+const MAX_SHIPPING_PARTNERS = 20;
+
 const ensureSettings = async (user) => {
   const existing = await CrossBorder.findOne({ seller: user._id, isActive: true });
   if (existing) return existing;
@@ -78,12 +80,28 @@ router.put('/', auth, async (req, res) => {
       if (!Array.isArray(shippingPartners)) {
         return res.status(400).json({ message: 'shippingPartners must be an array' });
       }
+      // Every checkout quote fans out over this array, so it is bounded and
+      // each carrier may appear only once (a duplicate doubled its multiplier).
+      if (shippingPartners.length > MAX_SHIPPING_PARTNERS) {
+        return res.status(400).json({ message: `At most ${MAX_SHIPPING_PARTNERS} shipping partners are allowed` });
+      }
+      const seenPartners = new Set();
       for (const partner of shippingPartners) {
         if (!partner || typeof partner !== 'object' || Array.isArray(partner)) {
           return res.status(400).json({ message: 'Each shipping partner must be an object' });
         }
         if (partner.name !== undefined && partner.name !== null && typeof partner.name !== 'string') {
           return res.status(400).json({ message: 'shippingPartners[].name must be a string' });
+        }
+        if (typeof partner.name === 'string' && partner.name.trim().length > 100) {
+          return res.status(400).json({ message: 'shippingPartners[].name must be at most 100 characters' });
+        }
+        if (typeof partner.name === 'string' && partner.name.trim()) {
+          const key = partner.name.trim().toLowerCase();
+          if (seenPartners.has(key)) {
+            return res.status(400).json({ message: `shippingPartners contains "${partner.name.trim()}" more than once` });
+          }
+          seenPartners.add(key);
         }
         if (partner.enabled !== undefined && typeof partner.enabled !== 'boolean') {
           return res.status(400).json({ message: 'shippingPartners[].enabled must be a boolean' });

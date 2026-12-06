@@ -123,8 +123,21 @@ function Transactions() {
       if (statusStr) params.status = statusStr;
       const res = await fetchTransactionsApi(params);
       if (seq !== fetchSeqRef.current) return; // superseded by a newer request
-      setTransactions(res.data.transactions);
-      setPagination(res.data.pagination);
+      const nextTransactions = Array.isArray(res.data.transactions) ? res.data.transactions : [];
+      const nextPagination = res.data.pagination || null;
+      // An order can disappear while the member browses (cancelled, refunded,
+      // filtered out), shrinking the page count. Landing on the now-missing
+      // last page used to read as "No orders found" with no way back, so drop
+      // to the last real page and let the effect refetch it.
+      if (page > 1 && nextTransactions.length === 0 && nextPagination
+        && Number.isFinite(Number(nextPagination.totalPages))
+        && page > Number(nextPagination.totalPages)) {
+        setLoading(false);
+        setPage(Math.max(1, Number(nextPagination.totalPages) || 1));
+        return;
+      }
+      setTransactions(nextTransactions);
+      setPagination(nextPagination);
     } catch (err) {
       if (seq !== fetchSeqRef.current) return;
       console.error('Failed to fetch transactions:', err);

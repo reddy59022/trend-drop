@@ -268,7 +268,12 @@ const Admin = () => {
     }
   };
 
+  const reviewingBadgeRef = useRef(new Set());
   const handleReviewSellerBadge = async (userId, decision) => {
+    // A fast double click used to send two decisions for the same seller.
+    const key = `${userId}:${decision}`;
+    if (reviewingBadgeRef.current.has(key)) return;
+    reviewingBadgeRef.current.add(key);
     try {
       await reviewSellerBadge(userId, {
         decision,
@@ -278,6 +283,8 @@ const Admin = () => {
       fetchData();
     } catch (error) {
       toast.error(error.response?.data?.message || 'Failed to review seller verification');
+    } finally {
+      reviewingBadgeRef.current.delete(key);
     }
   };
 
@@ -873,7 +880,7 @@ const Admin = () => {
           ) : (
             <div className="glass-card" style={{ overflow: 'hidden' }}>
               <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-                <caption className="sr-only">Admin payout requests</caption>
+                <caption className="sr-only">Pending seller verifications</caption>
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
                     <th scope="col" style={{ padding: '12px 16px', textAlign: 'left' }}>Seller</th>
@@ -918,7 +925,7 @@ const Admin = () => {
           ) : (
             <div className="glass-card" style={{ overflow: 'hidden' }}>
               <table tabIndex={0} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-                <caption className="sr-only">Admin subscriptions</caption>
+                <caption className="sr-only">Pending insurance claims</caption>
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--td-border)' }}>
                     <th scope="col" style={{ padding: '12px 16px', textAlign: 'left', fontWeight: 600 }}>Seller</th>

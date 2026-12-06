@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaGlobeAmericas, FaSave, FaBox, FaInfoCircle } from 'react-icons/fa';
@@ -18,6 +18,11 @@ const CrossBorder = () => {
   });
   const [availableCountries, setAvailableCountries] = useState([]);
   const [intlShippingEnabled, setIntlShippingEnabled] = useState(true);
+  // A failed load used to leave the local defaults on screen, and Save then
+  // wrote them over the account's stored settings.
+  const [loadError, setLoadError] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     if (!user) {
@@ -25,13 +30,14 @@ const CrossBorder = () => {
       return;
     }
     fetchData();
-    getFeatureFlags()
-      .then((flags) => setIntlShippingEnabled(flags.internationalShippingEnabled !== false))
+    Promise.resolve(getFeatureFlags())
+      .then((flags) => setIntlShippingEnabled(flags?.internationalShippingEnabled !== false))
       .catch(() => { /* keep enabled by default */ });
   }, [user, navigate]);
 
   const fetchData = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [settingsRes, countriesRes] = await Promise.all([
         api.get('/cross-border'),
@@ -41,6 +47,7 @@ const CrossBorder = () => {
       setAvailableCountries(countriesRes.data || []);
     } catch (error) {
       console.error('Error fetching cross-border data:', error);
+      setLoadError(true);
       toast.error('Could not load your international settings');
     } finally {
       setLoading(false);
@@ -48,12 +55,18 @@ const CrossBorder = () => {
   };
 
   const handleSave = async () => {
+    if (savingRef.current || loadError) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
       await api.put('/cross-border', settings);
       fetchData();
     } catch (error) {
       console.error('Error saving settings:', error);
       toast.error('Could not save settings');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -73,6 +86,12 @@ const CrossBorder = () => {
       </h1>
 
       <div className="glass-card" style={{ padding: 24 }}>
+        {loadError && (
+          <div role="alert" style={{ marginBottom: 16, padding: '12px 16px', borderRadius: 'var(--td-radius-sm)', border: '1px solid var(--td-error)', color: 'var(--td-error)', fontSize: 13 }}>
+            Could not load your international settings. Saving is disabled until they load so your stored values are not overwritten.
+            <button type="button" className="btn btn-outline btn-sm" style={{ marginLeft: 10 }} onClick={() => fetchData()}>Try again</button>
+          </div>
+        )}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
           <div className="form-group">
             <label htmlFor="cross-border-country" className="form-label">Country</label>
@@ -141,8 +160,8 @@ const CrossBorder = () => {
         </div>
 
         <div style={{ marginTop: 24, display: 'flex', gap: 12 }}>
-          <button onClick={handleSave} className="btn btn-primary">
-            <FaSave /> Save Settings
+          <button onClick={handleSave} className="btn btn-primary" disabled={saving || loadError}>
+            <FaSave /> {saving ? 'Saving…' : 'Save Settings'}
           </button>
         </div>
       </div>

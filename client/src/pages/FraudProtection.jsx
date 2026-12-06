@@ -11,6 +11,7 @@ const RISK_COLORS = {
 
 const FraudProtection = () => {
   const [settings, setSettings] = useState(null);
+  const [settingsError, setSettingsError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState({ listingId: '', amount: '' });
   const [result, setResult] = useState(null);
@@ -25,11 +26,13 @@ const FraudProtection = () => {
   }, []);
 
   const fetchSettings = async () => {
+    setSettingsError(false);
     try {
       const res = await getFraudSettings();
       setSettings(res.data);
     } catch (e) {
       console.error('Failed to fetch fraud settings:', e);
+      setSettingsError(true);
       toast.error('Could not load fraud settings');
     } finally {
       setLoading(false);
@@ -108,7 +111,13 @@ const FraudProtection = () => {
       {/* Platform Risk Settings */}
       <div className="glass-card" style={{ padding: 'var(--td-space-lg)', marginBottom: 24 }}>
         <h3 style={{ fontSize: 18, fontWeight: 700, marginBottom: 12 }}>Platform Risk Settings</h3>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+        {settingsError && (
+          <div role="alert" style={{ color: 'var(--td-error)', fontSize: 13, marginBottom: 12 }}>
+            Could not load fraud settings, so the platform thresholds are unknown.
+            <button type="button" className="btn btn-outline btn-sm" style={{ marginLeft: 10 }} onClick={() => fetchSettings()}>Try again</button>
+          </div>
+        )}
+        <div style={{ display: settingsError ? 'none' : 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
           <div style={{ padding: 12, borderRadius: 12, background: 'var(--td-bg-secondary)' }}>
             <div style={{ fontSize: 11, color: 'var(--td-text-tertiary)' }}>High Value Threshold</div>
             <div style={{ fontSize: 18, fontWeight: 700 }}>${settings?.highValueThreshold || 500}</div>

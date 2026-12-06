@@ -14,21 +14,43 @@ const fetchTrends = async () => {
         'Authorization': `Bearer ${process.env.X_API_KEY}`,
         'Content-Type': 'application/json',
       },
+      // No timeout meant a hung provider blocked the refresh indefinitely.
+      timeout: 10000,
     });
 
-    const posts = response.data.posts || [];
-    const trends = posts.map(post => ({
-      postId: post.id,
-      text: post.text,
-      author: post.author,
-      hashtags: post.hashtags || [],
-      likes: post.likes || 0,
-      reposts: post.reposts || 0,
-      replies: post.replies || 0,
-      views: post.views || 0,
-      timestamp: post.timestamp,
-      isViral: post.likes + post.reposts + post.replies > 1000, // Threshold for virality
-    }));
+    const posts = Array.isArray(response.data && response.data.posts) ? response.data.posts : [];
+    const toCount = (value) => {
+      const numeric = Number(value);
+      return Number.isFinite(numeric) && numeric > 0 ? numeric : 0;
+    };
+    // One post missing an id/author would fail the whole bulkWrite and lose
+    // every other trend, so unusable rows are dropped instead.
+    const trends = posts
+      .filter((post) => post && post.id !== undefined && post.id !== null
+        && String(post.id).trim() && typeof post.text === 'string'
+        && typeof post.author === 'string' && post.author.trim())
+      .map((post) => {
+        const likes = toCount(post.likes);
+        const reposts = toCount(post.reposts);
+        const replies = toCount(post.replies);
+        return {
+          postId: String(post.id).slice(0, 200),
+          // Bound what a third party can force into our documents.
+          text: post.text.slice(0, 2000),
+          author: post.author.slice(0, 200),
+          hashtags: Array.isArray(post.hashtags)
+            ? post.hashtags.filter((tag) => typeof tag === 'string').slice(0, 30).map((tag) => tag.slice(0, 100))
+            : [],
+          likes,
+          reposts,
+          replies,
+          views: toCount(post.views),
+          timestamp: post.timestamp ? new Date(post.timestamp) : new Date(),
+          isViral: likes + reposts + replies > 1000,
+        };
+      });
+
+    if (trends.length === 0) return [];
 
     // Bulk upsert trends
     await Trend.bulkWrite(
@@ -50,7 +72,11 @@ const fetchTrends = async () => {
 
 // Check if a post is viral
 const isViral = (post) => {
-  return post.likes + post.reposts + post.replies > 1000;
+  const count = (value) => {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? numeric : 0;
+  };
+  return count(post && post.likes) + count(post && post.reposts) + count(post && post.replies) > 1000;
 };
 
 module.exports = {

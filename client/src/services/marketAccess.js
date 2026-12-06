@@ -19,14 +19,23 @@ const safeSet = (key, value) => {
   try { localStorage.setItem(key, value); } catch { /* best effort */ }
 };
 
-export const getStoredCountry = () => safeGet(STORAGE_KEY);
+// A region is an ISO-3166 alpha-2 code. Anything else (a legacy value, a
+// server bug, a hand-edited localStorage) is treated as unknown: sending
+// ?country=USA made the server answer "unsupported market" and locked a real
+// user out of a supported country.
+const normalizeCountry = (value) => {
+  if (typeof value !== 'string') return null;
+  const code = value.trim().toUpperCase();
+  return /^[A-Z]{2}$/.test(code) ? code : null;
+};
+
+export const getStoredCountry = () => normalizeCountry(safeGet(STORAGE_KEY));
 
 export const getStoredSupported = () => safeGet(SUPPORTED_KEY) === 'true';
 
 export const setRegionCountry = (country) => {
-  if (country && typeof country === 'string' && country.trim()) {
-    safeSet(STORAGE_KEY, country.trim().toUpperCase());
-  }
+  const code = normalizeCountry(country);
+  if (code) safeSet(STORAGE_KEY, code);
 };
 
 // Resolve the country to check: stored region > user profile > null.
@@ -37,10 +46,7 @@ export const setRegionCountry = (country) => {
 export const getRegionCountry = (user) => {
   const stored = getStoredCountry();
   if (stored) return stored;
-  if (user && typeof user.country === 'string' && user.country.trim()) {
-    return user.country.trim().toUpperCase();
-  }
-  return null;
+  return normalizeCountry(user && user.country);
 };
 
 // Ask the API whether a country is supported. When no country is known the
@@ -53,10 +59,13 @@ export const checkRegionStatus = async (user) => {
   const query = country ? `?country=${encodeURIComponent(country)}` : '';
   try {
     const res = await api.get(`/marketplace/status${query}`);
-    const data = res.data || {};
-    if (data.country) safeSet(STORAGE_KEY, data.country.toUpperCase());
-    safeSet(SUPPORTED_KEY, data.supported ? 'true' : 'false');
-    return { ...data, country: data.country || country || 'US' };
+    const data = res.data && typeof res.data === 'object' ? res.data : {};
+    // The boot path must survive a malformed country (a number or an object
+    // used to throw on .toUpperCase and drop the authoritative verdict).
+    const serverCountry = normalizeCountry(data.country);
+    if (serverCountry) safeSet(STORAGE_KEY, serverCountry);
+    safeSet(SUPPORTED_KEY, data.supported === true ? 'true' : 'false');
+    return { ...data, country: serverCountry || country || 'US' };
   } catch (error) {
     return { country: country || 'US', supported: true, message: 'Available', error: true };
   }

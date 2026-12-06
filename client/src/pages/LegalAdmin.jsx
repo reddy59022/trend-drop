@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import {
   listLegalPolicyPacks, createLegalPolicyPack, submitLegalPolicyPack,
@@ -24,6 +24,8 @@ export default function LegalAdmin() {
   const [readiness, setReadiness] = useState(null);
   const [attestation, setAttestation] = useState('I confirm that I reviewed this language translation and its mandatory legal requirements for this jurisdiction.');
   const [editingPack, setEditingPack] = useState(null);
+  const [formError, setFormError] = useState('');
+  const inFlight = useRef(new Set());
   const [translationJson, setTranslationJson] = useState('');
 
   const load = async () => {
@@ -39,14 +41,26 @@ export default function LegalAdmin() {
   useEffect(() => { load(); }, []);
 
   const action = async (fn, ...args) => {
+    // A double click used to submit, approve or publish the same pack twice.
+    const key = `${fn.name}:${args.join(':')}`;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     try { await fn(...args); toast.success('Policy pack updated'); load(); }
     catch (error) { toast.error(error.response?.data?.message || 'Policy action failed'); }
+    finally { inFlight.current.delete(key); }
   };
 
   const create = async (event) => {
     event.preventDefault();
+    setFormError('');
+    // Documents are parsed first so a malformed payload keeps its specific
+    // message; the required fields are checked once the payload is readable.
     let documents;
     try { documents = JSON.parse(form.documents); } catch (error) { toast.error('Documents must be valid JSON'); return; }
+    if (!form.country.trim() || !form.version.trim()) {
+      setFormError('Country ISO code and policy pack version are required.');
+      return;
+    }
     await action(createLegalPolicyPack, { ...form, documents });
   };
 
@@ -74,6 +88,7 @@ export default function LegalAdmin() {
         <textarea className="form-input" aria-label="Mandatory rights summary" placeholder="Mandatory rights summary" value={form.mandatoryRightsSummary} onChange={(e) => setForm({ ...form, mandatoryRightsSummary: e.target.value })} rows={2} />
         <input className="form-input" aria-label="Dispute resolution and local procedure" placeholder="Dispute resolution / local procedure" value={form.disputeResolution} onChange={(e) => setForm({ ...form, disputeResolution: e.target.value })} />
         <textarea className="form-input" value={form.documents} onChange={(e) => setForm({ ...form, documents: e.target.value })} rows={8} aria-label="Policy documents JSON" />
+        {formError && <p role="alert" style={{ color: 'var(--td-error)', fontSize: 13, margin: 0 }}>{formError}</p>}
         <button className="btn btn-primary" type="submit">Create draft</button>
       </form>
 

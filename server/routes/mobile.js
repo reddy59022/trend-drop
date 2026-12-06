@@ -39,6 +39,9 @@ router.put('/preferences', auth, async (req, res) => {
     const allowedBiometricTypes = ['touch', 'face', 'none'];
     const allowedPlatforms = ['iOS', 'Android', 'Web'];
 
+    const { getCountry } = require('../config/countries');
+    const MAX_TEXT = 64;
+
     for (const [sectionName, section, fields] of sections) {
       if (section === undefined) continue;
       if (section === null || typeof section !== 'object' || Array.isArray(section)) {
@@ -59,20 +62,44 @@ router.put('/preferences', auth, async (req, res) => {
         if (expectedType === 'platform' && !allowedPlatforms.includes(value)) {
           return res.status(400).json({ message: `${sectionName}.${field} must be one of ${allowedPlatforms.join(', ')}` });
         }
+        // Text fields were unbounded: a client could store an arbitrarily
+        // large region or version in a document read on every settings view.
+        if (expectedType === 'string' && value.length > MAX_TEXT) {
+          return res.status(400).json({ message: `${sectionName}.${field} must be at most ${MAX_TEXT} characters` });
+        }
+      }
+      // The country drives every shipping quote for the device; an unknown
+      // code was stored and then failed the estimate as an unknown market.
+      if (sectionName === 'location' && section.country !== undefined) {
+        const code = String(section.country).trim().toUpperCase();
+        if (!/^[A-Z]{2}$/.test(code) || !getCountry(code)) {
+          return res.status(400).json({ message: 'location.country is not a supported market' });
+        }
+        section.country = code;
       }
     }
 
-    const update = { userId: req.user._id };
-    if (pushNotifications !== undefined) update.pushNotifications = pushNotifications;
-    if (location !== undefined) update.location = location;
-    if (quickActions !== undefined) update.quickActions = quickActions;
-    if (biometric !== undefined) update.biometric = biometric;
-    if (deviceInfo !== undefined) update.deviceInfo = deviceInfo;
+    // Assign individual paths rather than whole subdocuments: replacing the
+    // subdocument reset every switch the client did not send back to its
+    // schema default (a partial update silently turned personalization back on).
+    const set = { userId: req.user._id };
+    for (const [key, value] of [
+      ['pushNotifications', pushNotifications],
+      ['location', location],
+      ['quickActions', quickActions],
+      ['biometric', biometric],
+      ['deviceInfo', deviceInfo],
+    ]) {
+      if (value === undefined) continue;
+      for (const [field, fieldValue] of Object.entries(value)) {
+        set[`${key}.${field}`] = fieldValue;
+      }
+    }
 
     const prefs = await MobilePreferences.findOneAndUpdate(
       { userId: req.user._id },
-      update,
-      { new: true, upsert: true }
+      { $set: set },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
     res.json(prefs);

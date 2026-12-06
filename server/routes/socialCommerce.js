@@ -57,10 +57,22 @@ router.post('/connect', auth, async (req, res) => {
       }
     }
     
+    // One social account may belong to one seller only: the upsert key is
+    // { seller, platform }, so without this check two sellers could both
+    // auto-post to (and read the stats of) the same Instagram account.
+    const takenByOther = await SocialCommerce.findOne({
+      platform,
+      accountId: accountId.trim(),
+      seller: { $ne: req.user._id },
+    }).select('_id').lean();
+    if (takenByOther) {
+      return res.status(409).json({ message: 'This social account is already connected to another seller' });
+    }
+
     const connection = await SocialCommerce.findOneAndUpdate(
       { seller: req.user._id, platform },
       {
-        accountId,
+        accountId: accountId.trim(),
         accessToken,
         connectedAt: new Date(),
         isActive: true,
