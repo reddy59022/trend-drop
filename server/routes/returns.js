@@ -309,9 +309,14 @@ router.post('/', auth, (req, res, next) => {
 router.get('/eligible', auth, async (req, res) => {
   try {
     const buyerId = req.user._id;
+    // The picker evaluates the return policy per purchase, so an unbounded
+    // history is both a slow response and an ever-growing payload. Honour a
+    // bounded page size like every other list endpoint.
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Math.min(Math.max(1, Number.isNaN(rawLimit) ? 200 : rawLimit), 200);
     const [orders, transactions, existingReturns] = await Promise.all([
-      Order.find({ buyer: buyerId }).sort({ createdAt: -1 }).lean(),
-      Transaction.find({ buyer: buyerId }).sort({ createdAt: -1 }).lean(),
+      Order.find({ buyer: buyerId }).sort({ createdAt: -1 }).limit(limit).lean(),
+      Transaction.find({ buyer: buyerId }).sort({ createdAt: -1 }).limit(limit).lean(),
       Return.find({ buyer: buyerId }).select('transaction status').lean(),
     ]);
 
@@ -408,9 +413,13 @@ router.get('/eligible', auth, async (req, res) => {
 // seller can track the inbound shipment.
 router.get('/', auth, async (req, res) => {
   try {
+    // A long-lived buyer/seller accumulates returns forever; the list used to
+    // load and populate every one of them into a single response.
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Math.min(Math.max(1, Number.isNaN(rawLimit) ? 100 : rawLimit), 200);
     const returns = await Return.find({ $or: [{ buyer: req.user._id }, { seller: req.user._id }] })
       .populate('listing', 'title images price').populate('buyer', 'name avatar')
-      .populate('seller', 'name avatar').sort({ createdAt: -1 });
+      .populate('seller', 'name avatar').sort({ createdAt: -1 }).limit(limit);
     const isBuyerOf = (r) => String(r.buyer?._id || r.buyer) === String(req.user._id);
     res.json(returns.map((r) => {
       const obj = r.toObject ? r.toObject() : r;
@@ -497,13 +506,20 @@ router.put('/:id/deny', auth, async (req, res) => {
     if (returnRequest.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
+    // The denial reason is shown to the buyer and stored on the return, so it
+    // must be bounded text — the model has no maxlength to catch a blob.
+    if (req.body.reason !== undefined && req.body.reason !== null
+      && (typeof req.body.reason !== 'string'
+        || !req.body.reason.trim() || req.body.reason.trim().length > 1000)) {
+      return res.status(400).json({ message: 'reason must be text of at most 1000 characters' });
+    }
     // DENY IS A CLAIM, not a read-then-save. A deny that read 'pending' and
     // then saved 'denied' overwrote an approval that had already bought the
     // prepaid label, leaving paid postage attached to a denied return and the
     // order in "return accepted" while the return said "denied".
     const denied = await Return.findOneAndUpdate(
       { _id: returnRequest._id, seller: req.user._id, status: 'pending' },
-      { $set: { status: 'denied', denialReason: req.body.reason || 'Return denied by seller' } },
+      { $set: { status: 'denied', denialReason: (typeof req.body.reason === 'string' && req.body.reason.trim()) || 'Return denied by seller' } },
       { new: true },
     );
     if (!denied) {
@@ -564,6 +580,15 @@ router.put('/:id/ship', auth, async (req, res) => {
       ? req.body.trackingNumber.trim()
       : '';
     const authoritativeTracking = suppliedTracking || returnRequest.returnTrackingNumber || '';
+    // A parcel with no carrier number cannot be tracked or proven delivered;
+    // accepting the shipment anyway left the seller unable to settle the
+    // return and the buyer's refund waiting on a parcel nobody could follow.
+    if (!authoritativeTracking) {
+      return res.status(400).json({
+        message: 'A tracking number is required to ship this return',
+        code: 'TRACKING_REQUIRED',
+      });
+    }
     // Claim the shipping event atomically: two racing "I shipped it" requests
     // both appended tracking history and both notified the seller.
     const claimedShip = await Return.findOneAndUpdate(

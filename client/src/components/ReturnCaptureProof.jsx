@@ -19,16 +19,20 @@ export const captureProofItems = ({ evidence, images } = {}) => {
     ? evidence.filter((item) => item && (item.url || item.sha256))
     : [];
   if (records.length > 0) {
+    // A record can carry only an integrity hash (no image URL yet). Mapping it
+    // to url '' rendered an <a href=""> around an <img src=""> — a broken tile
+    // that navigated to the current page. Records without a usable image are
+    // not proof and are dropped here.
     return records.map((item, index) => ({
       url: item.url || (Array.isArray(images) ? images[index] : '') || '',
       capturedAt: item.capturedAt || null,
       source: item.source || 'camera',
       sha256: item.sha256 || '',
-    }));
+    })).filter((item) => typeof item.url === 'string' && item.url.trim() !== '');
   }
-  return (Array.isArray(images) ? images : []).map((url) => ({
-    url, capturedAt: null, source: null, sha256: '',
-  }));
+  return (Array.isArray(images) ? images : [])
+    .filter((url) => typeof url === 'string' && url.trim() !== '')
+    .map((url) => ({ url, capturedAt: null, source: null, sha256: '' }));
 };
 
 const ReturnCaptureProof = ({ evidence, images, integrity }) => {

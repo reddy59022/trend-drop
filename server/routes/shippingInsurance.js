@@ -166,7 +166,11 @@ router.get('/admin/claims', auth, adminAuth, async (req, res) => {
       return res.status(400).json({ message: 'status must be pending, approved, denied or all' });
     }
     const limit = Math.max(1, Math.min(Number(req.query.limit) || 50, 100));
-    const query = status === 'all' ? {} : { 'claim.status': status };
+    // `all` used to query `{}`, so the claim queue listed every policy ever
+    // sold — including policies nobody had claimed — as if it were a claim.
+    const query = status === 'all'
+      ? { 'claim.status': { $in: ['pending', 'approved', 'denied'] } }
+      : { 'claim.status': status };
     const claims = await ShippingInsurance.find(query)
       .populate('seller', 'name email')
       .populate('transaction', 'status itemPrice currency')

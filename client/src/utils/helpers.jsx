@@ -430,10 +430,13 @@ export const getDiscount = (price, originalPrice) => {
   return Math.round(((originalPrice - price) / originalPrice) * 100);
 };
 
-// Truncate text
+// Truncate text. Accepts any value: a numeric id or price passed through here
+// used to throw (values without .substring crashed the render).
 export const truncate = (text, maxLen = 100) => {
-  if (!text || text.length <= maxLen) return text;
-  return text.substring(0, maxLen) + '...';
+  if (text === undefined || text === null) return '';
+  const value = typeof text === 'string' ? text : String(text);
+  if (value.length <= maxLen) return value;
+  return value.substring(0, maxLen) + '...';
 };
 
 // Validation helpers

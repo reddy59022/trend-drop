@@ -28,6 +28,16 @@ const {
 const { applyOutboundTrackingEvent } = require('../services/shipmentTracking');
 const { TERMINAL_STATUSES } = require('../services/shippingPurchase');
 
+// A counterparty that no longer exists populates to null, and `typeof null`
+// is 'object' — reading `._id` off it threw a TypeError that turned the
+// surviving party's tracking/label screen into a 500. Resolve the id safely
+// once so every ownership check below answers 403 instead of crashing.
+const userIdOf = (ref) => {
+  if (!ref) return '';
+  if (typeof ref === 'object') return ref._id ? String(ref._id) : '';
+  return String(ref);
+};
+
 // GET /api/shipping/provider - Safe provider readiness for the client.
 // The platform owns one EasyPost account; Stripe Connect is only the payout
 // rail. Returning the mode makes sandbox/test deployments explicit without
@@ -557,10 +567,9 @@ router.post('/label/:transactionId', auth, async (req, res) => {
       return res.status(404).json({ message: 'Transaction not found' });
     }
 
-    const sellerId = typeof transaction.seller === 'object' && transaction.seller._id 
-      ? transaction.seller._id.toString() : transaction.seller.toString();
+    const sellerId = userIdOf(transaction.seller);
 
-    if (sellerId !== req.user._id.toString()) {
+    if (!sellerId || sellerId !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the seller can generate shipping labels' });
     }
 
@@ -597,10 +606,9 @@ router.post('/void/:transactionId', auth, async (req, res) => {
       return res.status(404).json({ message: 'Transaction not found' });
     }
 
-    const sellerId = typeof transaction.seller === 'object' && transaction.seller._id 
-      ? transaction.seller._id.toString() : transaction.seller.toString();
+    const sellerId = userIdOf(transaction.seller);
 
-    if (sellerId !== req.user._id.toString()) {
+    if (!sellerId || sellerId !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the seller can void labels' });
     }
 
@@ -717,10 +725,9 @@ router.get('/label/:transactionId', auth, async (req, res) => {
     }
 
     // Only the seller can download the shipping label (Issue #4 fix)
-    const sellerId = typeof transaction.seller === 'object' && transaction.seller._id 
-      ? transaction.seller._id.toString() : transaction.seller.toString();
+    const sellerId = userIdOf(transaction.seller);
 
-    if (sellerId !== req.user._id.toString()) {
+    if (!sellerId || sellerId !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the seller can download shipping labels' });
     }
 
@@ -754,8 +761,8 @@ router.post('/generate-label', auth, async (req, res) => {
       return res.status(404).json({ message: 'Transaction not found' });
     }
   // Only the seller can generate shipping labels (Issue #4 fix)
-  const sellerId = typeof transaction.seller === 'object' && transaction.seller._id ? transaction.seller._id.toString() : transaction.seller.toString();
-  const isSeller = sellerId === req.user._id.toString();
+  const sellerId = userIdOf(transaction.seller);
+  const isSeller = Boolean(sellerId) && sellerId === req.user._id.toString();
   if (!isSeller) {
     return res.status(403).json({ message: 'Only the seller can generate shipping labels' });
   }
@@ -797,9 +804,10 @@ router.get('/tracking/:transactionId', auth, async (req, res) => {
       return res.status(404).json({ message: 'Transaction not found' });
     }
 
-    // Check if user is buyer or seller
+    // Check if user is buyer or seller. A deleted counterparty populates to
+    // null and must read as "not me", never as a crash.
     const userId = req.user._id.toString();
-    if (transaction.buyer._id.toString() !== userId && transaction.seller._id.toString() !== userId) {
+    if (userIdOf(transaction.buyer) !== userId && userIdOf(transaction.seller) !== userId) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
@@ -842,7 +850,10 @@ router.post('/auto-track', async (req, res) => {
     // In production, this is called by a protected cron job daily
     const activeTransactions = await Transaction.find({
       status: { $in: ['shipped', 'in_transit', 'out_for_delivery'] },
-      'shipping.trackingNumber': { $ne: '' },
+      // `$ne: ''` alone also matches documents where the field is MISSING,
+      // so a sale with no label at all was polled (and, under the mock clock,
+      // advanced to delivered) with no carrier behind it.
+      'shipping.trackingNumber': { $exists: true, $nin: ['', null] },
       'autoTracking.enabled': true,
     });
 
@@ -952,6 +963,16 @@ router.post('/mock-deliver', auth, async (req, res) => {
       if (['refunded', 'completed'].includes(returnRequest.status)) {
         return res.json({ message: 'Return already settled', status: returnRequest.trackingStatus, returnId });
       }
+      // Only a return that was actually approved and handed over is a
+      // shipment. A pending or denied claim has no parcel, so "delivering" it
+      // fabricated carrier proof the settlement path could act on.
+      const DELIVERABLE_RETURN_STATUSES = ['approved', 'shipped', 'in_transit', 'out_for_delivery'];
+      if (!DELIVERABLE_RETURN_STATUSES.includes(returnRequest.status)) {
+        return res.status(400).json({
+          message: 'Only an approved, shipped return can be marked delivered',
+          status: returnRequest.status,
+        });
+      }
       returnRequest.trackingHistory = returnRequest.trackingHistory || [];
       returnRequest.trackingHistory.push(deliveredStep('Return package delivered to seller'));
       returnRequest.trackingStatus = 'delivered';
@@ -1058,6 +1079,17 @@ router.post('/tracking-event', async (req, res) => {
     const { transactionId, returnId, status, trackingNumber, timestamp, location, description } = req.body;
     if ((!transactionId && !returnId) || !status) {
       return res.status(400).json({ message: 'transactionId or returnId and status are required' });
+    }
+    // These fields are appended verbatim to the buyer's tracking timeline, so
+    // an unauthenticated-by-shape caller could otherwise store an unbounded
+    // blob (or an object cast to "[object Object]") on the order.
+    const timelineTextOk = (value, max) => value === undefined || value === null
+      || (typeof value === 'string' && value.length <= max);
+    if (!timelineTextOk(description, 500) || !timelineTextOk(location, 200)
+      || !timelineTextOk(trackingNumber, 120)) {
+      return res.status(400).json({
+        message: 'description (500), location (200) and trackingNumber (120) must be strings within those lengths',
+      });
     }
 
     if (!trackingStatuses.some(s => s.code === status)) {

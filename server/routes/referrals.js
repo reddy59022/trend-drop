@@ -88,7 +88,10 @@ router.post('/apply', auth, async (req, res) => {
 // GET /api/referrals/my - Get user's referral stats (authenticated)
 router.get('/my', auth, async (req, res) => {
   try {
-    const referral = await Referral.findOne({ referrer: req.user._id });
+    // Prefer the code the user can actually share right now. Reading the first
+    // document let an older expired code shadow the active one.
+    const referral = await Referral.findOne({ referrer: req.user._id, status: 'active' })
+      || await Referral.findOne({ referrer: req.user._id }).sort({ createdAt: -1 });
 
     const stats = {
       code: referral?.code || null,

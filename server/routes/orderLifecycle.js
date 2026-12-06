@@ -1360,6 +1360,19 @@ router.post('/:transactionId/return-shipped', auth, validateOrderAccess, async (
     }
 
     const { trackingNumber, carrier } = req.body;
+    // These strings are mirrored onto the Return document and the parcel
+    // timeline, so they follow the same carrier-identifier contract as the
+    // Returns Center endpoint (bounded, printable) instead of storing any
+    // truthy value the caller sent.
+    if (trackingNumber !== undefined && trackingNumber !== null
+      && (typeof trackingNumber !== 'string' || trackingNumber.trim().length < 3
+        || trackingNumber.trim().length > 120 || /[\u0000-\u001f]/.test(trackingNumber))) {
+      return res.status(400).json({ message: 'trackingNumber must be 3 to 120 printable characters' });
+    }
+    if (carrier !== undefined && carrier !== null
+      && (typeof carrier !== 'string' || !carrier.trim() || carrier.trim().length > 40)) {
+      return res.status(400).json({ message: 'carrier must be text of at most 40 characters' });
+    }
 
     txn.status = orderStates.RETURN_IN_TRANSIT;
     txn.returnDetails = {
@@ -1436,6 +1449,18 @@ router.post('/:transactionId/reject-return', auth, validateOrderAccess, async (r
     }
 
     const { reason, evidence } = req.body;
+    // The rejection reason and inspection proof are shown to the buyer and
+    // stored on the order: bounded text and a bounded list of image URLs, not
+    // any truthy value (a string or megabyte array used to be accepted).
+    if (reason !== undefined && reason !== null
+      && (typeof reason !== 'string' || reason.trim().length > 1000)) {
+      return res.status(400).json({ message: 'reason must be text of at most 1000 characters' });
+    }
+    if (evidence !== undefined && evidence !== null
+      && (!Array.isArray(evidence) || evidence.length > 10
+        || evidence.some((url) => typeof url !== 'string' || url.length > 1000))) {
+      return res.status(400).json({ message: 'evidence must be an array of at most 10 URLs' });
+    }
 
     if (!resumingRejection) {
       txn.status = orderStates.RETURN_REJECTED;
@@ -1989,6 +2014,17 @@ router.post('/:transactionId/dispute', auth, validateOrderAccess, async (req, re
 
     if (!reason) {
       return res.status(400).json({ message: 'Dispute requires a reason' });
+    }
+    // A dispute reason and its evidence are returned to the other party and to
+    // support; an object was cast to "[object Object]" and any payload was
+    // stored as the proof.
+    if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
+      return res.status(400).json({ message: 'reason must be text of at most 1000 characters' });
+    }
+    if (evidence !== undefined && evidence !== null
+      && (!Array.isArray(evidence) || evidence.length > 10
+        || evidence.some((url) => typeof url !== 'string' || url.length > 1000))) {
+      return res.status(400).json({ message: 'evidence must be an array of at most 10 URLs' });
     }
 
     txn.status = orderStates.DISPUTED;

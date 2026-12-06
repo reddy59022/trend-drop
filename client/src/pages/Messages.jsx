@@ -29,6 +29,13 @@ const Messages = () => {
   const [newMessage, setNewMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [convLoading, setConvLoading] = useState(false);
+  // A dropped connection must not read as "you have no conversations" or
+  // "no messages yet": both are claims about the account, not about the request.
+  const [loadError, setLoadError] = useState(false);
+  const [threadError, setThreadError] = useState(false);
+  // Only the thread opened last may paint: a slower earlier response used to
+  // overwrite the conversation the buyer had already switched to.
+  const threadSeqRef = useRef(0);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const stateRef = useRef(null);
@@ -67,11 +74,14 @@ const Messages = () => {
       for (const conv of raw) {
         const other = conv.otherUser || {};
         const key = other._id || other.id || 'unknown';
+        // Counts arrive as strings from older API versions; `+=` concatenated
+        // them ("1" + "2" = "12") and showed a wrong unread badge.
+        const unread = Number(conv.unreadCount) || 0;
         if (!byPerson.has(key)) {
-          byPerson.set(key, { ...conv, unreadCount: conv.unreadCount || 0 });
+          byPerson.set(key, { ...conv, unreadCount: unread });
         } else {
           const g = byPerson.get(key);
-          g.unreadCount += conv.unreadCount || 0;
+          g.unreadCount += unread;
           const a = g.lastMessage ? new Date(g.lastMessage.createdAt || 0).getTime() : 0;
           const b = conv.lastMessage ? new Date(conv.lastMessage.createdAt || 0).getTime() : 0;
           if (b >= a) { g.lastMessage = conv.lastMessage; g.updatedAt = conv.updatedAt; g.listing = conv.listing || g.listing; }
@@ -83,11 +93,12 @@ const Messages = () => {
         return tb - ta;
       });
       setConversations(merged);
+      setLoadError(false);
     } catch (error) {
       console.error(error);
       // A dropped connection used to stack a new error toast every 10 seconds
       // over the thread the user was reading.
-      if (!silent) toast.error('Could not load messages');
+      if (!silent) setLoadError(true);
     }
     finally { if (!silent) setLoading(false); }
   };
@@ -107,20 +118,27 @@ const Messages = () => {
     }
     setActiveThread(thread);
     setConvLoading(true);
+    setThreadError(false);
+    const seq = ++threadSeqRef.current;
     try {
       // Unified thread: ALL past/current/future messages with this person
       // across every listing, plus every offer and every listing discussed.
       // The server auto-marks everything as read on load.
       const res = await getConversationWithUser(otherId);
+      if (seq !== threadSeqRef.current) return;
       const data = res.data || {};
       setThreadMessages(Array.isArray(data.messages) ? data.messages : []);
       setThreadOffers(Array.isArray(data.offers) ? data.offers : []);
       setThreadListings(Array.isArray(data.listings) ? data.listings : []);
       fetchConversations(true);
     } catch (error) {
+      if (seq !== threadSeqRef.current) return;
       setThreadMessages([]);
+      setThreadOffers([]);
+      setThreadListings([]);
+      setThreadError(true);
     }
-    setConvLoading(false);
+    if (seq === threadSeqRef.current) setConvLoading(false);
   };
 
   const handleSend = async (e) => {
@@ -134,16 +152,20 @@ const Messages = () => {
       // while this per-person view keeps everything in one place.
       const contextListing = thread?.listing?._id ? thread.listing : listings[0];
       const listingId = contextListing?._id || contextListing?.id;
-      if (listingId) {
-        await startConversation({
-          listingId,
-          sellerId: counterpartyId(thread),
-          text: newMessage.trim(),
-        });
-        setNewMessage('');
-        await openThread(thread);
-        setTimeout(() => inputRef.current?.focus(), 100);
+      if (!listingId) {
+        // The server needs a listing to hang the conversation on. Failing
+        // silently left the buyer's typed text in the box with no explanation.
+        toast.error('Could not send this message — open the item first so it has a conversation');
+        return;
       }
+      await startConversation({
+        listingId,
+        sellerId: counterpartyId(thread),
+        text: newMessage.trim(),
+      });
+      setNewMessage('');
+      await openThread(thread);
+      setTimeout(() => inputRef.current?.focus(), 100);
     } catch (error) {
       toast.error('Failed to send message');
     } finally {
@@ -171,10 +193,15 @@ const Messages = () => {
     items[clamped]?.focus();
   };
 
+  // Legacy rows can carry a numeric name or a non-string preview; calling
+  // toLowerCase on those threw and blanked the whole inbox.
+  const searchIncludes = (value, needle) =>
+    String(value ?? '').toLowerCase().includes(needle);
+  const needle = search.toLowerCase();
   const filtered = conversations.filter(c =>
-    c.otherUser?.name?.toLowerCase().includes(search.toLowerCase()) ||
-    c.listing?.title?.toLowerCase().includes(search.toLowerCase()) ||
-    c.lastMessage?.text?.toLowerCase().includes(search.toLowerCase())
+    searchIncludes(c.otherUser?.name, needle) ||
+    searchIncludes(c.listing?.title, needle) ||
+    searchIncludes(c.lastMessage?.text, needle)
   );
 
   if (loading) return (
@@ -265,7 +292,12 @@ const Messages = () => {
         {/* Messages */}
         <div role="log" aria-live="polite" aria-relevant="additions" aria-label={`Conversation with ${threadTitle}`} tabIndex={0}
           style={{ flex: 1, overflowY: 'auto', padding: '16px', background: 'var(--td-surface-secondary)', borderRadius: 'var(--td-radius-md)', border: '1px solid var(--td-border)', minHeight: 300, maxHeight: '50vh', display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 16 }}>
-          {convLoading ? (
+          {threadError ? (
+            <div role="alert" style={{ textAlign: 'center', padding: 40, color: 'var(--td-text-secondary)' }}>
+              <p style={{ fontSize: 14, marginBottom: 12 }}>Could not load this conversation.</p>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => openThread(activeThread)}>Try again</button>
+            </div>
+          ) : convLoading ? (
             <div role="status" style={{ textAlign: 'center', padding: 40, color: 'var(--td-text-tertiary)' }}><FaSpinner className="spinner" aria-hidden="true" /><span className="sr-only">Loading conversation</span></div>
           ) : threadMessages.length === 0 ? (
             <div style={{ textAlign: 'center', padding: 40, color: 'var(--td-text-tertiary)' }}>
@@ -324,7 +356,14 @@ const Messages = () => {
         </div>
       )}
 
-      {filtered.length === 0 ? (
+      {loadError ? (
+        <div className="empty-state" role="alert" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
+          <div className="empty-state-icon"><FaComment aria-hidden="true" /></div>
+          <h2>Could not load your conversations</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => { setLoading(true); fetchConversations(); }}>Try again</button>
+        </div>
+      ) : filtered.length === 0 ? (
         <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
           <div className="empty-state-icon"><FaComment aria-hidden="true" /></div>
           <h2>No conversations yet</h2>

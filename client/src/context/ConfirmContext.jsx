@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { FaExclamationTriangle } from 'react-icons/fa';
-import { inertBackground } from '../hooks/useDialogA11y';
+import { inertBackground, pushDialog, popDialog, isTopDialog } from '../hooks/useDialogA11y';
 
 /**
  * Cross-platform confirm dialog.
@@ -34,12 +34,22 @@ export const ConfirmProvider = ({ children }) => {
   const [state, setState] = useState(null); // { title, message, confirmLabel, cancelLabel, danger, resolve }
   const resolveRef = useRef(null);
   const dialogRef = useRef(null);
+  // Identity of this dialog in the shared open-dialog stack (see
+  // hooks/useDialogA11y): a page modal must not also close on the same Escape.
+  const dialogIdRef = useRef(null);
+  if (!dialogIdRef.current) dialogIdRef.current = {};
   const cancelRef = useRef(null);
   const restoreFocusRef = useRef(null);
   const open = Boolean(state);
 
   const confirmDialog = useCallback((opts = {}) => {
     return new Promise((resolve) => {
+      // A second request while a dialog is open used to overwrite the resolver,
+      // leaving the earlier caller's promise pending forever (a stuck handler).
+      if (resolveRef.current) {
+        resolveRef.current(false);
+        resolveRef.current = null;
+      }
       resolveRef.current = resolve;
       setState({
         title: opts.title || 'Are you sure?',
@@ -61,12 +71,15 @@ export const ConfirmProvider = ({ children }) => {
 
   useEffect(() => {
     if (!open) return undefined;
+    const dialogId = dialogIdRef.current;
+    pushDialog(dialogId);
     restoreFocusRef.current = document.activeElement;
     cancelRef.current?.focus();
     // aria-modal promises the page behind is unavailable; inert makes that true
     // for pointer and AT users instead of only for Tab order.
     const restoreBackground = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
     const onKeyDown = (event) => {
+      if (!isTopDialog(dialogId)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         close(false);
@@ -89,6 +102,7 @@ export const ConfirmProvider = ({ children }) => {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => {
+      popDialog(dialogId);
       document.removeEventListener('keydown', onKeyDown);
       restoreBackground();
       const opener = restoreFocusRef.current;

@@ -51,10 +51,18 @@ const ReportModal = ({ listing, isOpen, onClose, onReportSubmitted }) => {
       return;
     }
 
+    // Listings handed in from a route param carry `id`, not `_id`; posting only
+    // `_id` filed the report with listingId: undefined.
+    const listingId = listing._id || listing.id;
+    if (!listingId) {
+      announce('This listing cannot be reported right now');
+      return;
+    }
+
     setSubmitting(true);
     try {
       await api.post('/reports', {
-        listingId: listing._id,
+        listingId,
         reason,
         description: description.trim(),
       });

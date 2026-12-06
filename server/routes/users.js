@@ -54,7 +54,9 @@ router.get('/me', auth, async (req, res) => {
 // GET /api/users/me/listings - Get current user's listings (must precede /:id)
 router.get('/me/listings', auth, async (req, res) => {
   try {
-    const listings = await Listing.find({ seller: req.user._id })
+    // Deleting a listing only tombstones it (orders keep referencing it), so an
+    // unfiltered seller list kept every removed item in the closet forever.
+    const listings = await Listing.find({ seller: req.user._id, status: { $ne: 'deleted' } })
       .populate('seller', 'name avatar')
       .sort({ createdAt: -1 });
     res.json({ listings });
@@ -159,10 +161,7 @@ router.get('/:id', async (req, res) => {
       _id: req.params.id,
       deletedAt: null,
       role: { $ne: 'suspended' },
-    })
-      .select(PUBLIC_PROFILE_FIELDS)
-      .populate('followers', 'name avatar')
-      .populate('following', 'name avatar');
+    }).select(PUBLIC_PROFILE_FIELDS);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -185,6 +184,22 @@ router.get('/:id', async (req, res) => {
     const profile = user.toObject();
     profile.stats = publicStats(profile.stats);
 
+    // Follow arrays keep a suspended or anonymized account so the graph is not
+    // silently rewritten, but the public profile must show only real people.
+    // The follower/following endpoints below already hide them; populating the
+    // raw arrays here advertised a "Deleted User" as a follower.
+    const followIds = [...(profile.followers || []), ...(profile.following || [])].map(String);
+    const followPeople = followIds.length
+      ? await User.find({
+        _id: { $in: followIds },
+        deletedAt: null,
+        role: { $ne: 'suspended' },
+      }).select('name avatar').lean()
+      : [];
+    const followById = new Map(followPeople.map((person) => [String(person._id), person]));
+    profile.followers = (profile.followers || []).map((id) => followById.get(String(id))).filter(Boolean);
+    profile.following = (profile.following || []).map((id) => followById.get(String(id))).filter(Boolean);
+
     res.json({ user: profile, listingsCount });
   } catch (error) {
     console.error(error);
@@ -195,7 +210,9 @@ router.get('/:id', async (req, res) => {
 // POST /api/users/:id/follow - Toggle follow
 router.post('/:id/follow', auth, async (req, res) => {
   try {
-    if (req.params.id === req.user._id.toString()) {
+    // Object ids are hex, so the same id can arrive upper-cased; a plain string
+    // comparison missed it and the account followed itself.
+    if (String(req.params.id).toLowerCase() === String(req.user._id)) {
       return res.status(400).json({ message: 'Cannot follow yourself' });
     }
 
@@ -385,9 +402,17 @@ router.get('/:id/notifications', auth, async (req, res) => {
     // Paginated like GET /api/notifications. The array is unbounded on the
     // write side ($push from likes/follows/comments/price drops), so this route
     // used to serialise a seller's entire history in one response.
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid user id' });
+    }
+
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 100);
 
+    // Newest first. Different writers push (some at position 0, some at the
+    // end), so the stored array is not ordered; slicing it served page 1 as the
+    // OLDEST notifications while GET /api/notifications sorted newest-first.
+    // Sort and page in the database so the response stays bounded.
     const counted = await User.aggregate([
       { $match: { _id: new mongoose.Types.ObjectId(req.params.id) } },
       { $project: { count: { $size: { $ifNull: ['$notifications', []] } } } },
@@ -396,17 +421,45 @@ router.get('/:id/notifications', auth, async (req, res) => {
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const currentPage = Math.min(page, totalPages);
 
-    const user = await User.findById(req.params.id)
-      .slice('notifications', [(currentPage - 1) * limit, limit])
-      .populate('notifications.from', 'name avatar')
-      .populate('notifications.listing', 'title images price');
-
-    if (!user) {
+    const exists = await User.exists({ _id: req.params.id });
+    if (!exists) {
       return res.status(404).json({ message: 'User not found' });
     }
 
+    const pageRows = await User.aggregate([
+      { $match: { _id: new mongoose.Types.ObjectId(req.params.id) } },
+      { $project: { notifications: { $ifNull: ['$notifications', []] } } },
+      { $unwind: '$notifications' },
+      { $sort: { 'notifications.createdAt': -1, 'notifications._id': -1 } },
+      { $skip: (currentPage - 1) * limit },
+      { $limit: limit },
+    ]);
+    const rows = pageRows.map((row) => row.notifications);
+
+    // Populate by hand: the same page shape as before, but only for the rows
+    // on this page instead of loading the whole array.
+    const fromIds = rows.map((notification) => notification.from).filter(Boolean);
+    const listingIds = rows.map((notification) => notification.listing).filter(Boolean);
+    const [people, listings] = await Promise.all([
+      fromIds.length
+        ? User.find({ _id: { $in: fromIds } }).select('name avatar').lean()
+        : [],
+      listingIds.length
+        ? Listing.find({ _id: { $in: listingIds } }).select('title images price').lean()
+        : [],
+    ]);
+    const peopleById = new Map(people.map((person) => [String(person._id), person]));
+    const listingsById = new Map(listings.map((listing) => [String(listing._id), listing]));
+    const notifications = rows.map((notification) => ({
+      ...notification,
+      from: notification.from ? peopleById.get(String(notification.from)) || null : notification.from,
+      listing: notification.listing
+        ? listingsById.get(String(notification.listing)) || null
+        : notification.listing,
+    }));
+
     res.json({
-      notifications: user.notifications || [],
+      notifications,
       pagination: {
         total,
         totalPages,

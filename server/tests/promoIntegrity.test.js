@@ -94,8 +94,11 @@ describe('PI — promo usage enforcement', () => {
   test('PI.2 /use rejects expired and inactive codes', async () => {
     const expired = (await createPromo({
       code: 'PI2EXPIRED', discountType: 'percentage', discountValue: 10,
-      expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
     })).body;
+    // The creator now refuses to mint a code that is already dead, so age it
+    // out of band instead of creating it in the past.
+    await Promo.findByIdAndUpdate(expired._id, { expiresAt: new Date(Date.now() - 24 * 60 * 60 * 1000) });
     const r1 = await request(app).post(`/api/promos/${expired._id}/use`).set('Authorization', 'Bearer ' + buyerToken);
     expect(r1.status).toBe(400);
     expect(r1.body.message).toMatch(/expired/i);

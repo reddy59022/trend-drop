@@ -141,6 +141,17 @@ export const rollbackLegalPolicyPack = (id, data) => api.post(`/admin/legal/poli
 // Client-side ID validation prevents malformed route parameters from reaching
 // the network. The server also validates IDs, but rejecting here gives callers
 // a deterministic error and avoids wasted requests.
+// Optional query parameters are encoded and omitted when absent. Interpolating
+// them raw produced `/search/colors?category=undefined`, which the request
+// interceptor correctly rejects ("Invalid request URL") — making the filter
+// impossible to load without a category.
+const withQueryParam = (path, name, value) => {
+  if (value === undefined || value === null) return api.get(path);
+  const text = String(value).trim();
+  if (!text) return api.get(path);
+  return api.get(`${path}?${name}=${encodeURIComponent(text)}`);
+};
+
 const withValidResourceId = (id, resource, request) => {
   if (!isValidMongoId(id)) {
     return Promise.reject(new Error(`Invalid ${resource} ID`));
@@ -200,7 +211,7 @@ export const confirmPayment = (data) => api.post('/payments/confirm', data);
 export const getPaymentBreakdown = (data) => api.post('/payments/breakdown', data);
 export const getCommissions = () => api.get('/payments/commissions');
 export const requestPayout = () => api.post('/payments/payout');
-export const getPlatformFee = (country) => api.get(`/payments/platform-fee?country=${country}`);
+export const getPlatformFee = (country) => withQueryParam('/payments/platform-fee', 'country', country);
 // RevenueCat endpoint removed - payments handled via Stripe only
 
 // Order Lifecycle
@@ -326,8 +337,8 @@ export const getUserOutfits = () => api.get('/ai-stylist/outfits');
 export const createOutfit = (data) => api.post('/ai-stylist/outfits', data);
 export const deleteOutfit = (outfitId) => withValidResourceId(outfitId, 'outfit', () => api.delete(`/ai-stylist/outfits/${outfitId}`));
 export const getSearchBrands = () => api.get('/search/brands');
-export const getSearchColors = (category) => api.get(`/search/colors?category=${category}`);
-export const getSearchSizes = (category) => api.get(`/search/sizes?category=${category}`);
+export const getSearchColors = (category) => withQueryParam('/search/colors', 'category', category);
+export const getSearchSizes = (category) => withQueryParam('/search/sizes', 'category', category);
 export const saveSearchFilter = (data) => api.post('/search/save', data);
 export const getSavedSearchFilters = () => api.get('/search/saved');
 
@@ -407,7 +418,7 @@ export const getMyAuctions = () => api.get('/auctions', { params: { mine: 'true'
 export const getPriceSuggestionSettings = () => api.get('/price-suggestions/settings');
 export const getPriceSuggestion = (data) => api.post('/price-suggestions/suggest', data);
 export const getSimilarSold = (data) => api.post('/price-suggestions/similar', data);
-export const getPriceTrends = (category) => api.get(`/price-suggestions/trends?category=${category || ''}`);
+export const getPriceTrends = (category) => withQueryParam('/price-suggestions/trends', 'category', category);
 
 // ====== Loyalty Program ======
 export const getLoyaltyStatus = () => api.get('/loyalty');

@@ -39,6 +39,18 @@ const LIVE_REGION_SELECTOR = [
 
 const isLiveRegion = (el) => typeof el.matches === 'function' && el.matches(LIVE_REGION_SELECTOR);
 
+// The dialogs currently open, innermost last. Every dialog listens for keys on
+// document, so one Escape press reached them all and dismissed a confirm dialog
+// AND the modal underneath it. Only the topmost dialog may act on a key.
+const dialogStack = [];
+
+export const pushDialog = (id) => { dialogStack.push(id); };
+export const popDialog = (id) => {
+  const index = dialogStack.lastIndexOf(id);
+  if (index !== -1) dialogStack.splice(index, 1);
+};
+export const isTopDialog = (id) => dialogStack[dialogStack.length - 1] === id;
+
 // The dialog renders inside the page tree rather than in a portal, so making the
 // background inert means walking up from the dialog and marking every sibling
 // along the way. Each ancestor stays reachable, everything beside the chain does
@@ -70,6 +82,9 @@ export const inertBackground = (node) => {
 
 const useDialogA11y = ({ isOpen, onClose, titleId, closeOnEscape = true }) => {
   const dialogRef = useRef(null);
+  // Stable identity for this dialog instance in the open-dialog stack.
+  const dialogIdRef = useRef(null);
+  if (!dialogIdRef.current) dialogIdRef.current = {};
   // Callers pass inline arrow handlers, whose identity changes on every parent
   // render. Keeping them in refs lets the open effect depend on isOpen alone, so
   // focus is not re-captured (or restored early) by unrelated renders.
@@ -84,6 +99,8 @@ const useDialogA11y = ({ isOpen, onClose, titleId, closeOnEscape = true }) => {
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    const dialogId = dialogIdRef.current;
+    pushDialog(dialogId);
 
     const dialog = dialogRef.current;
     // Remember what opened the dialog so focus can go back there on close.
@@ -94,6 +111,7 @@ const useDialogA11y = ({ isOpen, onClose, titleId, closeOnEscape = true }) => {
     const restoreBackground = dialog ? inertBackground(dialog) : () => {};
 
     const handleKeyDown = (event) => {
+      if (!isTopDialog(dialogId)) return;
       if (event.key === 'Escape') {
         if (!closeOnEscapeRef.current || !onCloseRef.current) return;
         event.stopPropagation();
@@ -132,6 +150,7 @@ const useDialogA11y = ({ isOpen, onClose, titleId, closeOnEscape = true }) => {
     document.addEventListener('keydown', handleKeyDown);
 
     return () => {
+      popDialog(dialogId);
       document.removeEventListener('keydown', handleKeyDown);
       restoreBackground();
       const target = restoreFocusRef.current;

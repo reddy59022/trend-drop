@@ -11,7 +11,7 @@ const { sendVerificationEmail, sendPasswordResetEmail } = require('../config/ema
 const { getJwtSecret } = require('../config/security');
 const { CURRENT_VERSIONS, requiredConsentTypes } = require('../config/legal');
 const { isCountryPolicyPublished } = require('../config/legalRuntime');
-const { currencies } = require('../config/currencies');
+const { currencies, countryCurrencyMap } = require('../config/currencies');
 const { isSuspendedRole } = require('../criticalRules');
 const { CONTACT_EMAIL } = require('../config/contact');
 const { normalizeCode } = require('../services/referrals');
@@ -229,8 +229,11 @@ router.post('/register', upload.single('avatar'), validateUploadedImages, async 
       expiresAt: verificationTokenExpires,
     });
 
-    // Send verification email (don't block on failure)
-    const emailSent = await sendVerificationEmail(pending.email, pending.name, verificationToken);
+    // Send verification email (don't block on failure). The transport returns
+    // `{ emailSent, skipped }`, so forwarding it made every client truthiness
+    // check believe a skipped email had been delivered.
+    const delivery = await sendVerificationEmail(pending.email, pending.name, verificationToken);
+    const emailSent = Boolean(delivery && delivery.emailSent);
 
     res.status(201).json({
       message: 'Registration successful! Please check your email to verify your account.',
@@ -704,8 +707,10 @@ router.post('/facebook', async (req, res) => {
   try {
     const { accessToken, name, email } = req.body;
 
-    if (!accessToken || !email) {
-      return res.status(400).json({ message: 'Facebook access token and email required' });
+    // The verified token carries the account's email, so a client that only
+    // holds the access token must still be able to sign in.
+    if (!accessToken) {
+      return res.status(400).json({ message: 'Facebook access token required' });
     }
 
     // Verify the token against the Facebook Graph API. The /me endpoint
@@ -717,7 +722,10 @@ router.post('/facebook', async (req, res) => {
       return res.status(401).json({ message: fbError || 'Invalid Facebook token' });
     }
 
-    const userEmail = (userData.email || email).toLowerCase();
+    const userEmail = String(userData.email || email || '').toLowerCase();
+    if (!userEmail) {
+      return res.status(400).json({ message: 'Facebook account has no email address' });
+    }
 
     // Check if user exists by facebookId or email
     let user = await User.findOne({
@@ -951,6 +959,14 @@ router.put('/profile', auth, async (req, res) => {
       req.body.country = country;
     }
 
+    // A move to another market changes the money the account quotes in, exactly
+    // as registration derives the currency from the country. An explicit
+    // currency in the same request still wins.
+    if (req.body.country !== undefined && req.body.currency === undefined) {
+      const derived = countryCurrencyMap[req.body.country];
+      if (derived && currencies[derived]) req.body.currency = derived;
+    }
+
     // Only configured ISO currencies can be selected; an unknown code would
     // break every price formatter that reads the currency table.
     if (req.body.currency !== undefined) {
@@ -1032,6 +1048,17 @@ router.put('/profile', auth, async (req, res) => {
         user[field] = req.body[field];
       }
     });
+
+    // The wallet and the legal boundary follow the account's market; leaving
+    // them on the old market labelled GBP money as USD and recorded consent
+    // against the country the person had already left.
+    if (req.body.country !== undefined) {
+      if (user.balance) user.balance.currency = user.currency;
+      const consent = user.legalConsent?.toObject
+        ? user.legalConsent.toObject()
+        : (user.legalConsent || {});
+      user.legalConsent = { ...consent, country: user.country };
+    }
 
     if (shippingUpdate) {
       user.shippingAddress = {
@@ -1144,6 +1171,19 @@ router.delete('/account', auth, async (req, res) => {
 
     // Deactivate listings instead of deleting (preserve marketplace integrity)
     await Listing.updateMany({ seller: userId }, { $set: { status: 'deleted', available: false } });
+    // Personal, non-historical records have no reason to outlive the account:
+    // saved searches, view history, the wishlist and the cart are the person's
+    // own data and were retained after deletion.
+    const SavedSearch = require('../models/SavedSearch');
+    const RecentlyViewed = require('../models/RecentlyViewed');
+    const Wishlist = require('../models/Wishlist');
+    const Cart = require('../models/Cart');
+    await Promise.all([
+      SavedSearch.deleteMany({ user: userId }),
+      RecentlyViewed.deleteMany({ userId }),
+      Wishlist.deleteMany({ user: userId }),
+      Cart.deleteMany({ user: userId }),
+    ]);
     // Revoke registered push tokens so a deleted account receives no further
     // notifications (and its device identifiers are not retained).
     await PushDevice.deleteMany({ userId });

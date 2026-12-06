@@ -60,8 +60,20 @@ router.get('/consent-status', auth, async (req, res) => {
     const current = {
       terms: consent.termsVersion === CURRENT_VERSIONS.terms,
       privacy: consent.privacyVersion === CURRENT_VERSIONS.privacy,
+      // Seller onboarding refuses with 428 until the seller agreement is
+      // accepted, so a status that omitted it reported a fully up-to-date
+      // account for someone who still has to sign it.
+      seller: consent.sellerVersion === CURRENT_VERSIONS.seller,
     };
-    res.json({ current, requiredConsentTypes, needsReconsent: !current.terms || !current.privacy || user.ageConfirmed !== true, versions: CURRENT_VERSIONS, countryPolicy: getCountryPolicy(user.country) });
+    res.json({
+      current,
+      requiredConsentTypes,
+      needsSellerConsent: !current.seller,
+      // The seller agreement gates selling, not buying: buyers stay current.
+      needsReconsent: !current.terms || !current.privacy || user.ageConfirmed !== true,
+      versions: CURRENT_VERSIONS,
+      countryPolicy: getCountryPolicy(user.country),
+    });
   } catch (error) {
     console.error('Legal consent status failed:', error.message);
     res.status(500).json({ message: 'Consent status is temporarily unavailable. Please try again.' });

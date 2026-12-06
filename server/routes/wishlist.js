@@ -5,6 +5,11 @@ const Listing = require('../models/Listing');
 const { auth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 
+// Every wishlist entry lives in one array on one document (Mongo caps a
+// document at 16MB) and the list is fully populated on each read. Without a
+// cap any account could grow it until writes failed.
+const MAX_WISHLIST_ITEMS = 500;
+
 // GET /api/wishlist - Get user's wishlist
 router.get('/', auth, async (req, res) => {
   try {
@@ -46,6 +51,17 @@ router.post('/', auth, async (req, res) => {
     // Do not confirm the existence of unpublished or removed listings.
     if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
+    }
+
+    // Cap the document, but re-adding a listing already saved is always fine
+    // (it is a no-op, never growth).
+    const existing = await Wishlist.findOne({ user: req.user._id }).select('items.listing').lean();
+    const savedItems = existing?.items || [];
+    const alreadySaved = savedItems.some((item) => String(item.listing) === String(listingId));
+    if (!alreadySaved && savedItems.length >= MAX_WISHLIST_ITEMS) {
+      return res.status(400).json({
+        message: `Your wishlist is limited to ${MAX_WISHLIST_ITEMS} items`,
+      });
     }
 
     // Ensure the row exists without a findOne-then-create race. Two concurrent

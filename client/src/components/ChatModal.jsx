@@ -143,7 +143,10 @@ const ChatModal = ({ isOpen, onClose, listing, seller }) => {
   if (!isOpen) return null;
 
   const sellerName = seller?.name || seller?.username || 'Seller';
-  const isSeller = (user?.id || user?._id) === (seller._id || seller.id);
+  // `seller` can be unresolved (deep-linked chat before the profile loads):
+  // reading seller._id unguarded crashed the whole modal.
+  const sellerId = seller?._id || seller?.id;
+  const isSeller = Boolean(sellerId) && (user?.id || user?._id) === sellerId;
 
   // Tone tokens pair an AA foreground with its own tint in both themes; the
   // raw accent colours used here read 1.6:1 on the offer banner tint.

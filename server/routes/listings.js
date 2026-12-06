@@ -48,6 +48,11 @@ const LISTING_CATEGORIES = ['Women', 'Men', 'Kids', 'Electronics', 'Home', 'Beau
 const LISTING_CONDITIONS = ['New with tags', 'New without tags', 'Good', 'Fair', 'Poor'];
 const TITLE_MAX = 150;
 const DESCRIPTION_MAX = 2000;
+const WEIGHT_UNITS = ['kg', 'lb', 'oz'];
+// Comments live inside the listing document, which Mongo caps at 16MB, and
+// every listing read populates them. Without a per-listing cap any account
+// could grow a single document until writes failed.
+const MAX_COMMENTS_PER_LISTING = 500;
 const USER_PUBLIC_FIELDS = 'name avatar';
 
 // Feature 3 — expose a computed `boosted` boolean on catalog docs so cards
@@ -543,12 +548,15 @@ router.get('/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
+    // Same visibility scope as the catalog: an out-of-stock item is not
+    // browsable, so it must not be offered as a "similar item" either.
     const similar = await Listing.find(withCountryVisibility({
       _id: { $ne: listing._id },
       category: listing.category,
       available: true,
       sold: false,
       status: 'active',
+      quantity: { $gt: 0 },
     }, country))
       .populate('seller', 'name avatar')
       .limit(6);
@@ -749,6 +757,19 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       return undefined;
     };
 
+    // This route writes through findByIdAndUpdate, which runs no schema
+    // validators: a non-string text field reached the cast layer as a
+    // CastError (500), and "   " blanked the title of a live listing.
+    for (const field of ['title', 'description', 'brand', 'size', 'color', 'videoUrl']) {
+      const value = req.body[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        return res.status(400).json({ message: `${field} must be a string` });
+      }
+    }
+    if (title !== undefined && title !== null && title.trim().length === 0) {
+      return res.status(400).json({ message: 'Title must not be empty' });
+    }
+
     const updateData = {};
 
     let imageUrls = [];
@@ -772,7 +793,7 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       updateData.images = imageUrls;
     }
 
-    if (title) updateData.title = title;
+    if (title) updateData.title = title.trim();
     if (description) updateData.description = description;
     if (category) updateData.category = category;
     if (brand !== undefined) updateData.brand = brand;
@@ -862,8 +883,18 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       }
       updateData.weight = numericWeight;
     }
-    if (weightUnit) updateData.weightUnit = weightUnit;
-    if (shipsFrom) updateData.shipsFrom = shipsFrom;
+    if (weightUnit !== undefined && weightUnit !== null && weightUnit !== '') {
+      if (!WEIGHT_UNITS.includes(String(weightUnit))) {
+        return res.status(400).json({ message: `Weight unit must be one of: ${WEIGHT_UNITS.join(', ')}` });
+      }
+      updateData.weightUnit = String(weightUnit);
+    }
+    if (shipsFrom !== undefined && shipsFrom !== null && shipsFrom !== '') {
+      if (typeof shipsFrom !== 'string') {
+        return res.status(400).json({ message: 'shipsFrom must be a country code' });
+      }
+      updateData.shipsFrom = shipsFrom.trim().toUpperCase();
+    }
 
     const shippingUpdate = {};
     if (domesticShipping !== undefined) shippingUpdate.domestic = domesticShipping === 'true' || domesticShipping === true;
@@ -956,7 +987,9 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       const PriceHistory = require('../models/PriceHistory');
       const newPrice = listing.price;
       const priceDrop = oldPrice - newPrice;
-      const dropPercent = Math.round((priceDrop / oldPrice) * 100);
+      // Legacy rows can carry a price of 0 (the schema allows it), and
+      // dividing by it produced "Infinity% off" in the alert.
+      const dropPercent = oldPrice > 0 ? Math.round((priceDrop / oldPrice) * 100) : null;
 
       // Record price history
       try {
@@ -987,7 +1020,7 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       ])];
 
       if (recipientIds.length > 0) {
-        const message = `Price drop! "${listing.title}" is now ${formatMoney(newPrice, listing.currency)} (was ${formatMoney(oldPrice, listing.currency)}, ${dropPercent}% off)`;
+        const message = `Price drop! "${listing.title}" is now ${formatMoney(newPrice, listing.currency)} (was ${formatMoney(oldPrice, listing.currency)}${dropPercent === null ? '' : `, ${dropPercent}% off`})`;
         const bulkOps = recipientIds.map(recipientId => ({
           updateOne: {
             filter: { _id: recipientId },
@@ -1351,6 +1384,12 @@ router.post('/:id/comment', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
+    if ((listing.comments || []).length >= MAX_COMMENTS_PER_LISTING) {
+      return res.status(400).json({
+        message: `This listing has reached the maximum of ${MAX_COMMENTS_PER_LISTING} comments`,
+      });
+    }
+
     // ATOMIC COMMENT WRITE. `listing.comments.unshift()` + save() rewrote the
     // WHOLE document: two comments posted together lost one (last writer wins),
     // and a seeded listing whose fields no longer satisfy the schema (weight
@@ -1442,6 +1481,18 @@ router.delete('/:id/comments/:commentId', auth, async (req, res) => {
 
 router.post('/:id/share', auth, async (req, res) => {
   try {
+    // A hidden listing must not be shareable: the route answered 200 and
+    // counted a share for a draft nobody could open. Only the owner may
+    // share their own unpublished listing.
+    const target = await Listing.findById(req.params.id).select('_id status seller').lean();
+    if (!target) {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+    const isOwner = String(target.seller) === String(req.user._id);
+    if (['draft', 'deleted'].includes(target.status) && !isOwner) {
+      return res.status(404).json({ message: 'Listing not found' });
+    }
+
     // Idempotent per buyer: $addToSet makes a double click (or two devices)
     // one share, and the read/check/push/save it replaces could race.
     const listing = await Listing.findByIdAndUpdate(
@@ -1529,6 +1580,29 @@ router.post('/:id/relist', auth, requireSellerReady, async (req, res) => {
       const numericQuantity = Number(quantity);
       if (!Number.isInteger(numericQuantity) || numericQuantity <= 0) {
         return res.status(400).json({ message: 'Quantity must be a positive integer' });
+      }
+    }
+
+    // A relist creates a NEW live listing, so the create-time shape rules apply: the
+    // old route let an over-long title, an unknown category or a non-string image
+    // reach Listing.create, which answered with a ValidationError/CastError 500.
+    if (title !== undefined && title !== null) {
+      if (typeof title !== 'string' || !title.trim()) {
+        return res.status(400).json({ message: 'Title must be a non-empty string' });
+      }
+      if (title.trim().length > TITLE_MAX) {
+        return res.status(400).json({ message: `Title must be at most ${TITLE_MAX} characters` });
+      }
+    }
+    if (category !== undefined && category !== null && !LISTING_CATEGORIES.includes(String(category))) {
+      return res.status(400).json({ message: 'Unsupported category' });
+    }
+    if (condition !== undefined && condition !== null && !LISTING_CONDITIONS.includes(String(condition))) {
+      return res.status(400).json({ message: 'Unsupported condition' });
+    }
+    if (images !== undefined && images !== null) {
+      if (!Array.isArray(images) || images.some((img) => typeof img !== 'string' || !img.trim())) {
+        return res.status(400).json({ message: 'images must be an array of image URLs' });
       }
     }
 

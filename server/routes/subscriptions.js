@@ -125,7 +125,10 @@ router.post('/checkout', auth, async (req, res) => {
     }
 
     const active = await currentSubscription(req.user._id);
+    // A plan already scheduled to end is NOT "already active": refusing here
+    // made cancellation irreversible until the paid period ran out.
     if (active.tier === tier && active.paymentIntentId && active.endDate
+        && !active.cancelAtPeriodEnd
         && new Date(active.endDate).getTime() > Date.now()) {
       return res.status(400).json({ message: 'This plan is already active' });
     }
@@ -223,8 +226,11 @@ router.post('/confirm', auth, async (req, res) => {
       && subscription.paymentIntentId && subscription.endDate
       ? new Date(subscription.endDate).getTime()
       : 0;
-    const startDate = new Date();
-    const endDate = new Date(Math.max(Date.now(), existingPaidEnd));
+    // A period bought while an earlier one is still running starts when that
+    // one ends, not today: reporting today made the seller's two paid periods
+    // overlap, and the time already paid for looked lost.
+    const startDate = new Date(Math.max(Date.now(), existingPaidEnd));
+    const endDate = new Date(startDate);
     if (billingCycle === 'annual') endDate.setFullYear(endDate.getFullYear() + 1);
     else endDate.setMonth(endDate.getMonth() + 1);
     const fields = {

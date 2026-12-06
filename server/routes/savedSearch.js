@@ -199,10 +199,12 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(400).json({ message: validationError });
     }
 
+    // The guard above treats null as "not provided"; writing it through
+    // blanked the stored name/query/filters on a partial update.
     const updates = {};
-    if (name !== undefined) updates.name = name;
-    if (query !== undefined) updates.query = query;
-    if (filters !== undefined) updates.filters = filters;
+    if (name !== undefined && name !== null) updates.name = name;
+    if (query !== undefined && query !== null) updates.query = query;
+    if (filters !== undefined && filters !== null) updates.filters = filters;
     if (notifyFrequency !== undefined) updates.notifyFrequency = notifyFrequency;
     if (emailNotify !== undefined) updates.emailNotify = emailNotify;
     if (pushNotify !== undefined) updates.pushNotify = pushNotify;

@@ -15,6 +15,9 @@ const Profile = () => {
   const [listings, setListings] = useState([]);
   const [shopBoost, setShopBoost] = useState(null);
   const [loading, setLoading] = useState(true);
+  // A failed load used to paint nothing at all: `!profile` returned null, so
+  // the page was blank with a toast that had already faded.
+  const [loadError, setLoadError] = useState(false);
   const [isFollowing, setIsFollowing] = useState(false);
   const [listingsCount, setListingsCount] = useState(0);
   const [relistingId, setRelistingId] = useState(null);
@@ -31,6 +34,7 @@ const Profile = () => {
     setProfile(null);
     setListings([]);
     setShopBoost(null);
+    setLoadError(false);
     setLoading(true);
     fetchProfile();
     // eslint-disable-next-line
@@ -49,9 +53,12 @@ const Profile = () => {
         api.get(`/listings/user/${id}?limit=20`),
       ]);
       if (!isCurrent()) return;
+      const nextListings = Array.isArray(listingsRes.data?.listings) ? listingsRes.data.listings : [];
+      const rawCount = Number(userRes.data.listingsCount);
       setProfile(userRes.data.user);
-      setListingsCount(userRes.data.listingsCount);
-      setListings(listingsRes.data.listings);
+      setListingsCount(Number.isFinite(rawCount) && rawCount >= 0 ? rawCount : nextListings.length);
+      setListings(nextListings);
+      setLoadError(false);
       // Public shop-boost status: the seller dashboard owns buying/ending the
       // boost, but a visitor could not see that a closet was boosted at all.
       api.get(`/shop-boost/status/${id}`)
@@ -65,7 +72,7 @@ const Profile = () => {
         );
       }
     } catch (error) {
-      if (isCurrent()) toast.error('User not found');
+      if (isCurrent()) setLoadError(true);
     }
     if (isCurrent()) setLoading(false);
   };
@@ -156,6 +163,17 @@ const Profile = () => {
         <div style={{ display: 'flex', gap: 24 }}>
           {[1, 2, 3].map(i => <div key={i} className="skeleton skeleton-text" style={{ width: 80 }} />)}
         </div>
+      </div>
+    </div>
+  );
+
+  if (loadError) return (
+    <div className="page-container">
+      <div className="empty-state" role="alert">
+        <div className="empty-state-icon"><FaTshirt aria-hidden="true" /></div>
+        <h2>Could not load this profile</h2>
+        <p>Check your connection and try again.</p>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setLoading(true); fetchProfile(); }}>Try again</button>
       </div>
     </div>
   );

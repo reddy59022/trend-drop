@@ -5,6 +5,10 @@ const Listing = require('../models/Listing');
 const { auth, optionalAuth } = require('../middleware/auth');
 const { isValidObjectId } = require('../utils/validators');
 
+// A collection lives in one document and every read populates its listings,
+// so an unbounded array grows the document until writes fail.
+const MAX_COLLECTION_ITEMS = 500;
+
 // POST /api/collections - Create collection
 router.post('/', auth, async (req, res) => {
   try {
@@ -175,6 +179,11 @@ router.put('/:id', auth, async (req, res) => {
         seen.add(id);
         ids.push(id);
       }
+      if (ids.length > MAX_COLLECTION_ITEMS) {
+        return res.status(400).json({
+          message: `A collection is limited to ${MAX_COLLECTION_ITEMS} listings`,
+        });
+      }
       if (ids.length > 0) {
         const found = await Listing.find({ _id: { $in: ids } }).select('_id seller');
         if (found.length !== ids.length) {
@@ -221,7 +230,13 @@ router.post('/:id/listings', auth, async (req, res) => {
       return res.status(400).json({ message: 'Listing does not belong to you' });
     }
 
-    if (!collection.listings.includes(listingId)) {
+    const alreadyInCollection = collection.listings.some((id) => String(id) === String(listingId));
+    if (!alreadyInCollection) {
+      if (collection.listings.length >= MAX_COLLECTION_ITEMS) {
+        return res.status(400).json({
+          message: `A collection is limited to ${MAX_COLLECTION_ITEMS} listings`,
+        });
+      }
       collection.listings.push(listingId);
       await collection.save();
     }
@@ -240,6 +255,15 @@ router.delete('/:id/listings/:listingId', auth, async (req, res) => {
     if (!collection) return res.status(404).json({ message: 'Collection not found' });
     if (collection.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    // Removing something the collection never held used to answer 200, which
+    // told the client a listing had been removed when nothing changed.
+    const holdsListing = collection.listings.some(
+      (id) => String(id) === String(req.params.listingId),
+    );
+    if (!holdsListing) {
+      return res.status(404).json({ message: 'Listing is not in this collection' });
     }
 
     collection.listings = collection.listings.filter(

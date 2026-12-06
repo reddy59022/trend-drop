@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
@@ -12,6 +12,13 @@ const currenciesList = [
   'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'JPY', 'INR', 'MXN', 'BRL', 'KRW', 'CNY', 'CHF',
   'SEK', 'NOK', 'DKK', 'NZD', 'SGD', 'HKD', 'THB', 'ZAR', 'AED', 'SAR', 'PLN', 'TRY',
 ];
+
+// A user record can hold a partial address (older accounts, or one saved field
+// at a time). Reading `user.shippingAddress` directly left the other inputs
+// with `undefined` values, which React treats as uncontrolled and then warns
+// about — and drops — the moment the buyer types.
+const EMPTY_SHIPPING_ADDRESS = { fullName: '', street1: '', street2: '', city: '', state: '', postalCode: '', country: 'US', phone: '' };
+const EMPTY_PAYOUT_METHOD = { type: '', paypalEmail: '', bankName: '', accountNumber: '', routingNumber: '', accountHolder: '' };
 
 const languages = [
   { code: 'en', name: 'English' }, { code: 'es', name: 'Español' }, { code: 'fr', name: 'Français' },
@@ -46,8 +53,8 @@ function Settings() {
         closetName: user.closetName || '', country: user.country || 'US',
         phone: user.phone || '', phoneCode: user.phoneCode || '+1',
         currency: user.currency || 'USD', language: user.language || 'en',
-        shippingAddress: user.shippingAddress || { fullName: '', street1: '', street2: '', city: '', state: '', postalCode: '', country: 'US', phone: '' },
-        payoutMethod: user.payoutMethod || { type: '', paypalEmail: '', bankName: '', accountNumber: '', routingNumber: '', accountHolder: '' },
+        shippingAddress: { ...EMPTY_SHIPPING_ADDRESS, ...(user.shippingAddress || {}) },
+        payoutMethod: { ...EMPTY_PAYOUT_METHOD, ...(user.payoutMethod || {}) },
       });
     }
   }, [user]);
@@ -95,15 +102,33 @@ function Settings() {
     }
   };
 
+  // A ref, not just state: two change events in one tick both read the render
+  // closure, and the buyer's second pick started a second upload racing the
+  // first. Also refuse anything the server will reject, before sending it.
+  const avatarUploadRef = useRef(false);
   const handleAvatarChange = async (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
+    // Allow re-picking the same file later: an input keeps its value, so an
+    // identical selection would otherwise never fire change again.
+    e.target.value = '';
     if (!file) return;
+    if (!String(file.type || '').startsWith('image/')) {
+      toast.error('Choose an image file for your avatar');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Avatar images must be 5 MB or smaller');
+      return;
+    }
+    if (avatarUploadRef.current) return;
+    avatarUploadRef.current = true;
     const fd = new FormData();
     fd.append('avatar', file);
     try {
       await updateAvatar(fd);
       toast.success('Avatar updated!');
     } catch (err) { toast.error('Failed to update avatar'); }
+    finally { avatarUploadRef.current = false; }
   };
 
   const handleSubmit = async (e) => {

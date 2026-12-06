@@ -171,8 +171,9 @@ router.get('/analytics/overview', auth, async (req, res) => {
     const listings = await Listing.find({ seller: req.user._id });
 
     const paidTxns = transactions.filter(t => !NON_REVENUE_STATUSES.includes(t.status));
+    // `??`, not `||`: a sale that nets exactly 0 is 0, not the gross amount.
     const totalRevenue = fromUsdCents(paidTxns.reduce(
-      (cents, t) => cents + toUsdCents(t.paymentBreakdown?.sellerEarnings || t.amount || 0, t.currency),
+      (cents, t) => cents + toUsdCents(t.paymentBreakdown?.sellerEarnings ?? t.amount ?? 0, t.currency),
       0
     ));
     const totalSales = paidTxns.length;
@@ -200,7 +201,7 @@ router.get('/analytics/overview', auth, async (req, res) => {
         // original amount and currency travel along for auditability.
         recentActivity: transactions.slice(0, 5).map((t) => {
           const originalCurrency = String(t.currency || 'USD').toUpperCase();
-          const originalSellerEarnings = t.paymentBreakdown?.sellerEarnings || t.amount || 0;
+          const originalSellerEarnings = t.paymentBreakdown?.sellerEarnings ?? t.amount ?? 0;
           return {
             buyer: t.buyer,
             sellerEarnings: fromUsdCents(toUsdCents(originalSellerEarnings, originalCurrency)),
@@ -263,7 +264,14 @@ router.get('/analytics/top-listings', auth, async (req, res) => {
       {
         $group: {
           _id: { listing: '$listing', currency: { $ifNull: ['$currency', 'USD'] } },
-          revenue: { $sum: '$paymentBreakdown.sellerEarnings' },
+          // Sales recorded before the breakdown existed carry their value on
+          // `amount`/`itemPrice`; summing only the nested field reported them
+          // as sales worth $0 in the ranking.
+          revenue: {
+            $sum: {
+              $ifNull: ['$paymentBreakdown.sellerEarnings', { $ifNull: ['$amount', '$itemPrice'] }],
+            },
+          },
           sales: { $sum: 1 },
         },
       },

@@ -84,6 +84,9 @@ router.get('/sizes', async (req, res) => {
   }
 });
 
+const MAX_SAVED_QUERY_LENGTH = 300;
+const MAX_SAVED_NAME_LENGTH = 100;
+
 // POST /api/search/save - Save a search for later
 router.post('/save', auth, async (req, res) => {
   try {
@@ -101,6 +104,14 @@ router.post('/save', auth, async (req, res) => {
     }
     if (name !== undefined && name !== null && typeof name !== 'string') {
       return res.status(400).json({ message: 'name must be a string' });
+    }
+    // The model stores free text with no length limit and a user may save 50 of
+    // them, so an unbounded query/name is a client error, not a stored row.
+    if (query.trim().length > MAX_SAVED_QUERY_LENGTH) {
+      return res.status(400).json({ message: `query must be at most ${MAX_SAVED_QUERY_LENGTH} characters` });
+    }
+    if (typeof name === 'string' && name.trim().length > MAX_SAVED_NAME_LENGTH) {
+      return res.status(400).json({ message: `name must be at most ${MAX_SAVED_NAME_LENGTH} characters` });
     }
     const safeFilters = filters || {};
     for (const field of ['category', 'brand', 'size', 'condition', 'color', 'location']) {

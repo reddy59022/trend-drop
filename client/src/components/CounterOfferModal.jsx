@@ -48,16 +48,10 @@ const CounterOfferModal = ({
     return { currency: cur, step, floor, previous, min: Math.max(Math.round((previous + step) * 1e6) / 1e6, floor) };
   };
 
-  // Calculate minimum allowed amount when offer changes
-  useEffect(() => {
-    if (offer) {
-      const { min: minAmount } = counterSettings(offer);
-      // If current value is below minimum, clear it
-      if (counterAmount && parseFloat(counterAmount) < minAmount) {
-        setCounterAmount('');
-      }
-    }
-  }, [offer, counterAmount]);
+  // NOTE: the typed amount is NOT re-validated on every keystroke. Doing that
+  // wiped the field as soon as the first digit was below the minimum (typing
+  // "150" started with "1" and cleared the input), so no counter could be
+  // entered. validateAmount() still rejects a too-low amount on submit.
 
   // Reset form when modal opens/closes
   useEffect(() => {

@@ -30,11 +30,22 @@ export const parseVideoUrl = (url) => {
   const trimmed = url.trim();
   if (!trimmed) return null;
 
+  // A provider name is only a provider when it is the HOST. Matching it
+  // anywhere in the string made https://notx.com/user/status/1 an X video and
+  // https://fakeinstagram.com/p/abc an Instagram reel, so every host match below
+  // is anchored at a scheme/host boundary.
+  let pathname = '';
+  try {
+    pathname = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`).pathname;
+  } catch (e) {
+    return null;
+  }
+
   // ---- YouTube ----
   // (www.)youtube.com/watch?v=ID | youtu.be/ID | shorts/ID | embed/ID
   let match;
   match = trimmed.match(
-    /(?:(?:www\.)?youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+    /(?:^|[/.])(?:(?:www\.)?youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
   );
   if (match) {
     const videoId = match[1];
@@ -52,7 +63,7 @@ export const parseVideoUrl = (url) => {
   // ---- Facebook ----
   // facebook.com/watch/?v=ID | facebook.com/USER/videos/ID | fb.watch/ID
   match = trimmed.match(
-    /(?:facebook\.com\/(?:watch\/?\?v=|[\w.-]+\/videos\/)|fb\.watch\/)([\w.-]+)/
+    /(?:^|[/.])(?:facebook\.com\/(?:watch\/?\?v=|[\w.-]+\/videos\/)|fb\.watch\/)([\w.-]+)/
   );
   if (match) {
     const videoId = match[1];
@@ -69,7 +80,7 @@ export const parseVideoUrl = (url) => {
   // ---- Instagram ----
   // instagram.com/reel/ID | instagram.com/p/ID | instagram.com/tv/ID
   // (Reels, feed videos and IGTV share the /reel|p|tv/<shortcode> shape.)
-  match = trimmed.match(/instagram\.com\/(reel|p|tv)\/([A-Za-z0-9_-]+)/);
+  match = trimmed.match(/(?:^|[/.])instagram\.com\/(reel|p|tv)\/([A-Za-z0-9_-]+)/);
   if (match) {
     const kind = match[1];
     const videoId = match[2];
@@ -84,7 +95,9 @@ export const parseVideoUrl = (url) => {
   }
 
   // ---- Direct video file ----
-  if (VIDEO_FILE_EXTENSIONS.test(trimmed)) {
+  // Only a real http(s) URL is a playable source: accepting any string that
+  // ends in .mp4 let ftp:// and javascript: URLs through as "direct" videos.
+  if (/^https?:\/\//i.test(trimmed) && VIDEO_FILE_EXTENSIONS.test(pathname || trimmed)) {
     return {
       platform: PLATFORMS.DIRECT,
       embedUrl: trimmed,
@@ -97,7 +110,7 @@ export const parseVideoUrl = (url) => {
   // ---- TikTok ----
   // tiktok.com/@user/video/ID or vm.tiktok.com/ID
   match = trimmed.match(
-    /(?:tiktok\.com\/@[\w.-]+\/video\/(\d+)|vm\.tiktok\.com\/([\w]+))/
+    /(?:^|[/.])(?:tiktok\.com\/@[\w.-]+\/video\/(\d+)|vm\.tiktok\.com\/([\w]+))/
   );
   if (match) {
     const videoId = match[1] || match[2];
@@ -112,7 +125,7 @@ export const parseVideoUrl = (url) => {
   }
 
   // ---- Vimeo ----
-  match = trimmed.match(/vimeo\.com\/(\d+)/);
+  match = trimmed.match(/(?:^|[/.])vimeo\.com\/(\d+)/);
   if (match) {
     const videoId = match[1];
     return {
@@ -126,7 +139,7 @@ export const parseVideoUrl = (url) => {
   }
 
   // ---- X (Twitter) ----
-  match = trimmed.match(/(?:twitter\.com|x\.com)\/\w+\/status\/(\d+)/);
+  match = trimmed.match(/(?:^|[/.])(?:twitter\.com|x\.com)\/\w+\/status\/(\d+)/);
   if (match) {
     const tweetId = match[1];
     return {

@@ -40,6 +40,11 @@ router.post('/', auth, async (req, res) => {
     if (expiresAt !== undefined && expiresAt !== null && Number.isNaN(new Date(expiresAt).getTime())) {
       return res.status(400).json({ message: 'expiresAt must be a valid date' });
     }
+    // A campaign that expires in the past is a dead code from the first second;
+    // the seller gets no signal and every buyer is refused.
+    if (expiresAt !== undefined && expiresAt !== null && new Date(expiresAt).getTime() <= Date.now()) {
+      return res.status(400).json({ message: 'expiresAt must be in the future' });
+    }
     if (applicableCategories !== undefined && applicableCategories !== null
         && (!Array.isArray(applicableCategories) || applicableCategories.some((c) => typeof c !== 'string'))) {
       return res.status(400).json({ message: 'applicableCategories must be an array of strings' });
@@ -305,6 +310,10 @@ router.post('/validate', auth, async (req, res) => {
     // items belong to the promo's seller, the code does not apply.
     let total = 0;
     let eligibleTotal = 0;
+    // A cart can repeat the same listing on several lines, but the item (and
+    // its price) exists once. Counting each repeat added its full price toward
+    // minPurchase, so sending one $100 item twice unlocked a $150-minimum code.
+    const countedListings = new Set();
     // Promo thresholds are authored in USD (the seller dashboard shows them as
     // "$X"), so every eligible line counts at its USD value rather than at face
     // value in whatever currency the listing happens to use.
@@ -316,6 +325,8 @@ router.post('/validate', auth, async (req, res) => {
         // findById. Skip such lines instead of crashing.
         if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
         if (!isValidObjectId(item.listingId)) continue;
+        if (countedListings.has(String(item.listingId))) continue;
+        countedListings.add(String(item.listingId));
         const listing = await Listing.findById(item.listingId);
         // Never trust client-supplied price or allow missing listings to count
         // toward a discount. Promo validation is a pricing decision and must
@@ -365,11 +376,13 @@ router.post('/validate', auth, async (req, res) => {
     let discountAmount;
     if (promo.discountType === 'percentage') {
       discountAmount = (eligibleUsd * promo.discountValue) / 100;
-      if (promo.maxDiscountAmount > 0 && discountAmount > promo.maxDiscountAmount) {
-        discountAmount = promo.maxDiscountAmount;
-      }
     } else {
       discountAmount = promo.discountValue;
+    }
+    // The cap is the seller's own ceiling on what a campaign can cost them and
+    // applies to fixed codes too: a "$50 off, max $20" code used to grant $50.
+    if (promo.maxDiscountAmount > 0 && discountAmount > promo.maxDiscountAmount) {
+      discountAmount = promo.maxDiscountAmount;
     }
 
     // CAP: a discount can never exceed what the buyer is paying, otherwise

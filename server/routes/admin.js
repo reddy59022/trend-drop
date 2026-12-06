@@ -455,6 +455,12 @@ router.post('/users/:id/unsuspend', async (req, res) => {
     // A deleted account is anonymized and must never be made active again;
     // doing so could also restore its old listings via suspensionPaused.
     if (!user || user.deletedAt) return res.status(404).json({ message: 'User not found' });
+    // Only a suspended account can be unsuspended. Applying this to an active
+    // moderator/legal-counsel account cleared its strikes and rewrote its role
+    // to 'user' — a silent demotion from a "restore" button.
+    if (user.role !== 'suspended') {
+      return res.status(409).json({ message: 'This account is not suspended' });
+    }
 
     user.stats.strikes = 0;
     // Restore the role the account had before suspension, never silently
@@ -606,11 +612,23 @@ router.post('/sellers/:id/review', async (req, res) => {
 router.get('/listings', async (req, res) => {
   try {
     const { status } = req.query;
+    // `?status[$ne]=x` arrives as an object; copying it into the filter is a
+    // NoSQL operator injection. A filter must be a plain string.
+    if (status !== undefined && typeof status !== 'string') {
+      return res.status(400).json({ message: 'Invalid status filter' });
+    }
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     const query = {};
     if (status === 'sold') query.sold = true;
-    if (status === 'active') query.sold = false;
+    if (status === 'active') {
+      // `sold:false` alone also matches drafts, paused and admin-deleted rows:
+      // every listing that never sold was reported as if it were on sale.
+      query.sold = { $ne: true };
+      query.status = 'active';
+    } else if (status) {
+      query.status = status;
+    }
 
     const listings = await Listing.find(query)
       .populate('seller', 'name email')
@@ -666,6 +684,9 @@ router.delete('/listings/:id', async (req, res) => {
 router.get('/reports', async (req, res) => {
   try {
     const { status } = req.query;
+    if (status !== undefined && typeof status !== 'string') {
+      return res.status(400).json({ message: 'Invalid status filter' });
+    }
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     const query = {};
@@ -722,6 +743,9 @@ router.put('/reports/:id/status', async (req, res) => {
 router.get('/transactions', async (req, res) => {
   try {
     const { status } = req.query;
+    if (status !== undefined && typeof status !== 'string') {
+      return res.status(400).json({ message: 'Invalid status filter' });
+    }
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     const query = {};
@@ -1007,6 +1031,14 @@ router.get('/settlements/audit', async (req, res) => {
 router.post('/settlements/reconcile', async (req, res) => {
   try {
     const { apply = false, confirm = false, limit } = req.body || {};
+    // "false" is a truthy string: together with confirm:true it passed the
+    // guard below AND was coerced to true, releasing held seller money. Only a
+    // real boolean may describe whether this call pays.
+    if (typeof apply !== 'boolean') {
+      return res.status(400).json({
+        message: 'apply must be a boolean. Run the audit first and review the findings.',
+      });
+    }
     if (apply && confirm !== true) {
       return res.status(400).json({
         message: 'Paying held settlements requires apply: true together with confirm: true. Run the audit first and review the findings.',

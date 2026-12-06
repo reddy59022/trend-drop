@@ -3,6 +3,10 @@ import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { getSocketBaseURL } from '../services/native';
 
+// A rejected token is permanent for this session: reconnecting re-sends the
+// same credentials the server just refused, forever.
+const AUTH_ERROR = /invalid token|unauthoriz|jwt|token (?:expired|invalid)|authentication/i;
+
 const SocketContext = createContext(null);
 
 export const SocketProvider = ({ children }) => {
@@ -30,6 +34,11 @@ export const SocketProvider = ({ children }) => {
     s.on('connect_error', (err) => {
       console.warn('Socket connection error:', err.message);
       setConnected(false);
+      if (AUTH_ERROR.test(String(err?.message || ''))) {
+        // Stop the reconnect loop; the auth layer signs the user in again with
+        // a fresh token, which rebuilds this effect.
+        s.disconnect();
+      }
     });
     setSocket(s);
     return () => {
