@@ -53,17 +53,6 @@ router.post('/', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
-    // Cap the document, but re-adding a listing already saved is always fine
-    // (it is a no-op, never growth).
-    const existing = await Wishlist.findOne({ user: req.user._id }).select('items.listing').lean();
-    const savedItems = existing?.items || [];
-    const alreadySaved = savedItems.some((item) => String(item.listing) === String(listingId));
-    if (!alreadySaved && savedItems.length >= MAX_WISHLIST_ITEMS) {
-      return res.status(400).json({
-        message: `Your wishlist is limited to ${MAX_WISHLIST_ITEMS} items`,
-      });
-    }
-
     // Ensure the row exists without a findOne-then-create race. Two concurrent
     // first adds used to both miss findOne and insert; the unique user index
     // rejected the loser with E11000, surfacing as a 500.
@@ -78,11 +67,27 @@ router.post('/', auth, async (req, res) => {
       // all this request needs.
       if (error.code !== 11000) throw error;
     }
-    // Idempotent append: only the first add of this listing is stored.
-    await Wishlist.updateOne(
-      { user: req.user._id, 'items.listing': { $ne: listingId } },
+    // Idempotent append: only the first add of this listing is stored, and the
+    // cap rides in the same atomic update (every entry lives in one array on
+    // one 16MB-limited document). Re-adding a saved listing is a no-op and
+    // never counts as growth, so it is never refused.
+    const appended = await Wishlist.updateOne(
+      {
+        user: req.user._id,
+        'items.listing': { $ne: listingId },
+        $expr: { $lt: [{ $size: { $ifNull: ['$items', []] } }, MAX_WISHLIST_ITEMS] },
+      },
       { $push: { items: { listing: listingId } } },
     );
+    if (appended.modifiedCount === 0) {
+      // Either the listing was already saved (fine) or the wishlist is full.
+      const alreadySaved = (await Wishlist.countDocuments({ user: req.user._id, 'items.listing': listingId })) > 0;
+      if (!alreadySaved) {
+        return res.status(400).json({
+          message: `Your wishlist is limited to ${MAX_WISHLIST_ITEMS} items`,
+        });
+      }
+    }
     res.json({ message: 'Added to wishlist' });
   } catch (error) {
     console.error(error);
