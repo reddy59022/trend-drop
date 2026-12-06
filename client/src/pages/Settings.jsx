@@ -214,10 +214,19 @@ function Settings() {
         {activeTab === 'profile' && (
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--td-space-md)' }}>
             <div className="avatar-upload" style={{ marginBottom: 12 }}>
-              <label className="avatar-label">
-                {/* sr-only, not display:none: a hidden input is not in the
-                    accessibility tree and cannot be reached by keyboard. */}
-                <input type="file" accept="image/*" aria-label="Upload profile photo" onChange={handleAvatarChange} className="sr-only" />
+              <label className="avatar-label" style={{ position: 'relative', display: 'inline-block' }}>
+                {/* An invisible file input stretched over the avatar, not
+                    display:none or sr-only: the first is unreachable by
+                    keyboard and absent from the accessibility tree, and the
+                    second leaves a 1x1 hit area that a phone cannot tap (the
+                    responsive matrix flags it as a small target). */}
+                <input
+                  type="file"
+                  accept="image/*"
+                  aria-label="Upload profile photo"
+                  onChange={handleAvatarChange}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', zIndex: 2 }}
+                />
                 <div style={{ position: 'relative' }}>
                   {user?.avatar ? (
                     <img
