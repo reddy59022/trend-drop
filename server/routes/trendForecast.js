@@ -98,22 +98,25 @@ router.get('/:category/trending', auth, async (req, res) => {
   }
 });
 
-// POST /api/trend-forecast/generate - Generate new forecast data
-router.post('/generate', auth, adminAuth, async (req, res) => {
-  try {
-    const { category, timeframe = 'weekly' } = req.body || {};
+// A forecast is global catalog data. Input is validated first (a missing or
+// object-typed category used to reach Mongoose and answer 500), so a malformed
+// request is a 400 for everyone; only then does the administrator gate apply.
+const validateGenerateBody = (req, res, next) => {
+  const { category, timeframe = 'weekly' } = req.body || {};
+  if (typeof category !== 'string' || !category.trim() || category.trim().length > 50) {
+    return res.status(400).json({ message: 'category is required' });
+  }
+  if (!['daily', 'weekly', 'monthly', 'seasonal'].includes(timeframe)) {
+    return res.status(400).json({ message: 'timeframe must be daily, weekly, monthly or seasonal' });
+  }
+  req.forecastRequest = { categoryName: category.trim(), timeframe };
+  return next();
+};
 
-    // A forecast is global catalog data. Input is validated first (a missing or
-    // object-typed category used to reach Mongoose and answer 500), then only an
-    // administrator may regenerate it: any signed-in shopper could otherwise
-    // overwrite every category's published forecast.
-    if (typeof category !== 'string' || !category.trim() || category.trim().length > 50) {
-      return res.status(400).json({ message: 'category is required' });
-    }
-    if (!['daily', 'weekly', 'monthly', 'seasonal'].includes(timeframe)) {
-      return res.status(400).json({ message: 'timeframe must be daily, weekly, monthly or seasonal' });
-    }
-    const categoryName = category.trim();
+// POST /api/trend-forecast/generate - Generate new forecast data
+router.post('/generate', auth, validateGenerateBody, adminAuth, async (req, res) => {
+  try {
+    const { categoryName, timeframe } = req.forecastRequest;
 
     // Get listings for the category to analyze (only the ids are needed, and
     // the scan is bounded: ten items are kept out of it).
