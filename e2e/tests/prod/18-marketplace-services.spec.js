@@ -110,7 +110,12 @@ test.describe('18 - Marketplace services (production)', () => {
     expect(r.status).toBe(200);
     var per = await api.req('get', '/api/trend-forecast/personalized', { token: alexToken });
     expect(per.status).toBe(200);
+    // Forecasts are global catalog data: a shopper is refused, an admin may
+    // regenerate them.
     var gen = await api.req('post', '/api/trend-forecast/generate', { token: alexToken, body: { category: 'Women' } });
-    expect(gen.status).toBe(200);
+    expect(gen.status).toBe(403);
+    var adminToken = await api.login('admin');
+    var adminGen = await api.req('post', '/api/trend-forecast/generate', { token: adminToken, body: { category: 'Women' } });
+    expect(adminGen.status).toBe(200);
   });
 });
