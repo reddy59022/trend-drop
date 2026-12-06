@@ -164,9 +164,14 @@ export const getPlatformInfo = () => ({ platform: platform(), isNative: isNative
  * WebViews AND all desktop/mobile browsers.
  */
 export const copyText = async (text) => {
+  // Copying an absent value used to write the literal string "undefined" (and
+  // an empty string) and report success.
+  if (text === undefined || text === null) return false;
+  const value = String(text);
+  if (!value) return false;
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(value);
       return true;
     }
   } catch (e) {
@@ -174,7 +179,7 @@ export const copyText = async (text) => {
   }
   try {
     const ta = document.createElement('textarea');
-    ta.value = text;
+    ta.value = value;
     ta.setAttribute('readonly', '');
     ta.style.position = 'fixed';
     ta.style.top = '0';
@@ -183,7 +188,7 @@ export const copyText = async (text) => {
     document.body.appendChild(ta);
     ta.focus();
     ta.select();
-    ta.setSelectionRange(0, text.length);
+    ta.setSelectionRange(0, value.length);
     const ok = document.execCommand('copy');
     document.body.removeChild(ta);
     return ok;

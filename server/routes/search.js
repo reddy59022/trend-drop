@@ -16,8 +16,12 @@ router.get('/brands', async (req, res) => {
     // then returned an empty list).
     const brands = await Listing.aggregate([
       {
+        // A listing without a brand must not compete for one of the 50 facet
+        // slots: its null group sorted into the top 50 and was then dropped by
+        // the response filter, so 50 real brands came back as 49.
         $match: withCountryMatch({
           available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+          brand: { $nin: [null, ''] },
         }, country),
       },
       { $group: { _id: '$brand', count: { $sum: 1 } } },
@@ -45,13 +49,19 @@ router.get('/colors', async (req, res) => {
     if (typeof category === 'string' && category.trim().length > 100) {
       return res.status(400).json({ message: 'category must be at most 100 characters' });
     }
+    // Trim before matching: supertest/form clients routinely pad a value, and
+    // ' Men ' must select the same facet values as 'Men'. The untrimmed value
+    // matched nothing (exact equality), so the facet silently came back empty.
+    const categoryFilter = typeof category === 'string' ? category.trim() : '';
     const match = withCountryMatch(
       {
         available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+        // See /brands: an attribute-less group must not consume a facet slot.
+        color: { $nin: [null, ''] },
       },
       await visibilityCountry(req),
     );
-    if (category) match.category = category;
+    if (categoryFilter) match.category = categoryFilter;
     
     const colors = await Listing.aggregate([
       { $match: match },
@@ -77,13 +87,16 @@ router.get('/sizes', async (req, res) => {
     if (typeof category === 'string' && category.trim().length > 100) {
       return res.status(400).json({ message: 'category must be at most 100 characters' });
     }
+    const categoryFilter = typeof category === 'string' ? category.trim() : '';
     const match = withCountryMatch(
       {
         available: true, sold: false, status: 'active', quantity: { $gt: 0 },
+        // See /brands: an attribute-less group must not consume a facet slot.
+        size: { $nin: [null, ''] },
       },
       await visibilityCountry(req),
     );
-    if (category) match.category = category;
+    if (categoryFilter) match.category = categoryFilter;
     
     const sizes = await Listing.aggregate([
       { $match: match },
@@ -101,6 +114,7 @@ router.get('/sizes', async (req, res) => {
 
 const MAX_SAVED_QUERY_LENGTH = 300;
 const MAX_SAVED_NAME_LENGTH = 100;
+const MAX_FILTER_VALUE_LENGTH = 100;
 
 // POST /api/search/save - Save a search for later
 router.post('/save', auth, async (req, res) => {
@@ -150,6 +164,25 @@ router.post('/save', auth, async (req, res) => {
       if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
         return res.status(400).json({ message: `filters.${field} must be a number` });
       }
+    }
+    // Filter values are stored and replayed on the results endpoint, so they
+    // share the query's bounds: an unbounded string would be persisted and
+    // then used to build a regex, and a range that can never match is a client
+    // error rather than a saved row.
+    for (const field of ['category', 'brand', 'size', 'condition', 'color', 'location']) {
+      const value = safeFilters[field];
+      if (typeof value === 'string' && value.trim().length > MAX_FILTER_VALUE_LENGTH) {
+        return res.status(400).json({ message: `filters.${field} must be at most ${MAX_FILTER_VALUE_LENGTH} characters` });
+      }
+    }
+    for (const field of ['minPrice', 'maxPrice']) {
+      if (typeof safeFilters[field] === 'number' && safeFilters[field] < 0) {
+        return res.status(400).json({ message: `filters.${field} must not be negative` });
+      }
+    }
+    if (typeof safeFilters.minPrice === 'number' && typeof safeFilters.maxPrice === 'number'
+      && safeFilters.minPrice > safeFilters.maxPrice) {
+      return res.status(400).json({ message: 'filters.minPrice must not exceed filters.maxPrice' });
     }
 
     // This older alias writes to the same table as POST /api/saved-searches,

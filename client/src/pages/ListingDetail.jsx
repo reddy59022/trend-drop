@@ -231,8 +231,13 @@ const ListingDetail = () => {
     };
   }, [socket, id]);
 
+  const likePendingRef = useRef(false);
   const handleLike = async () => {
     if (!user) return toast.error('Please login');
+    // Two taps used to POST twice; the like endpoint toggles, so the second
+    // request silently undid the first.
+    if (likePendingRef.current) return;
+    likePendingRef.current = true;
     try {
       // The like endpoint also maintains the wishlist entry and returns the
       // authoritative state, so do not write the wishlist separately here.
@@ -244,6 +249,8 @@ const ListingDetail = () => {
     } catch (error) {
       console.error('Like error:', error);
       toast.error('Failed to update wishlist');
+    } finally {
+      likePendingRef.current = false;
     }
   };
 
@@ -285,7 +292,14 @@ const ListingDetail = () => {
 
   const handleAddToBag = async () => {
     if (!user) return toast.error('Please login');
-    if (!listing.quantity || listing.quantity <= 0) {
+    // A legacy listing may have no `quantity` field at all: it is one item for
+    // sale, not a sold-out one (the listing card already treats it that way).
+    const declaredQuantity = Number(listing.quantity);
+    const hasDeclaredQuantity = listing.quantity !== undefined
+      && listing.quantity !== null
+      && listing.quantity !== ''
+      && Number.isFinite(declaredQuantity);
+    if (hasDeclaredQuantity && declaredQuantity <= 0) {
       toast.error('Item is out of stock');
       return;
     }
@@ -302,7 +316,15 @@ const ListingDetail = () => {
     try {
       const res = await api.get(`/listings/${id}`);
       const currentListing = res.data.listing;
-      if (!currentListing.available || currentListing.sold || currentListing.quantity <= 0) {
+      const currentQuantity = Number(currentListing?.quantity);
+      const currentHasQuantity = currentListing?.quantity !== undefined
+        && currentListing?.quantity !== null
+        && currentListing?.quantity !== ''
+        && Number.isFinite(currentQuantity);
+      // `available` is a boolean flag on new listings and absent on legacy
+      // ones; only an explicit false (or a declared zero stock) means gone.
+      if (!currentListing || currentListing.available === false || currentListing.sold
+        || (currentHasQuantity && currentQuantity <= 0)) {
         toast.error('This item is no longer available');
         return;
       }
@@ -326,7 +348,7 @@ const ListingDetail = () => {
         currency: listing.currency || 'USD',
         quantity: 1,
         thumbnail: listing.images?.[0] || '',
-        available: currentListing.quantity,
+        available: currentHasQuantity ? currentQuantity : 1,
         ...(negotiatedFlag != null ? { negotiatedPrice: negotiatedFlag } : {}),
         ...(latestOffer ? { offerId: latestOffer._id } : {}),
         sellerCountry: listing.shipsFrom || currentListing.shipsFrom || 'US',
@@ -416,8 +438,10 @@ const ListingDetail = () => {
 
   if (!listing) return null;
 
-  const discount = listing.originalPrice
-    ? Math.round((1 - listing.price / listing.originalPrice) * 100)
+  // A re-priced item can be listed above its old "original" price; a negative
+  // percentage rendered as "--25%" on the badge.
+  const discount = listing.originalPrice > 0 && listing.price > 0
+    ? Math.max(0, Math.round((1 - listing.price / listing.originalPrice) * 100))
     : 0;
   const displayPrice = getOfferPrice();
   const quotedShipping = summaryShipping && Number.isFinite(Number(summaryShipping.cost))
@@ -496,7 +520,9 @@ const ListingDetail = () => {
                   {listing.originalPrice && (
                     <>
                       <span className="original-price">{formatPrice(listing.originalPrice, listing.currency || 'USD')}</span>
-                      <span className="discount-badge" style={{ position: 'relative', top: 0, left: 0 }}>-{discount}%</span>
+                      {discount > 0 && (
+                        <span className="discount-badge" style={{ position: 'relative', top: 0, left: 0 }}>-{discount}%</span>
+                      )}
                     </>
                   )}
                 </>
@@ -895,7 +921,12 @@ const ListingDetail = () => {
         <div className="section">
           <div className="section-header">
             <h2 className="section-title">Similar Items</h2>
-            <Link to={`/search?category=${listing.category}`} className="btn btn-ghost btn-sm">View All →</Link>
+            <Link
+              to={listing.category ? `/search?category=${encodeURIComponent(listing.category)}` : '/search'}
+              className="btn btn-ghost btn-sm"
+            >
+              View All →
+            </Link>
           </div>
           <div className="listings-grid">
             {similar.map((item) => (

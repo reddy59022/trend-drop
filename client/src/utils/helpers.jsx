@@ -295,11 +295,12 @@ export const convertFromUSDTo = (usdAmount, targetCurrency) => convertPrice(usdA
 
 // Convert any amount from one currency to another (shared engine).
 export const convertBetweenCurrencies = (amount, fromCurrency, toCurrency) => {
-  if (!fromCurrency || !toCurrency || fromCurrency === toCurrency) return amount;
-  const fromCurr = currencies[fromCurrency];
-  const toCurr = currencies[toCurrency];
-  if (!fromCurr || !toCurr) return amount;
-  return convertAmount(amount, fromCurrency, toCurrency);
+  // Normalise first: 'usd'/' eur ' are the same currencies as 'USD'/'EUR', and
+  // a raw lookup treated them as unknown and returned the amount unconverted.
+  const from = normalizeCurrencyCode(fromCurrency);
+  const to = normalizeCurrencyCode(toCurrency);
+  if (!from || !to || from === to) return amount;
+  return convertAmount(amount, from, to);
 };
 
 // Country code to currency mapping (mirrors server config/currencies.js
@@ -406,13 +407,13 @@ export const getStatusLabel = (status) => statusLabels[status] || status;
 // Condition badge color
 // Semantic tone for the condition chip. The chip renders with the theme's
 // --td-tone-* values, so an inline pastel cannot vanish on a dark card.
-export const getConditionTone = (condition) => {
-  const tones = {
-    'New with tags': 'success', 'New without tags': 'success',
-    'Good': 'info', 'Fair': 'warning', 'Poor': 'danger',
-  };
-  return tones[condition] || 'neutral';
-};
+// Null prototype: a condition named 'constructor'/'toString' answered with an
+// inherited function and the chip rendered "td-tone-function …".
+const conditionTones = Object.assign(Object.create(null), {
+  'New with tags': 'success', 'New without tags': 'success',
+  'Good': 'info', 'Fair': 'warning', 'Poor': 'danger',
+});
+export const getConditionTone = (condition) => conditionTones[condition] || 'neutral';
 
 const conditionColors = Object.assign(Object.create(null), {
   'New with tags': '#10b981', 'New without tags': '#34d399',
@@ -422,8 +423,15 @@ export const getConditionColor = (condition) => conditionColors[condition] || '#
 
 // Discount percentage
 export const getDiscount = (price, originalPrice) => {
-  if (!originalPrice || originalPrice <= price) return 0;
-  return Math.round(((originalPrice - price) / originalPrice) * 100);
+  const current = Number(price);
+  const original = Number(originalPrice);
+  // Unparseable or non-positive input used to produce NaN (rendered as
+  // "NaN% off"), and string operands compared lexicographically so '100' <= '50'
+  // was true and a real 50% discount showed as none.
+  if (!Number.isFinite(current) || !Number.isFinite(original) || original <= 0) return 0;
+  if (current >= original) return 0;
+  const percent = Math.round(((original - current) / original) * 100);
+  return Math.min(100, Math.max(0, percent));
 };
 
 // Truncate text. Accepts any value: a numeric id or price passed through here
@@ -527,4 +535,8 @@ export const normalizeComment = (comment) => {
 };
 
 // Get country by code
-export const getCountryByCode = (code) => countries.find(c => c.code === code) || countries[0];
+export const getCountryByCode = (code) => {
+  const key = String(code || '').trim().toUpperCase();
+  // The lookup used to be case-sensitive, so 'gb' fell through to the US.
+  return countries.find(c => c.code === key) || countries[0];
+};

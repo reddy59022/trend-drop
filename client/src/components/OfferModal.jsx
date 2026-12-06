@@ -48,11 +48,14 @@ const OfferModal = ({ listing, isOpen, onClose, onOfferSubmitted, existingOffer 
   const fetchBuyerOffer = async () => {
     try {
       const res = await api.get(`/offers/listing/${listing._id}/buyer`);
-      if (res.data) {
-        setOffer(res.data);
-      }
+      // Always replace the stored offer, including with null: this dialog stays
+      // mounted while the buyer moves between listings, and keeping the previous
+      // listing's negotiation here showed its Accept/Counter actions (which
+      // PATCH that old offer) under the new listing.
+      setOffer(res.data || null);
     } catch (err) {
-      // No offer exists yet
+      // No offer exists yet — clear any offer from the previous listing.
+      setOffer(null);
     }
   };
 

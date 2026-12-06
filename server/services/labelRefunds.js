@@ -90,27 +90,41 @@ const retryQueuedLabelRefunds = async (limit = 50) => {
 
   const summary = { checked: tasks.length, recovered: 0, failed: 0, rejected: 0 };
   for (const task of tasks) {
-    task.attempts += 1;
-    task.lastAttemptAt = new Date();
+    // Each row is advanced with an ATOMIC update. The old task.save() threw
+    // VersionError for one stale document and aborted the whole drain, so
+    // every later queued refund waited (or never ran).
+    const attempts = (Number(task.attempts) || 0) + 1;
+    const changes = { attempts, lastAttemptAt: new Date() };
+    let status = task.status;
     try {
       const result = await refundShippingLabel(task.shipmentId);
       if (result?.refunded !== false) {
-        task.status = 'refunded';
-        task.refundedAt = new Date();
-        task.lastError = '';
+        status = 'refunded';
+        changes.status = 'refunded';
+        changes.refundedAt = new Date();
+        changes.lastError = '';
         summary.recovered += 1;
       } else {
-        task.status = 'rejected';
-        task.lastError = String(result?.status || 'refund rejected');
+        status = 'rejected';
+        changes.status = 'rejected';
+        changes.lastError = String(result?.status || 'refund rejected');
         summary.rejected += 1;
       }
     } catch (error) {
+      status = 'pending';
       summary.failed += 1;
-      task.lastError = errorText(error);
-      const backoffHours = Math.min(24, 2 ** Math.min(task.attempts, 4));
-      task.nextAttemptAt = new Date(Date.now() + backoffHours * 60 * 60 * 1000);
+      changes.lastError = errorText(error);
+      const backoffHours = Math.min(24, 2 ** Math.min(attempts, 4));
+      changes.nextAttemptAt = new Date(Date.now() + backoffHours * 60 * 60 * 1000);
     }
-    await task.save();
+
+    try {
+      await LabelRefund.updateOne({ _id: task._id }, { $set: changes });
+    } catch (updateError) {
+      // One unwritable row must not stop the rest of the queue.
+      console.error('Label refund queue update failed:', updateError.message);
+      continue;
+    }
 
     if (task.transaction) {
       // Keep the ledger row's operator-visible flags in sync when the label
@@ -120,11 +134,11 @@ const retryQueuedLabelRefunds = async (limit = 50) => {
           { _id: task.transaction },
           {
             $set: {
-              'shipping.labelRefunded': task.status === 'refunded',
-              'shipping.labelRefundPending': task.status === 'pending',
-              'shipping.labelRefundStatus': task.status === 'rejected'
-                ? `rejected:${task.lastError}`
-                : task.status,
+              'shipping.labelRefunded': status === 'refunded',
+              'shipping.labelRefundPending': status === 'pending',
+              'shipping.labelRefundStatus': status === 'rejected'
+                ? `rejected:${changes.lastError}`
+                : status,
             },
           },
         );

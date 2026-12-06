@@ -14,6 +14,11 @@ router.get('/trending', async (req, res) => {
     // endpoint grow without bound as the comment collection grew.
     const trending = await Comment.aggregate([
       { $match: { hashtags: { $exists: true, $ne: [] } } },
+      // Comments outlive their listing: without the join, tags that only exist
+      // on a draft/deleted item kept naming (and ranking) hidden content.
+      { $lookup: { from: 'listings', localField: 'listingId', foreignField: '_id', as: 'listing' } },
+      { $unwind: '$listing' },
+      { $match: { 'listing.status': { $nin: ['draft', 'deleted'] } } },
       { $unwind: '$hashtags' },
       { $group: { _id: '$hashtags', count: { $sum: 1 } } },
       { $sort: { count: -1, _id: 1 } },
@@ -130,6 +135,7 @@ router.post('/:listingId', auth, async (req, res) => {
     }
     
     // If it's a reply, validate parentId
+    let parentComment = null;
     if (parentId) {
       if (!isValidObjectId(parentId)) {
         return res.status(400).json({ message: 'Invalid parentId' });
@@ -147,6 +153,7 @@ router.post('/:listingId', auth, async (req, res) => {
       if (parent.parentId) {
         return res.status(400).json({ message: 'Replies can only be one level deep' });
       }
+      parentComment = parent;
     }
     
     const comment = await Comment.create({
@@ -166,24 +173,35 @@ router.post('/:listingId', auth, async (req, res) => {
     const populated = await Comment.findById(comment._id)
       .populate('userId', 'name avatar');
     
-    // Notify the seller (skipped when the seller comments on their own listing)
-    if (listing.seller.toString() !== req.user._id.toString()) {
+    // Notify the people who care about this comment. A reply used to notify
+    // only the seller, so the person it answered was never told.
+    const notifyCommentAuthor = async (userId, message) => {
       const notification = {
         type: 'comment',
         from: req.user._id,
         listing: listing._id,
-        message: `${req.user.name} commented on "${listing.title}"`,
+        message,
       };
       try {
-        const seller = await User.findById(listing.seller);
-        if (seller) {
-          seller.notifications.unshift(notification);
-          await seller.save();
+        const recipient = await User.findById(userId);
+        if (recipient) {
+          recipient.notifications.unshift(notification);
+          await recipient.save();
         }
-        sendNotificationToUser(listing.seller.toString(), notification);
+        sendNotificationToUser(userId.toString(), notification);
       } catch (notifyError) {
         console.error('Comment notification error:', notifyError);
       }
+    };
+    const listingSellerId = listing.seller.toString();
+    const actorId = req.user._id.toString();
+    if (listingSellerId !== actorId) {
+      await notifyCommentAuthor(listing.seller, `${req.user.name} commented on "${listing.title}"`);
+    }
+    if (parentComment
+      && parentComment.userId.toString() !== actorId
+      && parentComment.userId.toString() !== listingSellerId) {
+      await notifyCommentAuthor(parentComment.userId, `${req.user.name} replied to your comment`);
     }
     
     // Realtime: everyone viewing this listing sees the new comment immediately

@@ -105,9 +105,11 @@ const CounterOfferModal = ({
         endpoint = `/offers/${offer._id}/buyer-counter`;
         payload = { counterAmount: counterVal, message: counterMessage.trim() };
       } else {
-        // Seller countering buyer's offer/counter
+        // Seller countering buyer's offer/counter. The message field is shown
+        // to the seller too, so it must travel with the counter instead of
+        // being silently dropped.
         endpoint = `/offers/${offer._id}/counter`;
-        payload = { counterAmount: counterVal };
+        payload = { counterAmount: counterVal, message: counterMessage.trim() };
       }
 
       const res = await api.patch(endpoint, payload);

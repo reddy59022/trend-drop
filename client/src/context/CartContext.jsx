@@ -33,6 +33,14 @@ const stockCap = (value) => (
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : Infinity
 );
 
+// A line quantity is always a positive whole number. Legacy carts (and JSON
+// round-trips through old clients) can hold strings, which made `i.quantity +
+// added` concatenate ("2" + 1 = "21") and `0 + "3"` a string item count.
+const lineQuantity = (value) => {
+  const quantity = Math.floor(Number(value));
+  return Number.isFinite(quantity) && quantity > 0 ? quantity : 1;
+};
+
 const listingStock = (listing) => {
   if (listing.sold || listing.available === false) return 0;
   const quantity = Number(listing.quantity);
@@ -197,7 +205,7 @@ export const CartProvider = ({ children }) => {
     const next = existing
       ? prev.map((i) =>
           i.listingId === item.listingId
-            ? { ...i, quantity: Math.min(stockCap(i.available), i.quantity + qtyToAdd) }
+            ? { ...i, quantity: Math.min(stockCap(i.available), lineQuantity(i.quantity) + qtyToAdd) }
             : i
         )
       : [...prev, { ...item, quantity: Math.min(qtyToAdd, stockCap(item.available)) }];
@@ -285,7 +293,7 @@ export const CartProvider = ({ children }) => {
   // currencies), so each line is converted BEFORE summing.
   const preferredCurrency = usePreferredCurrency();
   const rawTotal = cart.reduce(
-    (sum, i) => sum + convertAmount((i.price || 0) * (i.quantity || 1), i.currency || 'USD', preferredCurrency),
+    (sum, i) => sum + convertAmount((i.price || 0) * lineQuantity(i.quantity), i.currency || 'USD', preferredCurrency),
     0
   );
   // Each line is already rounded to the display currency; summing the rounded
@@ -295,7 +303,7 @@ export const CartProvider = ({ children }) => {
   const totalDecimals = currencies[preferredCurrency]?.decimals ?? 2;
   const totalFactor = Math.pow(10, totalDecimals);
   const totalAmount = Math.round(rawTotal * totalFactor) / totalFactor;
-  const itemCount = cart.reduce((sum, i) => sum + (i.quantity || 1), 0);
+  const itemCount = cart.reduce((sum, i) => sum + lineQuantity(i.quantity), 0);
 
   return (
     <CartContext.Provider

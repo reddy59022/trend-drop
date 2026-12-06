@@ -12,6 +12,16 @@ const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(v
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const badRequest = (res, message) => res.status(400).json({ message });
 
+// An item whose listing was deleted or unpublished has no live page and its
+// photos must stop appearing in a public showroom.
+const VISIBLE_ITEM_MATCH = { status: { $nin: ['draft', 'deleted'] } };
+const withVisibleItems = (showroom) => {
+  const obj = showroom && typeof showroom.toObject === 'function' ? showroom.toObject() : showroom;
+  if (!obj) return obj;
+  obj.items = (obj.items || []).filter((item) => item && item.listing);
+  return obj;
+};
+
 // Shared guard for create and update: a field that is present must be usable.
 const validateShowroomFields = (body) => {
   if (body.name !== undefined && !isText(body.name, 100)) {
@@ -73,7 +83,7 @@ router.get('/', async (req, res) => {
     
     const showrooms = await ARShowroom.find(query)
       .populate('seller', 'name avatar')
-      .populate('items.listing', 'title images price')
+      .populate({ path: 'items.listing', select: 'title images price', match: VISIBLE_ITEM_MATCH })
       .sort({ viewCount: -1 })
       .skip((page - 1) * limit)
       .limit(limit);
@@ -81,7 +91,7 @@ router.get('/', async (req, res) => {
     const total = await ARShowroom.countDocuments(query);
     
     res.json({
-      showrooms,
+      showrooms: showrooms.map(withVisibleItems),
       pagination: {
         total,
         totalPages: Math.ceil(total / limit),
@@ -103,10 +113,10 @@ router.get('/seller/:sellerId', optionalAuth, async (req, res) => {
       seller: req.params.sellerId,
       ...(isOwner ? {} : { isPublic: true }),
     })
-      .populate('items.listing', 'title images price')
+      .populate({ path: 'items.listing', select: 'title images price', match: VISIBLE_ITEM_MATCH })
       .sort({ createdAt: -1 });
     
-    res.json(showrooms);
+    res.json(showrooms.map(withVisibleItems));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch seller showrooms' });
   }
@@ -115,23 +125,30 @@ router.get('/seller/:sellerId', optionalAuth, async (req, res) => {
 // GET /api/ar-showrooms/:id - Get single showroom details
 router.get('/:id', optionalAuth, async (req, res) => {
   try {
-    const showroom = await ARShowroom.findById(req.params.id)
-      .populate('seller', 'name avatar')
-      .populate('items.listing', 'title images price category');
+    const showroom = await ARShowroom.findById(req.params.id);
     
     if (!showroom) {
       return res.status(404).json({ message: 'Showroom not found' });
     }
-    const isOwner = req.user && String(showroom.seller?._id || showroom.seller) === String(req.user._id);
+    const isOwner = req.user && String(showroom.seller) === String(req.user._id);
     if (showroom.isPublic === false && !isOwner) {
       return res.status(404).json({ message: 'Showroom not found' });
     }
     
-    // Increment view count
-    showroom.viewCount += 1;
-    await showroom.save();
+    // Atomic counter: read-increment-save lost views under parallel opens
+    // (and the public ranking is derived from this number).
+    const updated = await ARShowroom.findOneAndUpdate(
+      { _id: showroom._id },
+      { $inc: { viewCount: 1 } },
+      { new: true },
+    )
+      .populate('seller', 'name avatar')
+      .populate({ path: 'items.listing', select: 'title images price category', match: VISIBLE_ITEM_MATCH });
+    if (!updated) {
+      return res.status(404).json({ message: 'Showroom not found' });
+    }
     
-    res.json(showroom);
+    res.json(withVisibleItems(updated));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch showroom' });
   }
@@ -236,6 +253,11 @@ router.put('/:id', auth, async (req, res) => {
   try {
     const { id } = req.params;
     const updates = req.body;
+    // An array (or any non-object) has no fields to update, so the old route
+    // answered 200 while changing nothing — a silent lost write.
+    if (updates === null || typeof updates !== 'object' || Array.isArray(updates)) {
+      return badRequest(res, 'Invalid request body');
+    }
     const invalid = validateShowroomFields(updates);
     if (invalid) return badRequest(res, invalid);
     

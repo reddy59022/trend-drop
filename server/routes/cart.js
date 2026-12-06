@@ -439,6 +439,11 @@ router.post('/checkout', auth, async (req, res) => {
   try {
     const { paymentIntentId } = req.body;
     const shippingAddress = req.body.shippingAddress || req.user.shippingAddress || {};
+    // A truthy non-object (a string was spread character-by-character into
+    // the label address) used to reach the carrier and the order document.
+    if (shippingAddress === null || typeof shippingAddress !== 'object' || Array.isArray(shippingAddress)) {
+      return res.status(400).json({ message: 'A valid shipping address is required' });
+    }
 
     // ACCOUNT CREDIT: this legacy route silently ignored creditAmount, so a
     // client that sent it got the FULL total authorized/captured on the card
@@ -1252,18 +1257,21 @@ router.get('/recovery/settings', (req, res) => {
 // POST /api/cart/expired - Mark cart as expired (for cron jobs)
 router.post('/expired', auth, async (req, res) => {
   try {
-    const cart = await Cart.findOne({ user: req.user._id, status: 'active' });
+    // ATOMIC TRANSITION: a read-modify-save threw VersionError (500) whenever
+    // the buyer touched the cart at the same moment the cron expired it.
+    const cart = await Cart.findOneAndUpdate(
+      { user: req.user._id, status: 'active', expiresAt: { $lt: new Date() } },
+      { $set: { status: 'expired' } },
+      { new: true },
+    );
+    if (cart) return res.json({ cart });
 
-    if (!cart) {
+    const active = await Cart.findOne({ user: req.user._id, status: 'active' });
+    if (!active) {
       return res.status(404).json({ message: 'No active cart found' });
     }
-
-    if (cart.expiresAt < new Date()) {
-      cart.status = 'expired';
-      await cart.save();
-    }
-
-    res.json({ cart });
+    // Not due yet: answer the unchanged cart exactly like before.
+    res.json({ cart: active });
   } catch (error) {
     console.error('Expire cart error:', error);
     res.status(500).json({ message: 'Failed to expire cart' });
@@ -1273,31 +1281,41 @@ router.post('/expired', auth, async (req, res) => {
 // POST /api/cart/abandon - Mark cart as abandoned (for reminder system)
 router.post('/abandon', auth, async (req, res) => {
   try {
-    const cart = await Cart.findOne({ user: req.user._id, status: 'active' });
+    // Only carts older than the reminder threshold are abandoned. The check
+    // and the transition are ONE atomic update: the old read-modify-save threw
+    // VersionError (500) when the buyer edited the bag concurrently.
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const cart = await Cart.findOneAndUpdate(
+      { user: req.user._id, status: 'active', createdAt: { $lte: cutoff } },
+      { $set: { status: 'abandoned', reminderSent: true, reminderSentAt: new Date() } },
+      { new: true },
+    );
 
     if (!cart) {
-      return res.status(404).json({ message: 'No active cart found' });
-    }
-
-    // Only mark as abandoned if older than reminder threshold
-    const hoursSinceCreation = (Date.now() - cart.createdAt) / (1000 * 60 * 60);
-
-    if (hoursSinceCreation >= 24) {
-      cart.status = 'abandoned';
-      cart.reminderSent = true;
-      cart.reminderSentAt = new Date();
-      await cart.save();
-
-      // Notify user via in-app notification
-      const user = await User.findById(req.user._id);
-      if (user) {
-        user.notifications.unshift({
-          type: 'shipping',
-          message: 'Your cart is waiting! Complete your purchase before items sell out.',
-        });
-        await user.save();
+      const active = await Cart.findOne({ user: req.user._id, status: 'active' });
+      if (!active) {
+        return res.status(404).json({ message: 'No active cart found' });
       }
+      // Too new to abandon: answer the unchanged cart exactly like before.
+      return res.json({ cart: active });
     }
+
+    // Notify user via in-app notification. Atomic prepend: unshift+save()
+    // failed on a version bump and could clobber a concurrent notification.
+    await User.updateOne(
+      { _id: req.user._id },
+      {
+        $push: {
+          notifications: {
+            $each: [{
+              type: 'shipping',
+              message: 'Your cart is waiting! Complete your purchase before items sell out.',
+            }],
+            $position: 0,
+          },
+        },
+      },
+    );
 
     res.json({ cart });
   } catch (error) {

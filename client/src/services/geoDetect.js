@@ -126,14 +126,18 @@ export const decideAutoDetect = (saved = {}) => {
 
 // Merge a detection result into the current state honoring the decision.
 export const applyDetectedGeo = (current, detected, decision) => {
+  // `current` can be null on a first load; reading current.country threw, and
+  // the catch block repeated the same read so the error escaped the helper.
+  const base = current && typeof current === 'object' ? current : {};
+  const fallback = { country: base.country || null, currency: base.currency || DEFAULT_CURRENCY };
   try {
-    const next = { country: current.country || null, currency: current.currency || DEFAULT_CURRENCY };
+    const next = { ...fallback };
     if (!detected) return next;
     if (decision && decision.detectCountry && detected.country) next.country = detected.country;
     if (!decision || decision.detectCurrency) next.currency = detected.currency || next.currency;
     return next;
   } catch (e) {
-    return { country: current.country || null, currency: current.currency || DEFAULT_CURRENCY };
+    return fallback;
   }
 };
 

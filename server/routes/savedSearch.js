@@ -10,6 +10,10 @@ const { currencies, countryCurrencyMap } = require('../config/currencies');
 const { paginate } = require('../utils/pagination');
 
 const NOTIFY_FREQUENCIES = ['instant', 'daily', 'weekly', 'never'];
+// Both values are stored and replayed on every results request (the brand
+// becomes a regex), so they share the bounds of the /api/search/save alias.
+const MAX_QUERY_LENGTH = 300;
+const MAX_FILTER_VALUE_LENGTH = 100;
 
 /**
  * Shared hostile-input guard for create AND update. Both endpoints write
@@ -28,6 +32,9 @@ const validateSavedSearchInput = ({ name, query, filters, notifyFrequency, email
   if (query !== undefined && query !== null && typeof query !== 'string') {
     return 'query must be a string';
   }
+  if (query && query.length > MAX_QUERY_LENGTH) {
+    return `query must be at most ${MAX_QUERY_LENGTH} characters`;
+  }
   if (filters !== undefined && filters !== null && (typeof filters !== 'object' || Array.isArray(filters))) {
     return 'filters must be an object';
   }
@@ -36,6 +43,9 @@ const validateSavedSearchInput = ({ name, query, filters, notifyFrequency, email
       const value = filters[field];
       if (value !== undefined && value !== null && typeof value !== 'string') {
         return `filters.${field} must be a string`;
+      }
+      if (typeof value === 'string' && value.trim().length > MAX_FILTER_VALUE_LENGTH) {
+        return `filters.${field} must be at most ${MAX_FILTER_VALUE_LENGTH} characters`;
       }
     }
     for (const field of ['minPrice', 'maxPrice']) {
@@ -177,9 +187,16 @@ router.get('/:id/results', auth, async (req, res) => {
       lean: true,
     });
 
-    // Update last checked
-    savedSearch.lastChecked = new Date();
-    await savedSearch.save();
+    // Stamp lastChecked without making the read depend on a write. The old
+    // `savedSearch.save()` threw a VersionError under concurrent reads (and
+    // any other write error), turning a GET into a 500 and losing the results.
+    const checkedAt = new Date();
+    try {
+      await SavedSearch.updateOne({ _id: savedSearch._id }, { $set: { lastChecked: checkedAt } });
+    } catch (saveError) {
+      console.error('Update saved search lastChecked error:', saveError.message);
+    }
+    savedSearch.lastChecked = checkedAt;
 
     res.json({ listings: result.docs, ...result.pagination, savedSearch });
   } catch (error) {

@@ -27,6 +27,9 @@ const Search = () => {
     brand: searchParams.get('brand') || '',
     size: searchParams.get('size') || '',
     condition: searchParams.get('condition') || '',
+    // Colour was settable only through the sidebar, so a shared
+    // /search?color=Red link silently showed every colour.
+    color: searchParams.get('color') || '',
     minPrice: searchParams.get('minPrice') || '',
     maxPrice: searchParams.get('maxPrice') || '',
     sort: searchParams.get('sort') || 'newest',
@@ -103,8 +106,24 @@ const Search = () => {
       params.set('limit', 20);
       const res = await api.get(`/listings?${params.toString()}`);
       if (seq !== fetchSeqRef.current) return; // superseded by a newer request
-      setListings(res.data.listings || res.data.docs || []);
-      setPagination(res.data.pagination || { total: res.data.total, totalPages: res.data.totalPages, currentPage: Number(page) });
+      // A malformed body (listings as an object) used to reach `.map` and
+      // crash the grid; treat it as no results.
+      const nextListings = Array.isArray(res.data.listings)
+        ? res.data.listings
+        : (Array.isArray(res.data.docs) ? res.data.docs : []);
+      const nextPagination = res.data.pagination
+        || { total: res.data.total, totalPages: res.data.totalPages, currentPage: Number(page) };
+      // Results can shrink while the shopper sits on a late page (or a stale
+      // bookmark points past the end). The empty page used to render "No items
+      // found" with no pager, stranding them; load the last real page instead.
+      const lastPage = Number(nextPagination?.totalPages);
+      if (nextListings.length === 0 && Number.isFinite(lastPage) && lastPage >= 1 && Number(page) > lastPage) {
+        setPagination(nextPagination);
+        syncUrl(lastPage, filters, true);
+        return;
+      }
+      setListings(nextListings);
+      setPagination(nextPagination);
     } catch (error) {
       if (seq === fetchSeqRef.current) {
         console.error(error);

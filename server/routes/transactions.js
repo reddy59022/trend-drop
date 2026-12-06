@@ -145,9 +145,16 @@ router.post('/batch', auth, async (req, res) => {
         return res.status(400).json({ message: 'quantity must be a positive integer' });
       }
       const listing = await Listing.findById(item.listingId);
-      if (!listing) throw new Error(`Listing ${item.listingId} not found`);
+      // Client mistakes are 4xx, not a 500 that echoes the internal message.
+      if (!listing) {
+        return res.status(404).json({ message: 'Listing not found' });
+      }
+      // Parity with every other money path: a seller must not buy their own item.
+      if (String(listing.seller) === String(req.user._id)) {
+        return res.status(400).json({ message: 'Cannot purchase your own listing' });
+      }
       if (listing.status !== 'active' || !listing.available || listing.sold || listing.quantity < quantity) {
-        throw new Error(`Item "${listing.title}" is no longer available`);
+        return res.status(400).json({ message: `Item "${listing.title}" is no longer available` });
       }
 
       const seller = await User.findById(listing.seller);
@@ -714,18 +721,30 @@ router.post('/', auth, async (req, res) => {
     });
     rollback.track.addTransaction(transaction._id, gate.pi.id);
 
-    // BUG 2: Atomic inventory update with oversell protection
-    // Check if this will be the last item to mark sold
-    const wasLastOne = listing.quantity === 1;
+    // BUG 2: Atomic inventory update with oversell protection.
+    // sold/available are DERIVED from the decremented stock inside the same
+    // update (like the guest path): deciding `wasLastOne` from the pre-update
+    // document left a sold-out listing quantity 0 with sold:false,
+    // available:true whenever a concurrent buyer took the other unit.
     const inventoryUpdate = await Listing.findOneAndUpdate(
       {
         _id: listingId,
         quantity: { $gt: 0 },
       },
-      {
-        $inc: { quantity: -1, quantitySold: 1 },
-        $set: wasLastOne ? { sold: true, available: false } : {},
-      },
+      [
+        {
+          $set: {
+            quantity: { $subtract: [{ $ifNull: ['$quantity', 0] }, 1] },
+            quantitySold: { $add: [{ $ifNull: ['$quantitySold', 0] }, 1] },
+          },
+        },
+        {
+          $set: {
+            available: { $gt: ['$quantity', 0] },
+            sold: { $eq: ['$quantity', 0] },
+          },
+        },
+      ],
       { new: true }
     );
 
@@ -976,17 +995,28 @@ router.post('/offer/:offerId', auth, async (req, res) => {
       // of the same offer can never have its claim clobbered by our rollback.
       .restoreOffer(offer._id, 'accepted', transaction._id);
 
-    // BUG 2: Atomic inventory update with oversell protection
-    const wasLastOne = listing.quantity === 1;
+    // BUG 2: Atomic inventory update with oversell protection. sold/available
+    // are derived from the post-decrement stock (see POST /api/transactions):
+    // a stale pre-read used to leave the last unit on sale.
     const inventoryUpdate = await Listing.findOneAndUpdate(
       {
         _id: offer.listing,
         quantity: { $gt: 0 },
       },
-      {
-        $inc: { quantity: -1, quantitySold: 1 },
-        $set: wasLastOne ? { sold: true, available: false } : {},
-      },
+      [
+        {
+          $set: {
+            quantity: { $subtract: [{ $ifNull: ['$quantity', 0] }, 1] },
+            quantitySold: { $add: [{ $ifNull: ['$quantitySold', 0] }, 1] },
+          },
+        },
+        {
+          $set: {
+            available: { $gt: ['$quantity', 0] },
+            sold: { $eq: ['$quantity', 0] },
+          },
+        },
+      ],
       { new: true }
     );
 

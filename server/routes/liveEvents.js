@@ -17,6 +17,9 @@ const forAudience = (event, user) => {
   const hostId = obj.host && obj.host._id ? String(obj.host._id) : String(obj.host);
   if (!user || hostId !== String(user._id)) {
     delete obj.viewers;
+    // The ingest URL is a bearer credential: publishing it before the stream
+    // exists let anyone join (or hijack) a scheduled broadcast.
+    if (obj.status !== 'live') delete obj.streamUrl;
   }
   return obj;
 };
@@ -231,6 +234,11 @@ router.post('/:id/join', auth, async (req, res) => {
     if (['ended', 'cancelled'].includes(event.status)) {
       return res.status(400).json({ message: 'Event has ended' });
     }
+    // The status is not flipped automatically when the clock runs out, so a
+    // stale 'scheduled'/'live' row still accepted viewers long after the end.
+    if (event.endTime && new Date(event.endTime).getTime() < Date.now()) {
+      return res.status(400).json({ message: 'Event has ended' });
+    }
     
     // Joining an event is idempotent. Check membership before capacity so a
     // reconnecting viewer is not rejected just because the room is now full.
@@ -324,6 +332,10 @@ router.post('/:id/purchase', auth, async (req, res) => {
     
     if (event.status !== 'live') {
       return res.status(400).json({ message: 'Event is not live' });
+    }
+    // A stale 'live' row kept quoting the event discount after the end time.
+    if (event.endTime && new Date(event.endTime).getTime() < Date.now()) {
+      return res.status(409).json({ message: 'This event has ended' });
     }
     
     const listing = await Listing.findById(listingId);

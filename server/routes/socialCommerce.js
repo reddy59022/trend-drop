@@ -97,11 +97,13 @@ router.post('/:id/sync', auth, async (req, res) => {
     // Get active listings for this seller
     const listings = await Listing.find({ seller: req.user._id, status: 'active' }).limit(10);
     
-    // Simulate sync - in production this would call platform APIs
+    // Simulate sync - in production this would call platform APIs.
+    // Totals describe what is currently published, so a repeat sync reports
+    // the same numbers instead of doubling them on every press.
     connection.lastSync = new Date();
-    connection.stats.totalPosts += listings.length;
-    connection.stats.totalViews += listings.length * 10; // Simulated
-    connection.stats.totalClicks += listings.length * 2; // Simulated
+    connection.stats.totalPosts = listings.length;
+    connection.stats.totalViews = listings.length * 10; // Simulated
+    connection.stats.totalClicks = listings.length * 2; // Simulated
     
     await connection.save();
     

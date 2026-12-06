@@ -23,6 +23,13 @@ const fetchTrends = async () => {
       const numeric = Number(value);
       return Number.isFinite(numeric) && numeric > 0 ? numeric : 0;
     };
+    // `new Date('junk')` is an Invalid Date; assigning it to the required
+    // `timestamp` path made the whole bulkWrite fail, so one malformed
+    // provider row discarded every valid trend fetched alongside it.
+    const toTimestamp = (value) => {
+      const date = value ? new Date(value) : new Date();
+      return Number.isNaN(date.getTime()) ? null : date;
+    };
     // One post missing an id/author would fail the whole bulkWrite and lose
     // every other trend, so unusable rows are dropped instead.
     const trends = posts
@@ -33,6 +40,9 @@ const fetchTrends = async () => {
         const likes = toCount(post.likes);
         const reposts = toCount(post.reposts);
         const replies = toCount(post.replies);
+        const timestamp = toTimestamp(post.timestamp);
+        // Drop an unusable row rather than lose the rest of the batch.
+        if (!timestamp) return null;
         return {
           postId: String(post.id).slice(0, 200),
           // Bound what a third party can force into our documents.
@@ -45,10 +55,11 @@ const fetchTrends = async () => {
           reposts,
           replies,
           views: toCount(post.views),
-          timestamp: post.timestamp ? new Date(post.timestamp) : new Date(),
+          timestamp,
           isViral: likes + reposts + replies > 1000,
         };
-      });
+      })
+      .filter(Boolean);
 
     if (trends.length === 0) return [];
 

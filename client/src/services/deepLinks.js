@@ -90,9 +90,23 @@ export function isOAuthCallbackUrl(rawUrl) {
   return Boolean(parsed.searchParams.get('token') || parsed.searchParams.get('id_token'));
 }
 
+// A dot segment is collapsed by the URL parser before the path is read, so
+// trenddrop://listing/../../admin arrived as '/admin' and a link that named a
+// listing could open any route. Inspect the raw input first (decoded, so the
+// percent-encoded form is caught too); malformed encoding cannot be trusted.
+const hasDotSegment = (rawUrl) => {
+  try {
+    const decoded = decodeURIComponent(String(rawUrl));
+    return decoded.split(/[\\/]+/).some((segment) => segment === '..');
+  } catch (e) {
+    return true;
+  }
+};
+
 // Extract the in-app path (pathname + search + hash) from a deep link URL.
 // Returns '/' when the URL has no meaningful path.
 export function deepLinkPath(rawUrl) {
+  if (hasDotSegment(rawUrl)) return null;
   const parsed = normalizeDeepLinkUrl(rawUrl);
   if (!parsed) return null;
   // Only an app-owned origin may drive in-app navigation: otherwise any web

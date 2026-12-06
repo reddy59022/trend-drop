@@ -11,10 +11,31 @@ const TTL_MS = 5 * 60 * 1000;
 
 let cache = null;
 let cachedAt = 0;
+// Sell, EditListing and CrossBorder all ask for the flags on mount, and a
+// cache miss used to send one request each. Concurrent callers now share the
+// in-flight read.
+let inflight = null;
 
 export const clearFeatureCache = () => {
   cache = null;
   cachedAt = 0;
+  inflight = null;
+};
+
+const fetchFlags = async () => {
+  try {
+    const res = await api.get('/config/features');
+    const data = res && res.data;
+    // An array is not a flag object; storing it made every flag read undefined.
+    cache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  } catch (error) {
+    if (!cache) {
+      // Fail SAFE: unknown flags default to their conservative value.
+      cache = { internationalShippingEnabled: false };
+    }
+  }
+  cachedAt = Date.now();
+  return cache;
 };
 
 export const getFeatureFlags = async ({ force = false } = {}) => {
@@ -22,16 +43,13 @@ export const getFeatureFlags = async ({ force = false } = {}) => {
   if (!force && cache && now - cachedAt < TTL_MS) {
     return cache;
   }
+  if (inflight) return inflight;
+  inflight = fetchFlags();
   try {
-    const res = await api.get('/config/features');
-    cache = res.data && typeof res.data === 'object' ? res.data : {};
-  } catch (error) {
-    if (cache) return cache;
-    // Fail SAFE: unknown flags default to their conservative value.
-    cache = { internationalShippingEnabled: false };
+    return await inflight;
+  } finally {
+    inflight = null;
   }
-  cachedAt = now;
-  return cache;
 };
 
 // Convenience accessor for the international-shipping flag.

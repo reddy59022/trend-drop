@@ -31,11 +31,15 @@ router.get('/', auth, async (req, res) => {
 router.get('/public', auth, async (req, res) => {
   try {
     const videos = await Video.find({ isPublic: true, status: 'active' })
-      .populate('listing', 'title price currency images')
+      .populate('listing', 'title price currency images status available sold')
       .populate('seller', 'name avatar')
       .sort({ 'analytics.views': -1 })
       .limit(50);
-    res.json(videos);
+    // A video outlives the listing it sells: once the item is deleted or
+    // unpublished there is no page to land on, and serving the video leaked
+    // the hidden item's photos from the feed.
+    res.json(videos.filter((video) => video.listing
+      && !['draft', 'deleted'].includes(video.listing.status)));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch public videos' });
   }
@@ -67,14 +71,25 @@ router.post('/upload', auth, async (req, res) => {
     if (description !== undefined && description !== null && typeof description !== 'string') {
       return res.status(400).json({ message: 'description must be a string' });
     }
+    // The update route already bounds these; the create route stored an
+    // arbitrarily long title and thousands of tags in the document, which is
+    // then returned in full by every feed and detail read.
+    if (title !== undefined && title !== null && title.trim().length > 200) {
+      return res.status(400).json({ message: 'title must be at most 200 characters' });
+    }
+    if (description !== undefined && description !== null && description.length > 5000) {
+      return res.status(400).json({ message: 'description must be at most 5000 characters' });
+    }
     for (const [field, value] of [['effects', effects], ['tags', tags]]) {
-      if (value !== undefined && value !== null && (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))) {
-        return res.status(400).json({ message: `${field} must be an array of strings` });
+      if (value === undefined || value === null) continue;
+      if (!Array.isArray(value) || value.length > 20
+        || value.some((item) => typeof item !== 'string' || item.length > 50)) {
+        return res.status(400).json({ message: `${field} must be an array of at most 20 strings of at most 50 characters` });
       }
     }
 
     const listing = await Listing.findById(listingId);
-    if (!listing) {
+    if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
     if (listing.seller.toString() !== req.user._id.toString()) {
@@ -215,19 +230,26 @@ router.delete('/:id', auth, async (req, res) => {
   }
 });
 
-// POST /api/video-shopping/:id/like - Like a video
+// POST /api/video-shopping/:id/like - Like a video (one like per account)
 router.post('/:id/like', auth, async (req, res) => {
   try {
-    const video = await Video.findById(req.params.id);
-    
+    // Atomic and idempotent: the old read-increment-save let one account like
+    // the same clip on every tap, and two simultaneous likes both wrote the
+    // same number so one was lost.
+    const liked = await Video.findOneAndUpdate(
+      { _id: req.params.id, likedBy: { $ne: req.user._id } },
+      { $addToSet: { likedBy: req.user._id }, $inc: { 'analytics.likes': 1 } },
+      { new: true },
+    ).select('analytics');
+    if (liked) {
+      return res.json({ likes: liked.analytics.likes, liked: true });
+    }
+
+    const video = await Video.findById(req.params.id).select('analytics');
     if (!video) {
       return res.status(404).json({ message: 'Video not found' });
     }
-
-    video.analytics.likes += 1;
-    await video.save();
-
-    res.json({ likes: video.analytics.likes });
+    res.json({ likes: video.analytics.likes, liked: false });
   } catch (error) {
     res.status(500).json({ message: 'Failed to like video' });
   }
@@ -236,14 +258,15 @@ router.post('/:id/like', auth, async (req, res) => {
 // POST /api/video-shopping/:id/share - Share a video
 router.post('/:id/share', auth, async (req, res) => {
   try {
-    const video = await Video.findById(req.params.id);
-    
+    // $inc is one atomic write; the old load-then-save lost simultaneous shares.
+    const video = await Video.findOneAndUpdate(
+      { _id: req.params.id },
+      { $inc: { 'analytics.shares': 1 } },
+      { new: true },
+    ).select('analytics');
     if (!video) {
       return res.status(404).json({ message: 'Video not found' });
     }
-
-    video.analytics.shares += 1;
-    await video.save();
 
     res.json({ shares: video.analytics.shares });
   } catch (error) {

@@ -70,8 +70,10 @@ const Offers = () => {
     setError(false);
     try {
       const [received, sent] = await Promise.all([api.get('/offers/received'), api.get('/offers/sent')]);
-      setReceivedOffers(received.data);
-      setSentOffers(sent.data);
+      // A malformed or legacy body (an object instead of a list) used to reach
+      // `.map` and blank the whole inbox; treat it as no offers.
+      setReceivedOffers(Array.isArray(received.data) ? received.data : []);
+      setSentOffers(Array.isArray(sent.data) ? sent.data : []);
     } catch (err) {
       console.error(err);
       toast.error('Could not load offers');
@@ -170,21 +172,39 @@ const Offers = () => {
 
   const getStatusLabel = (s) => ({ pending: 'Pending', accepted: 'Accepted', declined: 'Declined', countered: 'Countered', buyer_countered: 'You Countered', completed: 'Completed', expired: 'Expired' }[s] || s);
 
+  // Expiry is a wall-clock instant. A missing or unparsable date used to
+  // produce NaN: `at > NaN` was always false, so the offer kept its Accept /
+  // Counter / Decline buttons forever and the countdown read "NaNm left".
+  // No trustworthy expiry means the offer is not actionable.
+  const OFFER_LIFETIME_MS = 24 * 60 * 60 * 1000;
+  const getExpiryTime = (offer) => {
+    if (offer.expiresAt) {
+      const explicit = new Date(offer.expiresAt).getTime();
+      return Number.isFinite(explicit) ? explicit : Number.NaN;
+    }
+    // Pending offers live 24 hours from creation or the last counter.
+    const base = offer.updatedAt || offer.createdAt;
+    if (!base) return null;
+    const parsed = new Date(base).getTime();
+    return Number.isFinite(parsed) ? parsed + OFFER_LIFETIME_MS : Number.NaN;
+  };
+
   const isOfferExpired = (offer, at = now) => {
-    // Pending/countered offers expire 24 hours after creation or last counter
     if (offer.status === 'pending' || offer.status === 'countered' || offer.status === 'buyer_countered') {
-      const expiryTime = offer.expiresAt ? new Date(offer.expiresAt) : new Date(new Date(offer.updatedAt).getTime() + 24 * 60 * 60 * 1000);
-      return at > expiryTime.getTime();
+      const expiryTime = getExpiryTime(offer);
+      return expiryTime === null || !Number.isFinite(expiryTime) || at > expiryTime;
     }
     // Accepted offers expire after acceptedUntil window
     if (offer.status === 'accepted' && offer.acceptedUntil) {
-      return at > new Date(offer.acceptedUntil).getTime();
+      const until = new Date(offer.acceptedUntil).getTime();
+      return Number.isFinite(until) ? at > until : false;
     }
     return false;
   };
 
   const getTimeRemaining = (offer, at = now) => {
-    const expiryTime = offer.expiresAt ? new Date(offer.expiresAt) : new Date(new Date(offer.updatedAt).getTime() + 24 * 60 * 60 * 1000);
+    const expiryTime = getExpiryTime(offer);
+    if (expiryTime === null || !Number.isFinite(expiryTime)) return 'Expired';
     const diff = expiryTime - at;
     if (diff <= 0) return 'Expired';
     const hours = Math.floor(diff / (1000 * 60 * 60));

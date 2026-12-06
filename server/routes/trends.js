@@ -66,34 +66,43 @@ router.get('/viral', async (req, res) => {
 // refreshes are coalesced with a short cooldown instead of spending the
 // provider quota once per request.
 const REFRESH_COOLDOWN_MS = 60 * 1000;
+// A failed provider call refreshed nothing, so the caller must be able to try
+// again promptly instead of being locked out for the full success cooldown.
+const REFRESH_FAILURE_COOLDOWN_MS = 5 * 1000;
 // Per-account cooldown. A single process-wide timestamp meant the first user
 // to refresh blocked every other account for the full minute (a one-request
 // denial of the feature), so each account is throttled independently.
-const lastRefreshByUser = new Map();
+// Each entry records when the attempt started and the window it opened, so a
+// failure can carry the short backoff while a success carries the full one.
+const lastRefreshByUser = new Map(); // userKey -> { at, windowMs }
 router.post('/refresh', auth, async (req, res) => {
   const now = Date.now();
   const userKey = String(req.user._id);
-  const lastRefreshAt = lastRefreshByUser.get(userKey) || 0;
-  const sinceLast = now - lastRefreshAt;
-  if (sinceLast < REFRESH_COOLDOWN_MS) {
-    const retryAfterMs = REFRESH_COOLDOWN_MS - sinceLast;
+  const lastAttempt = lastRefreshByUser.get(userKey);
+  const windowMs = lastAttempt ? lastAttempt.windowMs : REFRESH_COOLDOWN_MS;
+  const sinceLast = lastAttempt ? now - lastAttempt.at : Infinity;
+  if (sinceLast < windowMs) {
+    const retryAfterMs = windowMs - sinceLast;
     res.set('Retry-After', String(Math.ceil(retryAfterMs / 1000)));
     return res.status(429).json({
-      message: 'Trends were refreshed moments ago. Try again in a minute.',
+      message: 'Trends were refreshed moments ago. Try again shortly.',
       retryAfterMs,
     });
   }
-  lastRefreshByUser.set(userKey, now);
+  // Claim the slot before awaiting so concurrent requests cannot both spend
+  // provider quota; the claim is shortened below when the call fails.
+  lastRefreshByUser.set(userKey, { at: now, windowMs: REFRESH_COOLDOWN_MS });
   // Keep the map from growing without bound across many accounts.
   if (lastRefreshByUser.size > 1000) {
-    for (const [key, at] of lastRefreshByUser) {
-      if (now - at >= REFRESH_COOLDOWN_MS) lastRefreshByUser.delete(key);
+    for (const [key, entry] of lastRefreshByUser) {
+      if (now - entry.at >= REFRESH_COOLDOWN_MS) lastRefreshByUser.delete(key);
     }
   }
   try {
     const trends = await fetchTrends();
     res.json(trends);
   } catch (error) {
+    lastRefreshByUser.set(userKey, { at: now, windowMs: REFRESH_FAILURE_COOLDOWN_MS });
     // The X API call is an upstream dependency that routinely fails in tests
     // (no key / mocked network) and during provider outages. A refresh that
     // 5xx-es on hostile input trips the no-5xx invariant, so degrade

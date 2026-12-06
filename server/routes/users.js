@@ -303,8 +303,15 @@ const listFollowGraph = async (req, res, field) => {
     const limit = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 50), 200);
 
     // Deleted accounts stay in the followers array so their follow graph is
-    // not silently rewritten, but they must not be rendered as people.
-    const owner = await User.findOne({ _id: req.params.id, deletedAt: null }).select(field);
+    // not silently rewritten, but they must not be rendered as people. A
+    // suspended account has no public profile (GET /users/:id answers 404), so
+    // serving its follower/following lists advertised a graph the owner of the
+    // account could not show.
+    const owner = await User.findOne({
+      _id: req.params.id,
+      deletedAt: null,
+      role: { $ne: 'suspended' },
+    }).select(field);
     if (!owner) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -395,7 +402,9 @@ router.get('/:id/closet', async (req, res) => {
 // GET /api/users/:id/notifications
 router.get('/:id/notifications', auth, async (req, res) => {
   try {
-    if (req.params.id !== req.user._id.toString()) {
+    // Object ids are hex, so the same id can arrive upper-cased; a plain
+    // string comparison told the owner of the account "Not authorized".
+    if (String(req.params.id).toLowerCase() !== String(req.user._id).toLowerCase()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 
@@ -477,7 +486,7 @@ router.get('/:id/notifications', auth, async (req, res) => {
 // PUT /api/users/:id/notifications/read
 router.put('/:id/notifications/read', auth, async (req, res) => {
   try {
-    if (req.params.id !== req.user._id.toString()) {
+    if (String(req.params.id).toLowerCase() !== String(req.user._id).toLowerCase()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
 

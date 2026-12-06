@@ -18,6 +18,9 @@ const safeGet = (key) => {
 const safeSet = (key, value) => {
   try { localStorage.setItem(key, value); } catch { /* best effort */ }
 };
+const safeRemove = (key) => {
+  try { localStorage.removeItem(key); } catch { /* best effort */ }
+};
 
 // A region is an ISO-3166 alpha-2 code. Anything else (a legacy value, a
 // server bug, a hand-edited localStorage) is treated as unknown: sending
@@ -35,7 +38,11 @@ export const getStoredSupported = () => safeGet(SUPPORTED_KEY) === 'true';
 
 export const setRegionCountry = (country) => {
   const code = normalizeCountry(country);
-  if (code) safeSet(STORAGE_KEY, code);
+  if (!code) return;
+  safeSet(STORAGE_KEY, code);
+  // The cached verdict belongs to the country that was checked. Keeping it
+  // made the block screen (and any offline boot) answer for the old country.
+  safeRemove(SUPPORTED_KEY);
 };
 
 // Resolve the country to check: stored region > user profile > null.

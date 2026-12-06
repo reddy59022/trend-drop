@@ -17,7 +17,10 @@ const videoSchema = new mongoose.Schema({
     completionRate: { type: Number, default: 0 },
     shares: { type: Number, default: 0 },
     likes: { type: Number, default: 0 }
-  }
+  },
+  // One like per account: analytics.likes is a ranking signal, so it cannot be
+  // a free counter any single viewer increments on every tap.
+  likedBy: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }]
 }, {
   timestamps: true,
 });

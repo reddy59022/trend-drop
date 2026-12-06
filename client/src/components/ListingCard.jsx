@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaHeart, FaShoppingBag, FaCheckCircle, FaPlay, FaEdit } from 'react-icons/fa';
 import api from '../services/api';
@@ -63,6 +63,9 @@ const ListingCard = React.memo(({ listing }) => {
     ? 0
     : (declaresQuantity ? Math.max(0, quantityOnHand) : 1);
 
+  // A double tap used to POST twice; the endpoint toggles, so the second
+  // request silently undid the first like.
+  const likingRef = useRef(false);
   const handleLike = async (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -70,12 +73,16 @@ const ListingCard = React.memo(({ listing }) => {
       toast.error('Please login to like items');
       return;
     }
+    if (likingRef.current) return;
+    likingRef.current = true;
     try {
       const res = await api.post(`/listings/${listing._id}/like`);
       setLiked(res.data.liked);
       setLikeCount(res.data.likes.length);
     } catch (error) {
       toast.error('Failed to like listing');
+    } finally {
+      likingRef.current = false;
     }
   };
 

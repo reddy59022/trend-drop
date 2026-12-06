@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { getWishlist, removeFromWishlist } from '../services/api';
 import { useNavigate, Link } from 'react-router-dom';
@@ -12,6 +12,9 @@ const Wishlist = () => {
   const navigate = useNavigate();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Two taps on the heart used to send two DELETEs; the second failed even
+  // though the item was already gone. One remove per listing at a time.
+  const removingRef = useRef(new Set());
   // A failed load used to fall through to the empty state, so a network error
   // looked like "you have saved nothing" — and there was no way to retry.
   const [error, setError] = useState(false);
@@ -35,6 +38,8 @@ const Wishlist = () => {
   };
 
   const handleRemove = async (listingId) => {
+    if (removingRef.current.has(listingId)) return;
+    removingRef.current.add(listingId);
     try {
       await removeFromWishlist(listingId);
       // Functional update: two quick removals must not resurrect the first
@@ -42,6 +47,7 @@ const Wishlist = () => {
       setItems(prev => prev.filter(item => item.listing?._id !== listingId));
       toast.success('Removed from wishlist');
     } catch (error) { toast.error('Failed to remove'); }
+    finally { removingRef.current.delete(listingId); }
   };
 
   if (loading) return (

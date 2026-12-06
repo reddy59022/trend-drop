@@ -6,7 +6,15 @@ const isNativePlatform = () =>
   typeof Capacitor !== 'undefined' && Capacitor.isNativePlatform?.();
 
 const readToken = () => {
-  try { return localStorage.getItem('token'); } catch { return null; }
+  try {
+    const token = localStorage.getItem('token');
+    if (typeof token !== 'string') return null;
+    // A whitespace-only or padded value is not a session: sending it as
+    // "Bearer    " turned every request into a 401 and the interceptor then
+    // discarded the stored token.
+    const trimmed = token.trim();
+    return trimmed || null;
+  } catch { return null; }
 };
 const removeToken = () => {
   try { localStorage.removeItem('token'); } catch { /* restricted storage */ }
@@ -69,11 +77,20 @@ const api = axios.create({
   timeout: 20000,
 });
 
-// Guard against accidentally interpolating undefined/null/NaN into URLs
-// (e.g. /users/undefined). Fail fast client-side instead of sending
-// garbage requests to the API (which used to surface as 500s server-side).
+// Guard against accidentally interpolating undefined/null/NaN into a PATH
+// segment (e.g. /users/undefined). Fail fast client-side instead of sending
+// garbage requests (which used to surface as 500s server-side). Only path
+// segments count: a query value is user input, so searching for the word
+// "undefined" is a legitimate request, not a bug.
+const PLACEHOLDER_SEGMENTS = new Set(['undefined', 'null', 'NaN']);
+const hasPlaceholderSegment = (url) => String(url || '')
+  .split('?')[0]
+  .split('#')[0]
+  .split('/')
+  .some((segment) => PLACEHOLDER_SEGMENTS.has(segment));
+
 api.interceptors.request.use((config) => {
-  if (config.url && /(?:undefined|null|NaN)(?:\/|$)/.test(config.url)) {
+  if (config.url && hasPlaceholderSegment(config.url)) {
     return Promise.reject(new Error(`Invalid request URL: ${config.url}`));
   }
   return config;

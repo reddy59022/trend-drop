@@ -3019,6 +3019,19 @@ router.post('/cancel-payment', auth, async (req, res) => {
       });
     }
 
+    // A hold that already funded a purchase is the money behind a committed
+    // order. Releasing it here stripped the funding from a paid sale, so any
+    // intent recorded on a transaction is no longer cancellable.
+    const alreadySpent = await Transaction.exists({
+      'paymentBreakdown.paymentIntentId': intent.id || paymentIntentId,
+    });
+    if (alreadySpent) {
+      return res.status(409).json({
+        message: 'This payment has already been used for a purchase and cannot be cancelled.',
+        released: false,
+      });
+    }
+
     const result = await releaseAuthorization(paymentIntentId);
     res.json({
       message: 'Authorization released. No charge was made.',

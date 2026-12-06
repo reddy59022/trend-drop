@@ -197,6 +197,14 @@ router.post('/outfits', auth, async (req, res) => {
       return res.status(400).json({ message: 'items must be an array' });
     }
     const outfitItems = Array.isArray(items) ? items : [];
+    // Both are persisted on the user's stylist document and returned in full
+    // on every read; an unbounded name or item list grew the document forever.
+    if (name && name.trim().length > 100) {
+      return res.status(400).json({ message: 'name must be at most 100 characters' });
+    }
+    if (outfitItems.length > 20) {
+      return res.status(400).json({ message: 'An outfit can contain at most 20 items' });
+    }
     for (const item of outfitItems) {
       if (!isValidObjectId(item)) {
         return res.status(400).json({ message: 'items must contain valid listing ids' });

@@ -1,5 +1,5 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { getCurrencyByCountry } from '../utils/helpers';
+import { getCurrencyByCountry, currencies } from '../utils/helpers';
 import { setPreferredCurrency } from '../utils/currencyStore';
 import {
   AUTO_SOURCE,
@@ -151,7 +151,12 @@ export const ThemeProvider = ({ children }) => {
   };
 
   const changeCurrency = (curr) => {
-    setCurrencyState(curr);
+    // Only a code the shared formatter knows may become the display currency.
+    // An unknown value was stored (and shown in the selector) while
+    // formatPrice silently kept rendering USD.
+    const next = String(curr || '').trim().toUpperCase();
+    if (!currencies[next]) return;
+    setCurrencyState(next);
     setCurrencySource(MANUAL_SOURCE);
   };
 

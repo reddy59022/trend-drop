@@ -386,7 +386,12 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ message: 'Invalid email or password' });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() }).populate('followers', 'name avatar').populate('following', 'name avatar');
+    // A soft-deleted account is anonymized (its address is rewritten and its
+    // password cleared), but the row survives for order history. Restricting
+    // the lookup keeps a deleted row from ever producing a session, and keeps
+    // the response identical to an unknown address.
+    const user = await User.findOne({ email: email.toLowerCase(), deletedAt: null })
+      .populate('followers', 'name avatar').populate('following', 'name avatar');
 
     if (!user) {
       return res.status(400).json({ message: 'Invalid email or password' });
@@ -460,8 +465,11 @@ router.post('/google', async (req, res) => {
       return res.status(401).json({ message: 'Invalid Google token' });
     }
 
-    // Verify the email matches the token
-    if (payload.email !== email) {
+    // Verify the email matches the token. Addresses are case-insensitive: the
+    // client sends what the person typed, the claim carries Google's casing,
+    // and a strict comparison rejected a legitimate sign-in for a capital
+    // letter.
+    if (String(payload.email || '').toLowerCase() !== String(email).toLowerCase()) {
       return res.status(400).json({ message: 'Email mismatch in Google token' });
     }
     // An unverified email claim is not proof of ownership. Linking such a token
@@ -480,6 +488,13 @@ router.post('/google', async (req, res) => {
     });
 
     if (user) {
+      // A refused sign-in must have NO side effects. Linking ran before the
+      // suspension check, so a suspended account had its provider, email
+      // verification flag and provider id rewritten by a request that then
+      // answered 403.
+      if (user.deletedAt || isSuspendedRole(user.role)) {
+        return res.status(403).json({ message: `Account suspended. Contact ${CONTACT_EMAIL}.` });
+      }
       // Link Google account to existing user if not already linked
       if (!user.googleId) {
         user.googleId = payload.sub;
@@ -663,6 +678,10 @@ router.post('/apple', async (req, res) => {
     }
 
     if (user) {
+      // Same rule as Google/Facebook: no mutation before the state refusal.
+      if (user.deletedAt || isSuspendedRole(user.role)) {
+        return res.status(403).json({ message: `Account suspended. Contact ${CONTACT_EMAIL}.` });
+      }
       // Link Apple account to existing user if not already linked. Only the
       // token's own verified email may authorise the link.
       if (!user.appleId) {
@@ -736,6 +755,10 @@ router.post('/facebook', async (req, res) => {
     });
 
     if (user) {
+      // Same rule as Google: no mutation before the account-state refusal.
+      if (user.deletedAt || isSuspendedRole(user.role)) {
+        return res.status(403).json({ message: `Account suspended. Contact ${CONTACT_EMAIL}.` });
+      }
       // Link Facebook account to existing user if not already linked
       if (!user.facebookId) {
         user.facebookId = userData.id;
@@ -784,8 +807,11 @@ router.post('/forgot-password', async (req, res) => {
 
     const user = await User.findOne({ email: email.toLowerCase() });
 
-    // Don't reveal whether user exists
-    if (!user) {
+    // Don't reveal whether user exists. A soft-deleted account is in the same
+    // bucket: minting it a reset token would recreate credentials for an
+    // account that can no longer authenticate, and the mail would go to the
+    // anonymized address anyway.
+    if (!user || user.deletedAt) {
       return res.json({ message: 'If an account exists, a password reset email has been sent.' });
     }
 
@@ -831,6 +857,7 @@ router.post('/reset-password', async (req, res) => {
     const user = await User.findOne({
       passwordResetToken: token,
       passwordResetExpires: { $gt: new Date() },
+      deletedAt: null,
     });
 
     if (!user) {
@@ -927,7 +954,19 @@ router.put('/profile', auth, async (req, res) => {
     // then rejects on maxlength (country is max 2 chars) — both used to surface
     // as a 500. Lengths mirror models/User.js exactly.
     const STRING_FIELDS = ['name', 'bio', 'country', 'currency', 'language', 'phone', 'phoneCode', 'closetName', 'location'];
-    const MAX_LENGTH = { name: 50, bio: 500, country: 2 };
+    // Unbounded profile text is stored and replayed on every profile response;
+    // these mirror the limits the public profile and UI can actually render.
+    const MAX_LENGTH = {
+      name: 50,
+      bio: 500,
+      country: 2,
+      currency: 3,
+      language: 10,
+      phone: 20,
+      phoneCode: 8,
+      closetName: 50,
+      location: 100,
+    };
     for (const field of STRING_FIELDS) {
       const value = req.body[field];
       if (value === undefined) continue;
@@ -1039,6 +1078,40 @@ router.put('/profile', auth, async (req, res) => {
       if (value === undefined || value === null) continue;
       if (typeof value !== 'object' || Array.isArray(value)) {
         return res.status(400).json({ message: `${field} must be an object` });
+      }
+    }
+
+    // Every nested value is written into a String subdocument. A nested
+    // object/array there used to reach Mongoose and surface as a 500 CastError;
+    // it is a client mistake and must be a 400. Lengths mirror models/User.js.
+    const NESTED_STRING_FIELDS = {
+      socialLinks: {
+        keys: ['instagram', 'tiktok', 'pinterest', 'youtube', 'twitter', 'facebook'],
+        max: 200,
+      },
+      store: {
+        keys: ['banner', 'logo', 'colorTheme', 'tagline', 'returnPolicy'],
+        max: 500,
+        limits: { tagline: 200 },
+      },
+      payoutMethod: {
+        keys: ['type', 'paypalEmail', 'bankName', 'accountNumber', 'routingNumber', 'accountHolder'],
+        max: 200,
+      },
+    };
+    for (const [field, rule] of Object.entries(NESTED_STRING_FIELDS)) {
+      const value = req.body[field];
+      if (value === undefined || value === null) continue;
+      for (const key of rule.keys) {
+        const nested = value[key];
+        if (nested === undefined || nested === null) continue;
+        if (typeof nested !== 'string') {
+          return res.status(400).json({ message: `${field}.${key} must be a string` });
+        }
+        const max = (rule.limits && rule.limits[key]) || rule.max;
+        if (nested.length > max) {
+          return res.status(400).json({ message: `${field}.${key} must be at most ${max} characters` });
+        }
       }
     }
 

@@ -32,7 +32,9 @@ const RecentlyViewed = () => {
     setLoading(true);
     try {
       const res = await api.get('/recently-viewed');
-      setItems(res.data.items || []);
+      // A malformed body (items as an object) used to reach `items.map` and
+      // crash the page; show the empty state instead.
+      setItems(Array.isArray(res.data?.items) ? res.data.items : []);
     } catch (error) {
       toast.error('Failed to load recently viewed items');
       setError(true);
