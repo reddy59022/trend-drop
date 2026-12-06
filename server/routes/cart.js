@@ -9,7 +9,8 @@ const Transaction = require('../models/Transaction');
 const Payout = require('../models/Payout');
 const Promo = require('../models/Promo');
 const { calculatePaymentBreakdown, releaseAuthorization, issueRefund } = require('../config/payments');
-const { convertPrice, toUsdCents } = require('../config/currencies');
+const { convertPrice, toUsdCents, toUsdAmount } = require('../config/currencies');
+const { formatMoney } = require('../utils/money');
 const {
   createShippingLabel,
   shippingLabelPayload,
@@ -201,6 +202,36 @@ const allocateCartDiscounts = (lines, metadata) => {
   }
 
   return result;
+};
+
+// Decide whether a promo still APPLIES to the bag being checked out.
+//
+// create-intent's metadata records what the code was worth when the hold was
+// authorized; it is not proof the bag still qualifies. The minimum spend,
+// category restriction and seller scope are re-decided here from the persisted
+// lines, so a cart that changed (or an intent whose metadata never reflected
+// the promo's conditions) cannot take a seller-funded discount it does not earn.
+const promoEligibilityForCart = (promo, pricedLines) => {
+  const categories = Array.isArray(promo.applicableCategories) ? promo.applicableCategories : [];
+  const eligible = (pricedLines || []).filter((line) => (
+    String(line.listing.seller) === String(promo.seller)
+    && (categories.length === 0 || categories.includes(line.listing.category))
+  ));
+  if (eligible.length === 0) {
+    return { ok: false, reason: 'This promo code does not apply to the items in your cart' };
+  }
+  const eligibleUsd = eligible.reduce(
+    (sum, line) => sum + toUsdAmount(line.subtotal, line.currency || 'USD'),
+    0,
+  );
+  const minimum = Number(promo.minPurchaseAmount) || 0;
+  if (Math.round(eligibleUsd * 100) / 100 + 1e-9 < minimum) {
+    return {
+      ok: false,
+      reason: `Minimum purchase amount ${formatMoney(minimum, 'USD')} required for this promo code`,
+    };
+  }
+  return { ok: true };
 };
 
 // The only thing that may legitimately lower a cart line's charge is an
@@ -798,6 +829,21 @@ router.post('/checkout', auth, async (req, res) => {
         } catch (e) { console.error('Cart payment release failed:', e.message); }
         return res.status(400).json({ message: 'Invalid promo code reference.' });
       }
+      // Revalidate the code against the bag being checked out, not against the
+      // intent's metadata. The conditions (seller scope, category, minimum
+      // spend) decide entitlement; without this an intent whose discount did
+      // not actually apply still completed with the seller funding it.
+      const promoDoc = await Promo.findById(appliedPromoId);
+      const eligibility = promoDoc
+        ? promoEligibilityForCart(promoDoc, linePricing)
+        : { ok: false, reason: 'This promo code is no longer valid' };
+      if (!eligibility.ok) {
+        try {
+          if (pi.status === 'succeeded') await issueRefund(pi.id);
+          else await releaseAuthorization(pi.id);
+        } catch (e) { console.error('Cart payment release failed:', e.message); }
+        return res.status(400).json({ message: eligibility.reason });
+      }
       appliedPromo = await Promo.findOneAndUpdate(
         {
           _id: appliedPromoId,
@@ -1059,7 +1105,10 @@ router.post('/checkout', auth, async (req, res) => {
         quantity: qty,
         itemPrice: itemSubtotal,
         currency: listing.currency || 'USD',
-        promoId: appliedPromo?._id || null,
+        // A promo is attributed ONLY to the lines it actually discounted. A
+        // multi-seller cart used to stamp the code on every receipt, crediting
+        // (and reporting) promotions on sales the seller never discounted.
+        promoId: lineDiscount.promoDiscount > 0 ? (appliedPromo?._id || null) : null,
         paymentBreakdown: {
           subtotal: discountedSubtotal,
           originalSubtotal: itemSubtotal,
@@ -1068,7 +1117,7 @@ router.post('/checkout', auth, async (req, res) => {
           bundleDiscount: lineDiscount.bundleDiscount,
           // The discount is denominated in the line's own currency.
           discountCurrency: listing.currency || 'USD',
-          promoCode: appliedPromo?.code || '',
+          promoCode: lineDiscount.promoDiscount > 0 ? (appliedPromo?.code || '') : '',
           shippingCost: breakdown.buyer.shippingCost,
           buyerProtectionFee: protectionTotal,
           buyerProtectionPercent: breakdown.buyer.buyerProtectionPercent,

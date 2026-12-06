@@ -211,7 +211,9 @@ const Cart = () => {
       for (const item of cart) {
         const res = await api.get(`/listings/${item.listingId}`);
         const listing = res.data.listing;
-        if (!listing.available || listing.sold) {
+        // `available` is a boolean flag that older listing documents do not
+        // carry at all; a missing flag is not "sold out".
+        if (listing.sold || listing.available === false) {
           toast.error(`"${listing.title}" is no longer available`);
           setPaymentLoading(false);
           return;
@@ -883,7 +885,7 @@ const Cart = () => {
                       }} aria-label={`Increase quantity of ${item.title || 'item'}`} style={{ width: 44, height: 44 }}><FaPlus size={12} /></button>
                     </div>
                     <div className="cart-item-price" style={{ textAlign: 'right', minWidth: 70 }}>
-                      <div style={{ fontWeight: 700, color: 'var(--td-primary)', fontSize: 14 }}>{formatPrice(item.price * item.quantity, item.currency)}</div>
+                      <div style={{ fontWeight: 700, color: 'var(--td-primary)', fontSize: 14 }}>{formatPrice(item.price * normalizeQuantity(item.quantity), item.currency)}</div>
                     </div>
                     <button className="btn btn-icon btn-ghost cart-item-remove" onClick={() => removeFromCart(item.listingId)}
                       style={{ color: 'var(--td-error)', width: 44, height: 44 }} title="Remove" aria-label={`Remove ${item.title || 'item'} from cart`}><FaTrash size={16} /></button>

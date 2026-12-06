@@ -942,13 +942,6 @@ router.post('/mock-deliver', auth, async (req, res) => {
     }
     const { transactionId, returnId } = req.body || {};
     const eventTime = new Date();
-    const deliveredStep = (description) => ({
-      status: 'delivered',
-      label: 'Delivered',
-      description: description || 'Delivered by test carrier',
-      timestamp: eventTime,
-      location: 'Test carrier network',
-    });
 
     if (returnId) {
       if (!isValidObjectId(returnId)) return res.status(400).json({ message: 'Invalid returnId' });
@@ -973,15 +966,22 @@ router.post('/mock-deliver', auth, async (req, res) => {
           status: returnRequest.status,
         });
       }
-      returnRequest.trackingHistory = returnRequest.trackingHistory || [];
-      returnRequest.trackingHistory.push(deliveredStep('Return package delivered to seller'));
-      returnRequest.trackingStatus = 'delivered';
-      returnRequest.status = 'delivered';
-      returnRequest.deliveredAt = eventTime;
-      await returnRequest.save();
-      txn.returnDetails = { ...(txn.returnDetails || {}), deliveredAt: eventTime };
-      await txn.save();
-      return res.json({ message: 'Return marked delivered (test mode)', status: 'delivered', returnId });
+      // Run the SAME canonical return transition a carrier scan uses. Writing
+      // the Return document by hand skipped the item lifecycle and the order
+      // parcel, so the two parties saw "delivered" in the Returns Center while
+      // the order still read "return accepted".
+      const { recordReturnTrackingEvent } = require('../services/returnShipmentSync');
+      const result = await recordReturnTrackingEvent({
+        returnRequest,
+        transaction: txn,
+        status: 'delivered',
+        trackingNumber: returnRequest.trackingNumber || returnRequest.returnTrackingNumber,
+        timestamp: eventTime,
+        description: 'Return package delivered to seller',
+      });
+      return res.json({
+        message: 'Return marked delivered (test mode)', status: 'delivered', returnId, ...result,
+      });
     }
 
     if (!transactionId || !isValidObjectId(transactionId)) {
@@ -1144,6 +1144,11 @@ router.post('/tracking-event', async (req, res) => {
     });
     res.json({ message: `Tracking event '${status}' recorded`, ...result });
   } catch (error) {
+    // A refused state transition (for example a scan on a return that was
+    // never approved) is the caller's error, not a server failure.
+    if (error.statusCode === 400) {
+      return res.status(400).json({ message: error.message });
+    }
     console.error('Tracking event error:', error);
     res.status(500).json({ message: 'Error recording tracking event' });
   }

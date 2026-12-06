@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { FaGavel, FaPlus, FaUser, FaTag, FaEye, FaClock, FaCalendarAlt, FaCheckCircle } from 'react-icons/fa';
@@ -8,6 +8,7 @@ import {
   convertAmount, formatPrice, formatPriceRaw, getPreferredCurrency,
   defaultListingImage, displayDateTime,
 } from '../utils/helpers';
+import { listFrom } from '../utils/payload';
 import './AuctionPage.css';
 
 const AuctionPage = () => {
@@ -23,6 +24,9 @@ const AuctionPage = () => {
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const preferredCurrency = getPreferredCurrency();
+  // Bids are binding, so only one may be in flight per page: a double tap used
+  // to POST twice and buy the lot twice.
+  const biddingRef = useRef(false);
 
   // Auctions are priced in their listing's currency; before the first bid the
   // lot's value is the listing's asking price, not a zero.
@@ -57,7 +61,7 @@ const AuctionPage = () => {
       if (minUsd !== undefined) params.minPrice = minUsd;
       if (maxUsd !== undefined) params.maxPrice = maxUsd;
       const response = await api.get('/auctions', { params });
-      setAuctions(response.data.auctions || []);
+      setAuctions(listFrom(response.data, ['auctions']));
     } catch (error) {
       console.error('Error fetching auctions:', error);
       toast.error('Could not load auctions');
@@ -89,15 +93,25 @@ const AuctionPage = () => {
 
   const handleBid = async (auctionId) => {
     const amount = bidAmount[auctionId];
-    if (!amount) return;
+    const parsed = parseFloat(amount);
+    // `!amount` only rejected an empty string: "0" and negative amounts were
+    // parsed and POSTed, surfacing a raw server rejection for a binding bid.
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast.error('Enter a valid bid amount');
+      return;
+    }
+    if (biddingRef.current) return;
+    biddingRef.current = true;
 
     try {
-      const response = await api.post(`/auctions/${auctionId}/bids`, { amount: parseFloat(amount) });
-      setAuctions(auctions.map(a => a._id === auctionId ? response.data.auction : a));
+      const response = await api.post(`/auctions/${auctionId}/bids`, { amount: parsed });
+      setAuctions(current => current.map(a => a._id === auctionId ? response.data.auction : a));
       toast.success('Bid placed successfully!');
     } catch (error) {
       console.error('Error placing bid:', error);
       toast.error(error.response?.data?.message || 'Failed to place bid');
+    } finally {
+      biddingRef.current = false;
     }
   };
 

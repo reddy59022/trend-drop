@@ -271,8 +271,13 @@ router.post('/shipping-quote', auth, async (req, res) => {
       }
       const listing = await Listing.findById(item.listingId);
       if (!listing) return res.status(404).json({ message: 'Listing not found' });
-      if (!listing.available || listing.sold || listing.status !== 'active') {
+      if (!listing.available || listing.sold || listing.status !== 'active' || listing.quantity <= 0) {
         return res.status(400).json({ message: `"${listing.title}" is no longer available` });
+      }
+      // Quoting postage and 2% insurance for units that cannot be bought made
+      // the cart page advertise a shipping price the checkout then refused.
+      if (item.quantity !== undefined && item.quantity > listing.quantity) {
+        return res.status(400).json({ message: `Only ${listing.quantity} left of "${listing.title}"` });
       }
       const seller = await User.findById(listing.seller);
       if (!seller) return res.status(404).json({ message: 'Seller not found' });
@@ -597,8 +602,16 @@ router.post('/create-intent', auth, async (req, res) => {
         // only discounts THAT seller's items — never other sellers' lines in
         // a multi-vendor cart. The discount base is the promo owner's
         // items only.
+        // Category restriction, exactly as /api/promos/validate applies it: a
+        // promo limited to certain categories must never discount the rest of
+        // the seller's catalogue (the buyer saw "does not apply" on the cart
+        // page while the authorization silently granted the discount).
+        const promoCategories = Array.isArray(promo.applicableCategories)
+          ? promo.applicableCategories
+          : [];
         const promoLines = itemData
-          .filter(d => String(d.listing.seller) === String(promo.seller));
+          .filter(d => String(d.listing.seller) === String(promo.seller)
+            && (promoCategories.length === 0 || promoCategories.includes(d.listing.category)));
         const sellerSubtotal = promoLines
           .reduce((sum, d) => sum + d.salePrice * d.quantity, 0);
         if (sellerSubtotal <= 0) {
@@ -620,7 +633,14 @@ router.post('/create-intent', auth, async (req, res) => {
         } else {
           promoDiscount = Math.min(promo.discountValue, sellerSubtotalUsd);
         }
-        promoDiscount = Math.round(promoDiscount * 100) / 100;
+        // The seller's own ceiling on what a campaign can cost them. It was
+        // only ever enforced by /api/promos/validate, so a "20% off, max $20"
+        // campaign authorized $100 off a $500 sale — the seller funded a
+        // discount they explicitly capped. Applies to fixed codes too.
+        const promoCap = Number(promo.maxDiscountAmount) || 0;
+        if (promoCap > 0 && promoDiscount > promoCap) promoDiscount = promoCap;
+        // A discount can never exceed the money it discounts.
+        promoDiscount = Math.round(Math.max(0, Math.min(promoDiscount, sellerSubtotalUsd)) * 100) / 100;
         appliedPromo = promo;
       }
     }
@@ -3032,11 +3052,25 @@ router.post('/cancel-payment', auth, async (req, res) => {
       });
     }
 
-    const result = await releaseAuthorization(paymentIntentId);
+    // A CAPTURED charge is money the platform is holding, not a hold: capture
+    // happens at checkout commit, so a succeeded intent with no transaction is
+    // a purchase that failed after the card was charged. `releaseAuthorization`
+    // only cancels un-captured holds and reported those charges as "No charge
+    // was made", leaving the buyer's money behind with no refund.
+    const captured = intent.status === 'succeeded';
+    const result = captured
+      ? await issueRefund(paymentIntentId)
+      : await releaseAuthorization(paymentIntentId);
     res.json({
-      message: 'Authorization released. No charge was made.',
+      message: captured
+        ? 'This payment had already been captured, so it has been refunded in full.'
+        : 'Authorization released. No charge was made.',
       result,
-      released: result.released !== false,
+      // A captured charge is "released" by refunding it. An un-captured hold
+      // keeps the provider's verdict: a second cancel of the same hold has
+      // nothing left to release and must still report released:false.
+      released: captured ? true : result?.released !== false,
+      refunded: captured,
     });
   } catch (error) {
     console.error(error);

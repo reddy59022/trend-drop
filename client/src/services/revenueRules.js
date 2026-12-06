@@ -17,10 +17,13 @@ export const calculateBuyerLine = (breakdown, quantity = 1) => {
   const itemPrice = Number(buyer.itemPrice) || 0;
   const shippingCost = Number(buyer.shippingCost) || 0;
   const protectionFee = Number(buyer.buyerProtectionFee) || 0;
+  // Each field is rounded onto the cent grid: `0.1 * 3` is 0.30000000000000004,
+  // and the per-line rows then no longer added up to the rounded total shown
+  // directly under them.
   return {
-    itemPrice: itemPrice * qty,
+    itemPrice: roundMoney(itemPrice * qty),
     shippingCost,
-    protectionFee: protectionFee * qty,
+    protectionFee: roundMoney(protectionFee * qty),
     total: roundMoney(itemPrice * qty + shippingCost + protectionFee * qty),
   };
 };

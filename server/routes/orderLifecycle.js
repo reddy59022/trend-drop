@@ -1651,9 +1651,13 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
     const returnLabelCost = Number(returnDoc?.labelCost) || 0;
     const totalPaid = txn.paymentBreakdown.totalPaid || 0;
     const itemPrice = txn.itemPrice || txn.paymentBreakdown?.subtotal || 0;
-    const refundAmount = responsibility === 'buyer'
-      ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
-      : totalPaid;
+    // One policy for both settlement paths. This route used to compute
+    // `itemPrice - label` on its own, so a buyer-remorse return of a discounted
+    // purchase refunded the list price minus the label even when the buyer had
+    // paid less than that.
+    const refundAmount = refundFor({
+      responsibility, totalPaid, itemPrice, labelCost: returnLabelCost,
+    }).refundAmount;
     // The card was charged only the cash remainder; the account-credit part goes
     // back to the balance, never to the card.
     const creditRefund = splitCreditRefund(txn, refundAmount);
@@ -1762,7 +1766,11 @@ router.post('/:transactionId/confirm-return-received', auth, validateOrderAccess
       inspectionNotes,
       sellerInspectionProof: sellerPackingProof || [],
     };
-    txn.payout = { status: 'refunded', processedAt: new Date() };
+    // Keep the payout record's identity: replacing the whole subdocument drops
+    // the provider refund reference and the payout amount, so a later
+    // reconciliation could no longer match the refund to the payout it
+    // reverses (the Returns Center path already merges).
+    txn.payout = { ...(txn.payout || {}), status: 'refunded', processedAt: new Date() };
     txn.returnProcessing = false;
 
     await txn.save();
@@ -1849,9 +1857,13 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
     const returnLabelCost = Number(returnDoc?.labelCost) || 0;
     const totalPaid = txn.paymentBreakdown.totalPaid || 0;
     const itemPrice = txn.itemPrice || txn.paymentBreakdown?.subtotal || 0;
-    const refundAmount = responsibility === 'buyer'
-      ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
-      : totalPaid;
+    // One policy for both settlement paths. This route used to compute
+    // `itemPrice - label` on its own, so a buyer-remorse return of a discounted
+    // purchase refunded the list price minus the label even when the buyer had
+    // paid less than that.
+    const refundAmount = refundFor({
+      responsibility, totalPaid, itemPrice, labelCost: returnLabelCost,
+    }).refundAmount;
     // The card was charged only the cash remainder; the account-credit part goes
     // back to the balance, never to the card.
     const creditRefund = splitCreditRefund(txn, refundAmount);
@@ -1959,7 +1971,11 @@ router.post('/:transactionId/process-return', auth, validateOrderAccess, async (
       inspectionNotes,
       sellerInspectionProof: sellerPackingProof || [],
     };
-    txn.payout = { status: 'refunded', processedAt: new Date() };
+    // Keep the payout record's identity: replacing the whole subdocument drops
+    // the provider refund reference and the payout amount, so a later
+    // reconciliation could no longer match the refund to the payout it
+    // reverses (the Returns Center path already merges).
+    txn.payout = { ...(txn.payout || {}), status: 'refunded', processedAt: new Date() };
     txn.returnProcessing = false;
 
     await txn.save();
@@ -2219,7 +2235,11 @@ router.post('/:transactionId/resolve-dispute', auth, validateOrderAccess, async 
           resolution: 'refund',
           resolutionNotes: notes || '',
         };
-        txn.payout = { status: 'refunded', processedAt: new Date() };
+        // Keep the payout record's identity: replacing the whole subdocument
+        // drops the provider refund reference and the payout amount, so a later
+        // reconciliation could no longer match the refund to the payout it
+        // reverses (the Returns Center path already merges).
+        txn.payout = { ...(txn.payout || {}), status: 'refunded', processedAt: new Date() };
         await txn.save();
         // After the save, so the idempotency marker is not overwritten by this
         // document's stale copy of paymentBreakdown.

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { FaFire, FaChartLine, FaSync, FaClock, FaEye, FaRetweet, FaComment, FaHeart } from 'react-icons/fa';
 import api from '../services/api';
 import { displayDateTime } from '../utils/helpers';
+import { listFrom } from '../utils/payload';
 import { toast } from 'react-toastify';
 
 const Trends = () => {
@@ -23,7 +24,7 @@ const Trends = () => {
       const endpoint = activeTab === 'viral' ? '/trends/viral' : '/trends';
       const res = await api.get(endpoint, { params: { timeframe } });
       if (seq !== fetchSeqRef.current) return; // superseded by a newer request
-      setTrends(res.data || []);
+      setTrends(listFrom(res.data, ['trends']));
     } catch (error) {
       if (seq === fetchSeqRef.current) console.error('Error fetching trends:', error);
       toast.error('Could not load trends');

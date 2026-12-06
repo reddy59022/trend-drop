@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { FaUsers, FaPlus, FaTrophy, FaBullhorn, FaCrown, FaUserFriends } from 'react-icons/fa';
 import api from '../services/api';
+import { listFrom } from '../utils/payload';
 import { toast } from 'react-toastify';
 
 const SellerCommunities = () => {
@@ -32,7 +33,7 @@ const SellerCommunities = () => {
     setLoading(true);
     try {
       const res = await api.get('/seller-communities');
-      setCommunities(res.data || []);
+      setCommunities(listFrom(res.data, ['communities']));
     } catch (error) {
       console.error('Error fetching communities:', error);
       toast.error('Could not load communities');
@@ -75,7 +76,10 @@ const SellerCommunities = () => {
     }
     try {
       const res = await api.get(`/seller-communities/${communityId}/leaderboard`);
-      setLeaderboards((prev) => ({ ...prev, [communityId]: res.data || [] }));
+      setLeaderboards((prev) => ({
+        ...prev,
+        [communityId]: listFrom(res.data, ['leaderboard', 'entries', 'sellers']),
+      }));
     } catch (error) {
       console.error('Error fetching leaderboard:', error);
       toast.error('Could not load the leaderboard');

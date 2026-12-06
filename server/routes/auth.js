@@ -372,17 +372,22 @@ router.post('/login', async (req, res) => {
     const { email, password } = req.body;
 
     if (!email || !password) {
+      // The throttle must not count this: no password was compared, so an
+      // attacker who knows an address could otherwise lock its owner out.
+      res.locals.loginRequestMalformed = true;
       return res.status(400).json({ message: 'Email and password are required' });
     }
     // Hostile-input guard: `.toLowerCase()` on a non-string throws a TypeError
     // -> 500. A wrong-typed credential is simply an invalid credential, so it
     // gets the same message as a bad email/password (nothing extra leaked).
     if (typeof email !== 'string' || typeof password !== 'string') {
+      res.locals.loginRequestMalformed = true;
       return res.status(400).json({ message: 'Invalid email or password' });
     }
     // bcrypt cost grows with input; an oversized password can never be valid
     // (registration caps at 72 bytes) and is rejected before any hashing work.
     if (Buffer.byteLength(password, 'utf8') > 72 || password.length > 128) {
+      res.locals.loginRequestMalformed = true;
       return res.status(400).json({ message: 'Invalid email or password' });
     }
 
@@ -854,8 +859,16 @@ router.post('/reset-password', async (req, res) => {
       return res.status(400).json({ message: 'Password must be at most 72 characters' });
     }
 
+    // A reset link copied out of a mail client can carry surrounding
+    // whitespace; the token is a hex string, so trimming it can only recover
+    // the credential the person was sent.
+    const resetToken = token.trim();
+    if (!resetToken) {
+      return res.status(400).json({ message: 'Invalid or expired reset token' });
+    }
+
     const user = await User.findOne({
-      passwordResetToken: token,
+      passwordResetToken: resetToken,
       passwordResetExpires: { $gt: new Date() },
       deletedAt: null,
     });
@@ -1081,6 +1094,56 @@ router.put('/profile', auth, async (req, res) => {
       }
     }
 
+    // A profile link is rendered as a real anchor. Only http(s) URLs and bare
+    // handles belong there: `javascript:`/`data:` values are stored XSS, and
+    // the profile route is the only way they could ever be written.
+    if (req.body.socialLinks && typeof req.body.socialLinks === 'object') {
+      for (const [key, value] of Object.entries(req.body.socialLinks)) {
+        if (typeof value !== 'string') continue;
+        const scheme = value.trim().match(/^([a-z][a-z0-9+.-]*):/i);
+        if (scheme && !/^https?$/i.test(scheme[1])) {
+          return res.status(400).json({
+            message: `socialLinks.${key} must be an http(s) link or a handle`,
+          });
+        }
+      }
+    }
+
+    // A payout destination that cannot work is money that never arrives. These
+    // values are stored exactly as typed and only used at payout time, so an
+    // unchecked typo (or a non-address in the PayPal field) surfaced days
+    // later as a failed transfer. Validate the merged destination now.
+    if (req.body.payoutMethod && typeof req.body.payoutMethod === 'object') {
+      const currentPayout = user.payoutMethod?.toObject
+        ? user.payoutMethod.toObject()
+        : (user.payoutMethod || {});
+      const payout = { ...currentPayout, ...req.body.payoutMethod };
+      if (!['paypal', 'bank', 'stripe', ''].includes(payout.type)) {
+        return res.status(400).json({ message: 'payoutMethod.type must be paypal, bank or stripe' });
+      }
+      if (payout.type === 'paypal') {
+        const paypalEmail = String(payout.paypalEmail || '').trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(paypalEmail) || paypalEmail.length > 254) {
+          return res.status(400).json({ message: 'payoutMethod.paypalEmail must be a valid e-mail address' });
+        }
+      }
+      if (payout.type === 'bank') {
+        // Account numbers are not always all digits (IBANs and UK sort-code
+        // accounts carry letters), but a value with no digits at all can only
+        // be a typo: it would fail at the bank after the payout was attempted.
+        const accountNumber = String(payout.accountNumber || '').trim();
+        const routingNumber = String(payout.routingNumber || '').trim();
+        if (!/^[A-Za-z0-9 -]{4,34}$/.test(accountNumber) || !/\d{4}/.test(accountNumber)) {
+          return res.status(400).json({
+            message: 'payoutMethod.accountNumber must be 4 to 34 characters and include the account digits',
+          });
+        }
+        if (routingNumber && !/^\d{4,9}$/.test(routingNumber)) {
+          return res.status(400).json({ message: 'payoutMethod.routingNumber must be 4 to 9 digits' });
+        }
+      }
+    }
+
     // Every nested value is written into a String subdocument. A nested
     // object/array there used to reach Mongoose and surface as a 500 CastError;
     // it is a client mistake and must be a 400. Lengths mirror models/User.js.
@@ -1118,7 +1181,11 @@ router.put('/profile', auth, async (req, res) => {
     allowed.forEach(field => {
       if (field === 'shippingAddress') return;
       if (req.body[field] !== undefined) {
-        user[field] = req.body[field];
+        // Stored text is displayed verbatim; surrounding whitespace is a client
+        // artefact, not part of the name/bio/location the person typed.
+        user[field] = typeof req.body[field] === 'string'
+          ? req.body[field].trim()
+          : req.body[field];
       }
     });
 
@@ -1126,7 +1193,16 @@ router.put('/profile', auth, async (req, res) => {
     // them on the old market labelled GBP money as USD and recorded consent
     // against the country the person had already left.
     if (req.body.country !== undefined) {
-      if (user.balance) user.balance.currency = user.currency;
+      // A wallet that holds money is denominated in the currency it was earned
+      // in. Relabelling the same number as the new market's currency invents
+      // (or destroys) value; a market move only re-prices the marketplace.
+      const held = user.balance || {};
+      const funded = ['available', 'pending', 'reserve']
+        .some((key) => Number(held[key]) !== 0)
+        // reserveReleaseDate is a subdocument array, so check its length
+        // directly rather than Array.isArray.
+        || Number(held.reserveReleaseDate?.length || 0) > 0;
+      if (user.balance && !funded) user.balance.currency = user.currency;
       const consent = user.legalConsent?.toObject
         ? user.legalConsent.toObject()
         : (user.legalConsent || {});
@@ -1310,6 +1386,14 @@ router.delete('/account', auth, async (req, res) => {
         },
         $inc: { tokenVersion: 1 },
       },
+    );
+
+    // A deleted account must disappear from other people's follow graphs: the
+    // ObjectId left behind kept the deleted profile resolvable as a "following"
+    // entry and inflated follower counts forever.
+    await User.updateMany(
+      { $or: [{ followers: userId }, { following: userId }] },
+      { $pull: { followers: userId, following: userId } },
     );
 
     res.json({ message: 'Account deleted' });

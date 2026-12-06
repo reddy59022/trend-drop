@@ -100,6 +100,13 @@ const refundPurchasedLabels = async (labels = [], reason = 'purchase_failed') =>
   // unrecovered postage purchase is a direct platform loss and must never be
   // left to a log line alone (no Transaction row exists yet to carry the flag).
   for (const label of labels) {
+    if (!label || label.refundRequested) continue;
+    // Marked before the call: a failed batch already compensates what it
+    // bought, and the caller then compensates the same labelError again.
+    // Without the marker the carrier received two refund requests for one
+    // label and the second ("already refunded") answer was queued as a
+    // rejection.
+    label.refundRequested = true;
     await refundLabelOrQueue(label.shipmentId, { reason });
   }
 };
@@ -171,6 +178,7 @@ const refundLabelWithRetry = async (shipmentId, attempts = 2, meta = {}) => (
  */
 const compensateFailedLabels = async (labelError) => {
   for (const label of labelError?.purchasedLabels || []) {
+    if (label?.refundRequested) continue;
     await refundLabelWithRetry(label.shipmentId, 2, { reason: 'purchase_failed' });
   }
   if (labelError?.shipmentId && !labelError.labelRefunded) {

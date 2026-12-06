@@ -33,7 +33,10 @@ router.get('/', async (req, res) => {
         startDate = new Date(0); // All time
     }
 
-    const trends = await Trend.find({ timestamp: { $gte: startDate } })
+    // Both bounds: a provider post dated in the future (clock skew, bad data)
+    // passed every `$gte` window and stayed pinned at the top of the feed —
+    // including "today" — until its timestamp arrived.
+    const trends = await Trend.find({ timestamp: { $gte: startDate, $lte: new Date() } })
       .sort({ timestamp: -1 })
       .limit(limit);
 
@@ -48,7 +51,7 @@ router.get('/', async (req, res) => {
 // Fetch viral trends
 router.get('/viral', async (req, res) => {
   try {
-    const trends = await Trend.find({ isViral: true })
+    const trends = await Trend.find({ isViral: true, timestamp: { $lte: new Date() } })
       .sort({ timestamp: -1 })
       .limit(20);
 

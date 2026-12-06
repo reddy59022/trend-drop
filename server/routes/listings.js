@@ -829,6 +829,32 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       if (b !== undefined) updateData.available = b;
     }
 
+    // Stock is a promise: a listing with no units left must not be published
+    // (or re-published from a draft). Without this a sold-out draft became an
+    // active, "available" item every buyer clicked into a failed checkout.
+    if (updateData.status === 'active' || updateData.available === true) {
+      const effectiveQuantity = updateData.quantity !== undefined ? updateData.quantity : listing.quantity;
+      if (Number(effectiveQuantity) <= 0) {
+        return res.status(400).json({ message: 'A listing with no stock left cannot be published' });
+      }
+    }
+
+    // A live auction is a promise to bidders: their card holds are binding and
+    // the close job will crown a winner. Pausing or hiding the item mid-auction
+    // left them bidding on something checkout could no longer sell (DELETE
+    // /:id already refuses exactly this).
+    if (updateData.status === 'draft' || updateData.available === false) {
+      const liveAuction = await Auction.findOne({
+        listing: listing._id,
+        status: { $in: ['active', 'scheduled'] },
+      }).select('_id');
+      if (liveAuction) {
+        return res.status(400).json({
+          message: 'This listing has a live auction and cannot be paused. Cancel the auction first.',
+        });
+      }
+    }
+
     // Publishing (edit or un-draft) goes through the same readiness gate as
     // creation: no live listing without onboarding and a real ship-from.
     if (updateData.status === 'active' || updateData.available === true) {
@@ -893,7 +919,16 @@ router.put('/:id', auth, blockFlaggedSeller, (req, res, next) => {
       if (typeof shipsFrom !== 'string') {
         return res.status(400).json({ message: 'shipsFrom must be a country code' });
       }
-      updateData.shipsFrom = shipsFrom.trim().toUpperCase();
+      // Only a real market can be a ship-from: the market-visibility filter
+      // compares this against real country codes, so 'ZZ' stored fine and made
+      // the listing invisible in every market (the CSV importer already
+      // rejected it).
+      const normalizedShipsFrom = shipsFrom.trim().toUpperCase();
+      const { getAllCountryCodes } = require('../config/countries');
+      if (!getAllCountryCodes().includes(normalizedShipsFrom)) {
+        return res.status(400).json({ message: 'shipsFrom must be a supported country code' });
+      }
+      updateData.shipsFrom = normalizedShipsFrom;
     }
 
     const shippingUpdate = {};
@@ -1130,6 +1165,14 @@ router.delete('/:id', auth, async (req, res) => {
 router.post('/:id/boost', auth, async (req, res) => {
   try {
     const { tier, durationDays } = req.body;
+
+    // The tier is an enum in the schema: an unknown value used to be written
+    // verbatim, save() threw ValidationError and the seller got a 500 while
+    // calculateBoostFee had quietly charged the standard fee instead.
+    const BOOST_TIERS = ['standard', 'premium', 'elite'];
+    if (tier !== undefined && tier !== null && !BOOST_TIERS.includes(String(tier))) {
+      return res.status(400).json({ message: `Boost tier must be one of: ${BOOST_TIERS.join(', ')}` });
+    }
 
     // Enforce the documented boost window (config: min 7 / max 30 days).
     // Without this, sellers could self-boost for years, use negative

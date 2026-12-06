@@ -62,19 +62,26 @@ const applyTransactionToShipment = (shipment, transaction, options = {}) => {
   const nextRank = SHIPMENT_RANK[nextStatus] ?? 0;
   if (nextRank > currentRank) {
     shipment.status = nextStatus;
-    if (nextStatus === 'delivered' || nextStatus === 'confirmed') {
-      let deliveredStamp = timestampFor(transaction);
-      // A reconciled parcel whose carrier data predates this mirror has no
-      // carrier timestamp; use when the transaction actually reached delivered
-      // instead of inventing the reconciliation time (which restarted the
-      // return window). Live webhooks pass no fallback.
-      if (!deliveredStamp && options.fallbackDeliveredAt) {
-        const parsed = new Date(options.fallbackDeliveredAt);
-        if (!Number.isNaN(parsed.getTime())) deliveredStamp = parsed;
-      }
-      if (deliveredStamp) shipment.deliveredAt = shipment.deliveredAt || deliveredStamp;
-    }
     touched = true;
+  }
+  // Date the delivery even when the parcel is ALREADY ranked delivered. A
+  // parcel mirrored before the carrier timestamp reached the transaction kept
+  // deliveredAt null forever, and the return window and the escrow clock are
+  // both measured from that stamp.
+  if ((nextStatus === 'delivered' || nextStatus === 'confirmed') && !shipment.deliveredAt) {
+    let deliveredStamp = timestampFor(transaction);
+    // A reconciled parcel whose carrier data predates this mirror has no
+    // carrier timestamp; use when the transaction actually reached delivered
+    // instead of inventing the reconciliation time (which restarted the
+    // return window). Live webhooks pass no fallback.
+    if (!deliveredStamp && options.fallbackDeliveredAt) {
+      const parsed = new Date(options.fallbackDeliveredAt);
+      if (!Number.isNaN(parsed.getTime())) deliveredStamp = parsed;
+    }
+    if (deliveredStamp) {
+      shipment.deliveredAt = deliveredStamp;
+      touched = true;
+    }
   }
 
   // Tracking details belong to this seller's parcel, even when another

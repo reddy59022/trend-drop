@@ -89,7 +89,24 @@ const retryQueuedLabelRefunds = async (limit = 50) => {
   }).sort({ nextAttemptAt: 1 }).limit(limit);
 
   const summary = { checked: tasks.length, recovered: 0, failed: 0, rejected: 0 };
-  for (const task of tasks) {
+  const now = new Date();
+  const CLAIM_MS = 5 * 60 * 1000;
+  for (const candidate of tasks) {
+    // CLAIM THE ROW BEFORE CALLING THE CARRIER. Two overlapping drains both
+    // read the same pending task and both asked the provider for the same
+    // refund; the loser's "already refunded" answer was then written over the
+    // winner's success as a rejection. The claim also moves nextAttemptAt past
+    // the lease, so a crashed drain's row becomes eligible again.
+    // eslint-disable-next-line no-await-in-loop
+    const task = await LabelRefund.findOneAndUpdate(
+      { _id: candidate._id, status: 'pending', nextAttemptAt: { $lte: new Date() } },
+      { $set: { nextAttemptAt: new Date(now.getTime() + CLAIM_MS) } },
+      { new: true },
+    ).catch((claimError) => {
+      console.error('Label refund queue claim failed:', claimError.message);
+      return null;
+    });
+    if (!task) continue;
     // Each row is advanced with an ATOMIC update. The old task.save() threw
     // VersionError for one stale document and aborted the whole drain, so
     // every later queued refund waited (or never ran).

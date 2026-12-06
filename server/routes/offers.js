@@ -35,8 +35,11 @@ router.param('id', (req, res, next, id) => {
 // "proceed to purchase" on an item that can never be bought (the purchase
 // gate then fails with a confusing error). Returns false when it responded.
 async function assertListingPurchasable(offer, res) {
-  const listing = await Listing.findById(offer.listing).select('_id status available sold');
-  if (!listing || listing.status !== 'active' || !listing.available || listing.sold) {
+  const listing = await Listing.findById(offer.listing).select('_id status available sold quantity');
+  // Stock is part of "purchasable": an out-of-stock item cannot be bought, so
+  // accepting a price on it handed the buyer a 24h window checkout refused.
+  if (!listing || listing.status !== 'active' || !listing.available || listing.sold
+    || (listing.quantity !== undefined && Number(listing.quantity) <= 0)) {
     res.status(400).json({ message: 'Listing is no longer available' });
     return false;
   }
@@ -109,7 +112,8 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ message: 'Cannot offer on your own listing' });
     }
 
-    if (listing.status !== 'active' || !listing.available || listing.sold) {
+    if (listing.status !== 'active' || !listing.available || listing.sold
+      || (listing.quantity !== undefined && Number(listing.quantity) <= 0)) {
       return res.status(400).json({ message: 'Listing is no longer available' });
     }
 
@@ -822,6 +826,11 @@ router.patch('/:id/counter', auth, async (req, res) => {
       });
     }
     if (!assertOfferNotExpired(offer, res)) return;
+
+    // A counter is a live price on the item, so it needs the same purchasable
+    // gate as an accept: a sold or out-of-stock listing must not keep
+    // negotiating a deal nobody can complete.
+    if (!(await assertListingPurchasable(offer, res))) return;
 
     // Validate counter amount
     const numericCounter = Number(counterAmount);

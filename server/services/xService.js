@@ -32,9 +32,11 @@ const fetchTrends = async () => {
     };
     // One post missing an id/author would fail the whole bulkWrite and lose
     // every other trend, so unusable rows are dropped instead.
+    // A blank (or whitespace-only) text passed the string check and was stored
+    // as a trend that renders as an empty card in every trend surface.
     const trends = posts
       .filter((post) => post && post.id !== undefined && post.id !== null
-        && String(post.id).trim() && typeof post.text === 'string'
+        && String(post.id).trim() && typeof post.text === 'string' && post.text.trim()
         && typeof post.author === 'string' && post.author.trim())
       .map((post) => {
         const likes = toCount(post.likes);
@@ -46,7 +48,7 @@ const fetchTrends = async () => {
         return {
           postId: String(post.id).slice(0, 200),
           // Bound what a third party can force into our documents.
-          text: post.text.slice(0, 2000),
+          text: post.text.trim().slice(0, 2000),
           author: post.author.slice(0, 200),
           hashtags: Array.isArray(post.hashtags)
             ? post.hashtags.filter((tag) => typeof tag === 'string').slice(0, 30).map((tag) => tag.slice(0, 100))

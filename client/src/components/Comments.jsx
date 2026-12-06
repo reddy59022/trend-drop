@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { FaComment, FaHeart, FaReply, FaPaperPlane } from 'react-icons/fa';
 import { toast } from 'react-toastify';
+import { listFrom } from '../utils/payload';
 
 const Comments = ({ listingId }) => {
   const { user } = useAuth();
@@ -14,7 +15,7 @@ const Comments = ({ listingId }) => {
   const fetchComments = useCallback(async () => {
     try {
       const res = await api.get(`/comments/${listingId}`);
-      setComments(res.data.comments || []);
+      setComments(listFrom(res.data, ['comments']));
     } catch (error) {
       console.error('Failed to fetch comments', error);
       toast.error('Could not load comments');

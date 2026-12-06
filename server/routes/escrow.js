@@ -99,35 +99,74 @@ router.post('/initiate', auth, async (req, res) => {
       });
     }
     
-    // Initialize escrow
-    transaction.escrow = {
-      status: 'active',
-      amount,
-      initiatedAt: new Date(),
-      releaseConditions: {
-        buyerConfirmed: false,
-        sellerConfirmed: false,
-        inspectionPeriodDays: 7,
-      },
-    };
-    
-    await transaction.save();
-    
-    // Notify seller
-    const seller = await User.findById(transaction.seller);
-    if (seller) {
-      seller.notifications.unshift({
-        type: 'sale',
-        listing: transaction.listing,
-        transaction: transaction._id,
-        message: 'Escrow initiated for this transaction. Funds will be held until both parties confirm satisfaction.',
+    // A sale whose money was already returned must never enter escrow: the
+    // release path would later pay the seller out of platform funds for a
+    // purchase the buyer had refunded. The status field can lag a refund, so
+    // the payout/cancellation ledger is consulted as well.
+    if (transaction.status === 'refunded'
+      || transaction.payout?.status === 'refunded'
+      || Number(transaction.cancellation?.refundAmount) > 0) {
+      return res.status(400).json({
+        message: 'This transaction has already been refunded, so escrow cannot be started.',
       });
-      await seller.save();
     }
-    
+
+    // ATOMIC START: the checks above are only a fast fail. Writing the whole
+    // document back with save() threw VersionError (500) whenever anything else
+    // touched the order (shipment sync, payout, a confirmation) and could
+    // clobber a dispute filed in the same instant. This guarded transition owns
+    // the start, and the loser is told the order changed.
+    const started = await Transaction.findOneAndUpdate(
+      {
+        _id: transaction._id,
+        status: { $in: [...ESCROW_START_STATUSES] },
+        'escrow.status': { $in: [null, 'inactive'] },
+      },
+      {
+        $set: {
+          escrow: {
+            status: 'active',
+            amount,
+            initiatedAt: new Date(),
+            releaseConditions: {
+              buyerConfirmed: false,
+              sellerConfirmed: false,
+              inspectionPeriodDays: 7,
+            },
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!started) {
+      return res.status(409).json({
+        message: 'Escrow could not be started: the order changed in the meantime. Please retry.',
+      });
+    }
+
+    // Atomic prepend: unshift() + save() on the seller failed the whole escrow
+    // request (the buyer saw a 500 and a second attempt answered "already
+    // active") whenever the account document was being written elsewhere.
+    await User.updateOne(
+      { _id: transaction.seller },
+      {
+        $push: {
+          notifications: {
+            $each: [{
+              type: 'sale',
+              listing: transaction.listing,
+              transaction: transaction._id,
+              message: 'Escrow initiated for this transaction. Funds will be held until both parties confirm satisfaction.',
+            }],
+            $position: 0,
+          },
+        },
+      },
+    );
+
     res.json({
       message: 'Escrow initiated successfully',
-      transaction,
+      transaction: started,
       estimatedReleaseDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     });
   } catch (error) {
@@ -361,27 +400,51 @@ router.post('/dispute', auth, async (req, res) => {
       });
     }
     
-    transaction.escrow.status = 'disputed';
-    transaction.escrow.dispute = {
-      reason: reasonText,
-      evidence: evidenceList.map((entry) => entry.trim()),
-      disputedAt: new Date(),
-      disputedBy: req.user._id,
-    };
-    
-    // Notify seller
-    const seller = await User.findById(transaction.seller);
-    if (seller) {
-      seller.notifications.unshift({
-        type: 'sale',
-        listing: transaction.listing,
-        transaction: transaction._id,
-        message: `Escrow disputed: ${reason}. Please respond within 48 hours.`,
-      });
-      await seller.save();
+    // ATOMIC TRANSITION: save()ing the whole document both failed with a
+    // VersionError (500) on any concurrent order write AND could overwrite a
+    // `released` escrow — re-opening a hold the seller had already been paid
+    // for. Only an escrow that is still active may become disputed.
+    const disputed = await Transaction.findOneAndUpdate(
+      {
+        _id: transaction._id,
+        status: { $in: [...ESCROW_ELIGIBLE_STATUSES] },
+        'escrow.status': 'active',
+      },
+      {
+        $set: {
+          'escrow.status': 'disputed',
+          'escrow.dispute': {
+            reason: reasonText,
+            evidence: evidenceList.map((entry) => entry.trim()),
+            disputedAt: new Date(),
+            disputedBy: req.user._id,
+          },
+        },
+      },
+      { new: true },
+    );
+    if (!disputed) {
+      return res.status(409).json({ message: 'Escrow is no longer active for this transaction' });
     }
-    
-    await transaction.save();
+
+    // Notify seller. The message carries the VALIDATED (trimmed) reason, not
+    // the raw request value, so the seller reads the same text that was stored.
+    await User.updateOne(
+      { _id: transaction.seller },
+      {
+        $push: {
+          notifications: {
+            $each: [{
+              type: 'sale',
+              listing: transaction.listing,
+              transaction: transaction._id,
+              message: `Escrow disputed: ${reasonText}. Please respond within 48 hours.`,
+            }],
+            $position: 0,
+          },
+        },
+      },
+    );
 
     // Buyer-initiated escrow dispute on a new seller's early order triggers
     // the probation review (idempotent with any parallel return request).
@@ -390,12 +453,12 @@ router.post('/dispute', auth, async (req, res) => {
       issueType: 'escrow_dispute',
       orderId: transaction._id,
       buyerId: req.user._id,
-      detail: reason,
+      detail: reasonText,
     });
 
     res.json({
       message: 'Escrow disputed. Seller has been notified.',
-      transaction,
+      transaction: disputed,
     });
   } catch (error) {
     console.error('Escrow dispute error:', error);

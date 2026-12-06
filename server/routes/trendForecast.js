@@ -7,6 +7,18 @@ const TrendForecast = require('../models/TrendForecast');
 const TrendAlert = require('../models/TrendAlert');
 const Listing = require('../models/Listing');
 
+// A trending pick must be something a shopper can actually open and buy. The
+// populate used to be returned verbatim, so a deleted listing (null) or one
+// that had since sold out was advertised as trending on every forecast card.
+const isPurchasable = (listing) => Boolean(listing)
+  && listing.status === 'active'
+  && listing.sold !== true
+  && listing.available !== false
+  && (listing.quantity === undefined || listing.quantity === null || listing.quantity > 0);
+const liveTrendingItems = (forecast) => (Array.isArray(forecast.trendingItems) ? forecast.trendingItems : [])
+  .filter((item) => isPurchasable(item.listing));
+const LISTING_SELECT = 'title price images category status sold available quantity';
+
 // GET /api/trend-forecast - Get trend forecasts for all categories
 router.get('/', auth, async (req, res) => {
   try {
@@ -14,11 +26,15 @@ router.get('/', auth, async (req, res) => {
     // per category per regeneration, and the public response was unbounded.
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 50), 50));
     const forecasts = await TrendForecast.find({ isActive: true })
-      .populate('trendingItems.listing', 'title price images category')
+      .populate('trendingItems.listing', LISTING_SELECT)
       .sort({ confidence: -1, lastUpdated: -1 })
-      .limit(limit);
+      .limit(limit)
+      .lean();
 
-    res.json(forecasts);
+    res.json(forecasts.map((forecast) => ({
+      ...forecast,
+      trendingItems: liveTrendingItems(forecast),
+    })));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch trend forecasts' });
   }
@@ -43,9 +59,13 @@ router.get('/personalized', auth, async (req, res) => {
     })
       .sort({ confidence: -1, lastUpdated: -1 })
       .limit(50)
-      .populate('trendingItems.listing', 'title price images category');
+      .populate('trendingItems.listing', LISTING_SELECT)
+      .lean();
 
-    res.json(forecasts);
+    res.json(forecasts.map((forecast) => ({
+      ...forecast,
+      trendingItems: liveTrendingItems(forecast),
+    })));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch personalized trends' });
   }
@@ -65,16 +85,22 @@ router.get('/alerts', auth, async (req, res) => {
 // GET /api/trend-forecast/:category - Get forecast for specific category
 router.get('/:category', auth, async (req, res) => {
   try {
+    // A category padded by the client (' Women ') used to answer 404 for a row
+    // that exists: the path segment was matched untrimmed.
+    const category = String(req.params.category || '').trim();
+    if (!category) {
+      return res.status(400).json({ message: 'category is required' });
+    }
     const forecast = await TrendForecast.findOne({
-      category: req.params.category,
+      category,
       isActive: true
-    }).populate('trendingItems.listing', 'title price images category');
+    }).populate('trendingItems.listing', LISTING_SELECT);
 
     if (!forecast) {
       return res.status(404).json({ message: 'No forecast found for this category' });
     }
 
-    res.json(forecast);
+    res.json({ ...forecast.toObject(), trendingItems: liveTrendingItems(forecast) });
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch category forecast' });
   }
@@ -83,16 +109,20 @@ router.get('/:category', auth, async (req, res) => {
 // GET /api/trend-forecast/:category/trending - Get trending items for category
 router.get('/:category/trending', auth, async (req, res) => {
   try {
+    const category = String(req.params.category || '').trim();
+    if (!category) {
+      return res.status(400).json({ message: 'category is required' });
+    }
     const forecast = await TrendForecast.findOne({
-      category: req.params.category,
+      category,
       isActive: true
-    }).populate('trendingItems.listing', 'title price images category');
+    }).populate('trendingItems.listing', LISTING_SELECT);
 
     if (!forecast) {
       return res.status(404).json({ message: 'No forecast found for this category' });
     }
 
-    res.json(forecast.trendingItems || []);
+    res.json(liveTrendingItems(forecast));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch trending items' });
   }
@@ -120,9 +150,15 @@ router.post('/generate', auth, validateGenerateBody, adminAuth, async (req, res)
 
     // Get listings for the category to analyze (only the ids are needed, and
     // the scan is bounded: ten items are kept out of it).
+    // A listing that is sold out or hidden from the catalog must never be
+    // promoted as trending: `status: 'active'` alone still matched rows that
+    // had sold out through the last unit.
     const listings = await Listing.find({
       category: categoryName,
-      status: 'active'
+      status: 'active',
+      available: true,
+      sold: false,
+      quantity: { $gt: 0 },
     }).select('_id').sort({ createdAt: -1 }).limit(500);
 
     // Simple ML simulation - calculate demand based on recent views/sales

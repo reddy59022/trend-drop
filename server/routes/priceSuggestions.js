@@ -3,12 +3,18 @@ const router = express.Router();
 const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
 const { sortByUsdPrice } = require('../utils/usdPriceSort');
+const { escapeRegex } = require('../utils/validators');
 
 // ===================== PRICE SUGGESTION AI =====================
 // ML-based price recommendations based on market data
 
-// Condition multipliers
+// Condition multipliers. The keys must cover what the Listing schema actually
+// accepts ('New with tags', 'New without tags', …): the table only knew
+// 'New'/'Like New', so the most common real condition fell through to the 1.0
+// default and was suggested at the same price as a brand-new tagged item.
 const CONDITION_MULTIPLIERS = {
+  'New with tags': 1.0,
+  'New without tags': 0.9,
   New: 1.0,
   'Like New': 0.85,
   Good: 0.7,
@@ -142,8 +148,15 @@ router.post('/similar', auth, async (req, res) => {
       available: false,
     };
     
-    if (category) searchQuery.category = category;
-    if (brand) searchQuery.brand = brand;
+    // Category and brand are stored as typed by the seller, so an exact match
+    // missed the same value padded or in different case — a comparable that
+    // exists returned "no comparables". Brand is a regex here: escape it.
+    const trimmedCategory = typeof category === 'string' ? category.trim() : '';
+    const trimmedBrand = typeof brand === 'string' ? brand.trim() : '';
+    if (trimmedCategory) searchQuery.category = trimmedCategory;
+    if (trimmedBrand) {
+      searchQuery.brand = { $regex: escapeRegex(trimmedBrand), $options: 'i' };
+    }
     
     // Ranked by USD value: sorting the raw numbers listed a ¥25000 ($167) sale
     // above a $200 one. Seller is not populated here; callers only render the
@@ -166,14 +179,23 @@ router.post('/similar', auth, async (req, res) => {
 router.get('/trends', async (req, res) => {
   try {
     const { category } = req.query;
+    if (category !== undefined && typeof category !== 'string') {
+      return res.status(400).json({ message: 'category must be a string' });
+    }
     
     // Placeholder for actual trend data (would integrate with analytics service)
-    const trendingCategories = [
+    const allCategories = [
       { category: 'Electronics', trend: 'up', changePercent: 15 },
       { category: 'Sneakers', trend: 'up', changePercent: 22 },
       { category: 'Designer', trend: 'stable', changePercent: 2 },
       { category: 'Vintage', trend: 'up', changePercent: 8 },
     ];
+    // `category` was destructured and then never used, so asking for one
+    // category returned every category's trend.
+    const wanted = typeof category === 'string' ? category.trim().toLowerCase() : '';
+    const trendingCategories = wanted
+      ? allCategories.filter((entry) => entry.category.toLowerCase() === wanted)
+      : allCategories;
     
     res.json({ trendingCategories });
   } catch (error) {

@@ -85,7 +85,15 @@ const applyOutboundTrackingEvent = async (transaction, {
   transaction.shipping.trackingHistory = transaction.shipping.trackingHistory || [];
   const duplicate = recordEvent && transaction.shipping.trackingHistory.some((entry) => (
     entry.status === status
-    && new Date(entry.timestamp).getTime() === eventTime.getTime()
+    && (
+      new Date(entry.timestamp).getTime() === eventTime.getTime()
+      // Exceptions never advance the order, so the scan itself is the only
+      // identity they have. A carrier clock running ahead is clamped to "now",
+      // which differs on every replay, so a redelivered exception webhook
+      // appended a second copy of the same event to the buyer's timeline.
+      || (status === 'exception'
+        && (entry.description || '') === (description || meta.description || ''))
+    )
   ));
   if (recordEvent && !duplicate) {
     transaction.shipping.trackingHistory.push({
@@ -100,9 +108,15 @@ const applyOutboundTrackingEvent = async (transaction, {
 
   if (advances) {
     transaction.status = canonicalLifecycleState(status);
-    if (status === 'delivered') {
-      transaction.shipping.actualDelivery = eventTime;
-    }
+  }
+  // Date the delivery even when this scan does not advance the order (it was
+  // already marked delivered by an admin close or a reconciliation). Escrow
+  // release and the return window are measured from actualDelivery, so a
+  // delivered order without one froze both clocks.
+  let stampedDelivery = false;
+  if (status === 'delivered' && !transaction.shipping.actualDelivery) {
+    transaction.shipping.actualDelivery = eventTime;
+    stampedDelivery = true;
   }
   const previousTrackingNumber = transaction.shipping.trackingNumber;
   // Only the FIRST tracking number is authoritative. Letting an event rewrite
@@ -112,7 +126,7 @@ const applyOutboundTrackingEvent = async (transaction, {
     transaction.shipping.trackingNumber = trackingNumber;
   }
 
-  if (recordEvent || (trackingNumber && trackingNumber !== previousTrackingNumber)) {
+  if (recordEvent || stampedDelivery || (trackingNumber && trackingNumber !== previousTrackingNumber)) {
     await transaction.save();
   }
   // The carrier event is authoritative for the transaction. Mirror it onto the

@@ -233,6 +233,13 @@ router.post('/share/:offerId', auth, async (req, res) => {
       return res.status(403).json({ message: 'Not authorized to share this offer' });
     }
 
+    // Only a live price can be passed on. Sharing a declined, expired or
+    // completed offer re-issued a dead negotiation as fresh pending offers to
+    // friends at a price the seller had already refused.
+    if (!['pending', 'countered', 'buyer_countered', 'accepted'].includes(offer.status)) {
+      return res.status(400).json({ message: `This offer is ${offer.status} and can no longer be shared` });
+    }
+
     // The price being shared must still be buyable: sharing a dead listing
     // notified friends and created offers nothing could ever be purchased from.
     const shareListing = await Listing.findById(offer.listing)

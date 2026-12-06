@@ -68,8 +68,13 @@ async function currentSubscription(sellerId) {
 
   if (subscription && subscription.tier !== 'free' && subscription.endDate
       && new Date(subscription.endDate).getTime() <= Date.now()) {
-    subscription.status = 'expired';
-    await subscription.save();
+    // ATOMIC CLOSE: saving the document here threw VersionError (500) on any
+    // concurrent write, so the account page failed to load entirely. The
+    // transition is one guarded update and never blocks the read.
+    await Subscription.updateOne(
+      { _id: subscription._id, status: 'active' },
+      { $set: { status: 'expired' } },
+    );
     subscription = null;
   }
 
@@ -253,8 +258,24 @@ router.post('/confirm', auth, async (req, res) => {
       subscription = await Subscription.create({ seller: req.user._id, ...fields });
     }
 
+    // The card is captured and the plan is already active at this point. A
+    // failed write of the back-reference used to throw, delete the payment
+    // record and answer 500 — charging the seller for a plan the response said
+    // had failed, with no record of which payment paid for it. The link is
+    // therefore best effort; the unique paymentIntentId remains the replay
+    // guard either way.
     paymentRecord.subscription = subscription._id;
-    await paymentRecord.save();
+    try {
+      await paymentRecord.save();
+    } catch (linkError) {
+      console.error('Subscription payment link failed:', linkError.message);
+      await SubscriptionPayment.updateOne(
+        { _id: paymentRecord._id },
+        { $set: { subscription: subscription._id } },
+      ).catch((updateError) => {
+        console.error('Subscription payment relink failed:', updateError.message);
+      });
+    }
 
     return res.json({ subscription, payment: {
       paymentIntentId,
@@ -288,17 +309,30 @@ router.post('/cancel', auth, async (req, res) => {
     }
 
     if (!subscription.endDate || new Date(subscription.endDate).getTime() <= Date.now()) {
-      subscription.status = 'expired';
-      await subscription.save();
+      await Subscription.updateOne(
+        { _id: subscription._id, status: 'active' },
+        { $set: { status: 'expired' } },
+      );
       return res.status(400).json({ message: 'Subscription period has already ended' });
     }
 
-    subscription.cancelAtPeriodEnd = true;
-    await subscription.save();
+    // ATOMIC CANCEL: read-modify-save answered 500 (and silently kept the plan
+    // renewing) when the same row was written concurrently — including the
+    // read path that closes an expired period.
+    const canceled = await Subscription.findOneAndUpdate(
+      { _id: subscription._id, status: 'active' },
+      { $set: { cancelAtPeriodEnd: true } },
+      { new: true },
+    );
+    if (!canceled) {
+      return res.status(409).json({
+        message: 'Subscription changed while cancelling. Please retry.',
+      });
+    }
 
     res.json({
       message: 'Subscription will end at the close of the current billing period',
-      subscription,
+      subscription: canceled,
     });
   } catch (error) {
     res.status(500).json({ message: 'Failed to cancel subscription' });

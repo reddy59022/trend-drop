@@ -108,10 +108,14 @@ async function verifyEmailToken(token) {
   if (typeof token !== 'string' || !token.trim()) {
     throw new VerificationError(400, 'A valid verification token is required');
   }
+  // A link opened from a mail client is often copied with surrounding
+  // whitespace or a trailing newline. The token itself is a hex string, so
+  // normalising it before the lookup can only rescue a real credential.
+  const normalizedToken = token.trim();
 
   const pending = await PendingUser.findOneAndUpdate(
     {
-      verificationToken: token,
+      verificationToken: normalizedToken,
       verificationTokenExpires: { $gt: new Date() },
     },
     {
@@ -125,13 +129,13 @@ async function verifyEmailToken(token) {
 
   if (pending) {
     try {
-      return await createUserFromPending(pending, token);
+      return await createUserFromPending(pending, normalizedToken);
     } catch (error) {
       await PendingUser.updateOne(
         { _id: pending._id },
         {
           $set: {
-            verificationToken: token,
+            verificationToken: normalizedToken,
             verificationTokenExpires: pending.verificationTokenExpires,
             expiresAt: pending.expiresAt,
           },
@@ -142,7 +146,7 @@ async function verifyEmailToken(token) {
   }
 
   const user = await User.findOne({
-    verificationToken: token,
+    verificationToken: normalizedToken,
     verificationTokenExpires: { $gt: new Date() },
   });
   if (!user) {
@@ -156,7 +160,7 @@ async function verifyEmailToken(token) {
   user.verificationToken = null;
   user.verificationTokenExpires = null;
   await user.save();
-  return { user, referral: null, created: false, token };
+  return { user, referral: null, created: false, token: normalizedToken };
 }
 
 module.exports = { verifyEmailToken, createUserFromPending, VerificationError };

@@ -4,6 +4,7 @@ import { FaSearch, FaCamera, FaHeart, FaUsers, FaBolt, FaShieldAlt, FaGlobeAmeri
 import api from '../services/api';
 import ListingCard from '../components/ListingCard';
 import { countryName, isMarketEmpty } from '../utils/helpers';
+import { listFrom } from '../utils/payload';
 
 const LOADING_SKELETONS = 4;
 
@@ -42,8 +43,10 @@ const Home = () => {
         // Marketplace numbers are decoration, never a reason to fail the page.
         api.get('/listings/marketplace-stats').catch(() => null),
       ]);
-      setTrending(trendingRes.data.listings || []);
-      setNewArrivals(newRes.data.listings || []);
+      // A malformed body (`listings: {}`) used to reach `.map` and blank the
+      // whole landing page.
+      setTrending(listFrom(trendingRes.data, ['listings', 'docs']));
+      setNewArrivals(listFrom(newRes.data, ['listings', 'docs']));
       setMarket(marketRes && marketRes.data ? marketRes.data : null);
     } catch (error) {
       console.error('Error fetching listings:', error);

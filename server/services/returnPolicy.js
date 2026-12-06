@@ -65,6 +65,20 @@ const returnWindowDaysFor = ({ transaction, order } = {}) => {
     : PLATFORM_WINDOW_DAYS;
 };
 
+/**
+ * A usable Date, or null.
+ *
+ * Carrier webhooks and mirrors have handed us unparseable strings before. A
+ * truthiness check accepted them, and every window computed from the resulting
+ * Invalid Date was NaN — which compares false against "now", so a corrupt
+ * stamp made an item returnable forever instead of not returnable.
+ */
+const parseTimestamp = (value) => {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
 const shipmentForTransaction = (order, transaction) => {
   if (!order || !transaction?._id) return null;
   const transactionId = String(transaction._id);
@@ -83,17 +97,18 @@ const shipmentForTransaction = (order, transaction) => {
  * status write).
  */
 const deliveryFor = ({ transaction, shipment } = {}) => {
-  const carrier = transaction?.shipping?.actualDelivery;
-  if (carrier) return { at: new Date(carrier), basis: 'carrier' };
+  const carrier = parseTimestamp(transaction?.shipping?.actualDelivery);
+  if (carrier) return { at: carrier, basis: 'carrier' };
 
-  const confirmed = transaction?.buyerConfirmed?.confirmedAt;
-  if (confirmed) return { at: new Date(confirmed), basis: 'buyer_confirmation' };
+  const confirmed = parseTimestamp(transaction?.buyerConfirmed?.confirmedAt);
+  if (confirmed) return { at: confirmed, basis: 'buyer_confirmation' };
 
-  const parcelDelivered = shipment?.deliveredAt;
-  if (parcelDelivered) return { at: new Date(parcelDelivered), basis: 'parcel' };
+  const parcelDelivered = parseTimestamp(shipment?.deliveredAt);
+  if (parcelDelivered) return { at: parcelDelivered, basis: 'parcel' };
 
-  if (DELIVERED_TRANSACTION_STATUSES.includes(transaction?.status) && transaction?.updatedAt) {
-    return { at: new Date(transaction.updatedAt), basis: 'status' };
+  if (DELIVERED_TRANSACTION_STATUSES.includes(transaction?.status)) {
+    const statusAt = parseTimestamp(transaction?.updatedAt);
+    if (statusAt) return { at: statusAt, basis: 'status' };
   }
   if (DELIVERED_SHIPMENT_STATUSES.includes(shipment?.status)) {
     // The parcel says delivered but carries no timestamp; the order's last
@@ -101,9 +116,8 @@ const deliveryFor = ({ transaction, shipment } = {}) => {
     // that re-dated an item delivered weeks ago as delivered today and reopened
     // the return window (and the escrow clock). With no evidence at all the
     // delivery date is genuinely unknown and the caller must treat it as such.
-    if (transaction?.updatedAt) {
-      return { at: new Date(transaction.updatedAt), basis: 'parcel' };
-    }
+    const parcelAt = parseTimestamp(transaction?.updatedAt);
+    if (parcelAt) return { at: parcelAt, basis: 'parcel' };
     return { at: null, basis: 'none' };
   }
   return { at: null, basis: 'none' };
@@ -116,8 +130,8 @@ const isDelivered = ({ transaction, shipment } = {}) => (
   // arrived even while the lifecycle mirror still says "shipped". Those writes
   // land first, and refusing the item in that gap hid a delivered purchase from
   // the return picker and from the request gate alike.
-  || Boolean(transaction?.shipping?.actualDelivery)
-  || Boolean(transaction?.buyerConfirmed?.confirmedAt)
+  || Boolean(parseTimestamp(transaction?.shipping?.actualDelivery))
+  || Boolean(parseTimestamp(transaction?.buyerConfirmed?.confirmedAt))
 );
 
 /**
@@ -186,11 +200,20 @@ const evaluateReturnItem = ({
 };
 
 /** Deadline for a return (the delivery date plus the item's market window). */
-const returnDeadline = ({ transaction, order, deliveredAt } = {}) => {
-  const anchor = deliveredAt ? new Date(deliveredAt) : deliveryFor({ transaction }).at;
-  if (!anchor) {
-    return new Date(Date.now() + returnWindowDaysFor({ transaction, order }) * DAY_MS);
-  }
+const returnDeadline = ({ transaction, order, shipment, deliveredAt } = {}) => {
+  // The parcel's own delivery scan is delivery evidence too. Reading only the
+  // transaction made every order whose proof lives on the shipment fall back to
+  // "now", so the stored deadline was later than the window the picker showed.
+  const anchor = deliveredAt
+    ? parseTimestamp(deliveredAt)
+    : deliveryFor({
+      transaction,
+      shipment: shipment || shipmentForTransaction(order, transaction),
+    }).at;
+  // No delivery evidence means no deadline. Handing back `now + window`
+  // invented a fresh return window on every read, even for an item that never
+  // arrived.
+  if (!anchor) return null;
   return new Date(anchor.getTime() + returnWindowDaysFor({ transaction, order }) * DAY_MS);
 };
 

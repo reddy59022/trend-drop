@@ -7,6 +7,7 @@ import { getAIPreferences, updateAIPreferences, getAIRecommendations, generateAI
 import ListingCard from '../components/ListingCard';
 import { toast } from 'react-toastify';
 import { formatPrice } from '../utils/helpers';
+import { listFrom } from '../utils/payload';
 import useDialogA11y from '../hooks/useDialogA11y';
 
 const AIStylist = () => {
@@ -42,7 +43,7 @@ const AIStylist = () => {
           getAIRecommendations(),
           getAIPreferences().catch(() => ({ data: {} })),
         ]);
-        setRecommendations(recs.data || []);
+        setRecommendations(listFrom(recs.data, ['recommendations', 'listings']));
         const prefs = savedPrefs.data || {};
         setPreferences((prev) => ({
           ...prev,
@@ -53,10 +54,10 @@ const AIStylist = () => {
         }));
       } else if (activeTab === 'outfits') {
         const res = await getUserOutfits();
-        setOutfits(res.data || []);
+        setOutfits(listFrom(res.data, ['outfits']));
       } else if (activeTab === 'trends') {
         const res = await getAITrends();
-        setTrends(res.data || []);
+        setTrends(listFrom(res.data, ['trends']));
       }
     } catch (error) {
       console.error('Error fetching AI stylist data:', error);
@@ -77,7 +78,7 @@ const AIStylist = () => {
   const handleGenerateRecommendations = async () => {
     try {
       const res = await generateAIRecommendations();
-      setRecommendations(res.data || []);
+      setRecommendations(listFrom(res.data, ['recommendations', 'listings']));
     } catch (error) {
       console.error('Error generating recommendations:', error);
       toast.error('Could not generate recommendations');
@@ -127,7 +128,7 @@ const AIStylist = () => {
   const fetchUserOutfits = async () => {
     try {
       const res = await getUserOutfits();
-      setOutfits(res.data || []);
+      setOutfits(listFrom(res.data, ['outfits']));
     } catch (error) {
       console.error('Error fetching outfits:', error);
       toast.error('Could not load outfits');

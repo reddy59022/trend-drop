@@ -8,8 +8,23 @@ const { visibilityCountry, withCountryVisibility } = require('../utils/listingVi
 const { priceRangeClauses } = require('../utils/priceFilter');
 const { currencies, countryCurrencyMap } = require('../config/currencies');
 const { paginate } = require('../utils/pagination');
+const { paginateByUsdPrice } = require('../utils/usdPriceSort');
 
 const NOTIFY_FREQUENCIES = ['instant', 'daily', 'weekly', 'never'];
+// Every filter the results endpoint knows how to replay. An unknown key used to
+// be accepted with 201 and then dropped by the schema's strict subdocument, so
+// the client believed it had saved a filter that was silently discarded (the
+// /api/search/save alias already rejects unknown keys).
+const ALLOWED_FILTER_KEYS = ['category', 'brand', 'size', 'condition', 'sort', 'minPrice', 'maxPrice'];
+// The results endpoint only honours these; anything else fell back to
+// newest-first, so a typo produced confidently wrong ordering.
+const SORT_VALUES = ['newest', 'price_low', 'price_high', 'popular'];
+// Fields the saved-search result card renders, plus the sort keys.
+const RESULT_FIELDS = {
+  title: 1, price: 1, currency: 1, images: 1, category: 1, brand: 1, size: 1,
+  condition: 1, likesCount: 1, sold: 1, available: 1, quantity: 1,
+  shipsFrom: 1, createdAt: 1,
+};
 // Both values are stored and replayed on every results request (the brand
 // becomes a regex), so they share the bounds of the /api/search/save alias.
 const MAX_QUERY_LENGTH = 300;
@@ -39,6 +54,8 @@ const validateSavedSearchInput = ({ name, query, filters, notifyFrequency, email
     return 'filters must be an object';
   }
   if (filters) {
+    const unknownKey = Object.keys(filters).find((key) => !ALLOWED_FILTER_KEYS.includes(key));
+    if (unknownKey) return `Unknown filter: ${unknownKey}`;
     for (const field of ['category', 'brand', 'size', 'condition', 'sort']) {
       const value = filters[field];
       if (value !== undefined && value !== null && typeof value !== 'string') {
@@ -53,6 +70,22 @@ const validateSavedSearchInput = ({ name, query, filters, notifyFrequency, email
       if (value !== undefined && value !== null && (typeof value !== 'number' || !Number.isFinite(value))) {
         return `filters.${field} must be a number`;
       }
+    }
+    if (typeof filters.sort === 'string' && filters.sort && !SORT_VALUES.includes(filters.sort)) {
+      return `filters.sort must be one of ${SORT_VALUES.join(', ')}`;
+    }
+    // Both bounds are stored and replayed on every results call: a negative or
+    // inverted range is a saved search that can never match anything, which is
+    // a client error rather than a row that notifies forever.
+    if (typeof filters.minPrice === 'number' && filters.minPrice < 0) {
+      return 'filters.minPrice must not be negative';
+    }
+    if (typeof filters.maxPrice === 'number' && filters.maxPrice < 0) {
+      return 'filters.maxPrice must not be negative';
+    }
+    if (typeof filters.minPrice === 'number' && typeof filters.maxPrice === 'number'
+      && filters.minPrice > filters.maxPrice) {
+      return 'filters.minPrice must not exceed filters.maxPrice';
     }
   }
   if (notifyFrequency !== undefined && !NOTIFY_FREQUENCIES.includes(notifyFrequency)) {
@@ -167,25 +200,38 @@ router.get('/:id/results', auth, async (req, res) => {
     }
 
     let sortOption = { createdAt: -1 };
-    if (filters.sort === 'price_low') sortOption = { price: 1 };
-    else if (filters.sort === 'price_high') sortOption = { price: -1 };
+    // Price order compares what the items actually cost: sorting the raw
+    // `price` put a €50 listing (≈$54) below a $52 one in "lowest first". The
+    // catalog already orders by USD value; shared searches do the same.
+    let usdDirection = null;
+    if (filters.sort === 'price_low') usdDirection = 1;
+    else if (filters.sort === 'price_high') usdDirection = -1;
     // Listing has no 'likes.length' path — the maintained counter is
-    // likesCount (what the catalog and closet sort on).
-    else if (filters.sort === 'popular') sortOption = { likesCount: -1 };
+    // likesCount (what the catalog and closet sort on). `_id` breaks ties so a
+    // paged read of equally-liked results cannot repeat or skip a row.
+    else if (filters.sort === 'popular') sortOption = { likesCount: -1, _id: 1 };
 
     // The route hard-limited to 50 rows and reported `total: listings.length`,
     // so a search with more matches advertised 50 and the rest were
     // unreachable. Return real pagination like every other list endpoint.
-    const result = await paginate(Listing, {
-      page: Number(req.query.page) || 1,
-      limit: Number(req.query.limit) || 20,
-      maxLimit: 50,
-      sort: sortOption,
-      filter: withCountryVisibility(query, country),
-      select: 'title price currency images category brand size condition likesCount sold available quantity shipsFrom createdAt',
-      populate: { path: 'seller', select: 'name avatar' },
-      lean: true,
-    });
+    const result = usdDirection
+      ? await paginateByUsdPrice(Listing, {
+        page: Number(req.query.page) || 1,
+        limit: Number(req.query.limit) || 20,
+        direction: usdDirection,
+        filter: withCountryVisibility(query, country),
+        project: RESULT_FIELDS,
+      })
+      : await paginate(Listing, {
+        page: Number(req.query.page) || 1,
+        limit: Number(req.query.limit) || 20,
+        maxLimit: 50,
+        sort: sortOption,
+        filter: withCountryVisibility(query, country),
+        select: Object.keys(RESULT_FIELDS).join(' '),
+        populate: { path: 'seller', select: 'name avatar' },
+        lean: true,
+      });
 
     // Stamp lastChecked without making the read depend on a write. The old
     // `savedSearch.save()` threw a VersionError under concurrent reads (and

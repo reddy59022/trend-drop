@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { FaBox, FaWarehouse, FaSync, FaExclamationTriangle, FaRedo, FaBarcode } from 'react-icons/fa';
 import { toast } from 'react-toastify';
 import api from '../services/api';
+import { listFrom } from '../utils/payload';
 
 const InventoryManagement = () => {
   const { user } = useAuth();
@@ -30,7 +31,7 @@ const InventoryManagement = () => {
     setError(false);
     try {
       const res = await api.get('/inventory');
-      setInventory(res.data || []);
+      setInventory(listFrom(res.data, ['items', 'inventory']));
     } catch (error) {
       console.error('Error fetching inventory:', error);
       toast.error('Could not load inventory');

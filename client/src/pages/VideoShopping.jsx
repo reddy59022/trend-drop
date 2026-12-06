@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { useNavigate } from 'react-router-dom';
@@ -13,6 +13,9 @@ const VideoShopping = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [videos, setVideos] = useState([]);
+  // Like/share are counters on the server. A double tap used to send two and
+  // inflate the video's engagement analytics.
+  const engagementRef = useRef(new Set());
   const [showUpload, setShowUpload] = useState(false);
   const [selectedListing, setSelectedListing] = useState('');
   const [userListings, setUserListings] = useState([]);
@@ -102,23 +105,30 @@ const VideoShopping = () => {
     }
   };
 
-  const handleLike = async (videoId) => {
+  const withEngagement = async (key, request, failureMessage) => {
+    if (engagementRef.current.has(key)) return;
+    engagementRef.current.add(key);
     try {
-      await api.post(`/video-shopping/${videoId}/like`);
+      await request();
       fetchData();
     } catch (error) {
-      toast.error('Failed to like video');
+      toast.error(failureMessage);
+    } finally {
+      engagementRef.current.delete(key);
     }
   };
 
-  const handleShare = async (videoId) => {
-    try {
-      await api.post(`/video-shopping/${videoId}/share`);
-      fetchData();
-    } catch (error) {
-      toast.error('Failed to share video');
-    }
-  };
+  const handleLike = (videoId) => withEngagement(
+    `like:${videoId}`,
+    () => api.post(`/video-shopping/${videoId}/like`),
+    'Failed to like video',
+  );
+
+  const handleShare = (videoId) => withEngagement(
+    `share:${videoId}`,
+    () => api.post(`/video-shopping/${videoId}/share`),
+    'Failed to share video',
+  );
 
   if (loading) {
     return (

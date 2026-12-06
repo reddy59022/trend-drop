@@ -118,7 +118,11 @@ const Notifications = () => {
         const listingId = notification.listing?._id;
         return listingId ? `/listing/${listingId}` : '/search';
       }
-      default: return '#';
+      // Order notifications existed only to mark themselves read and navigate
+      // to '#': the purchase/shipping/review rows were dead ends.
+      case 'purchase': case 'shipping': case 'review':
+        return '/transactions';
+      default: return '/transactions';
     }
   };
 

@@ -73,6 +73,12 @@ const createLoginThrottle = ({
 
     res.on('finish', () => {
       const finishedAt = now();
+      // A malformed request (no password, wrong-typed credential, oversized
+      // password) never reached a bcrypt comparison. Counting it let anyone
+      // who knew an address lock the real owner out of their own account, so
+      // the login route marks those responses and they are ignored here.
+      if (res.locals && res.locals.loginRequestMalformed) return;
+
       // Only credential failures count. 429/5xx must not extend the block.
       if (res.statusCode >= 200 && res.statusCode < 400) {
         failures.delete(key);

@@ -24,10 +24,16 @@ router.get('/brands', async (req, res) => {
           brand: { $nin: [null, ''] },
         }, country),
       },
-      { $group: { _id: '$brand', count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
+      // Sellers spell the same brand inconsistently ('Nike' / 'nike'), and the
+      // raw field grouped those spellings separately: each duplicate took one
+      // of the 50 slots and split the brand's inventory between them. Group on
+      // the normalised value and keep the readable spelling for the label.
+      { $addFields: { _brandKey: { $toLower: { $trim: { input: '$brand' } } } } },
+      { $match: { _brandKey: { $ne: '' } } },
+      { $group: { _id: '$_brandKey', count: { $sum: 1 }, brand: { $first: { $trim: { input: '$brand' } } } } },
+      { $sort: { count: -1, _id: 1 } },
       { $limit: 50 },
-      { $project: { brand: '$_id', count: 1, _id: 0 } },
+      { $project: { _id: 0, brand: 1, count: 1 } },
     ]);
     
     res.json(brands.filter(b => b.brand));
@@ -65,10 +71,14 @@ router.get('/colors', async (req, res) => {
     
     const colors = await Listing.aggregate([
       { $match: match },
-      { $group: { _id: '$color', count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
+      // Same normalisation as the brand facet: 'Red' and 'red' are one colour,
+      // not two half-count facet entries competing for the 30 slots.
+      { $addFields: { _colorKey: { $toLower: { $trim: { input: '$color' } } } } },
+      { $match: { _colorKey: { $ne: '' } } },
+      { $group: { _id: '$_colorKey', count: { $sum: 1 }, color: { $first: { $trim: { input: '$color' } } } } },
+      { $sort: { count: -1, _id: 1 } },
       { $limit: 30 },
-      { $project: { color: '$_id', count: 1, _id: 0 } },
+      { $project: { _id: 0, color: 1, count: 1 } },
     ]);
     
     res.json(colors.filter(c => c.color));

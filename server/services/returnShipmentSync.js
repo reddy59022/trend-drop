@@ -254,6 +254,14 @@ async function recordReturnTrackingEvent({
     error.statusCode = 400;
     throw error;
   }
+  // No label exists before approval, so a carrier scan on a pending claim can
+  // only be fabricated (webhook/sandbox driver). It used to move the claim to
+  // 'shipped' with no parcel behind it, which then let the seller "receive" it.
+  if (returnRequest?.status === 'pending') {
+    const error = new Error('This return has not been approved, so it has no parcel to track');
+    error.statusCode = 400;
+    throw error;
+  }
 
   const previousCode = currentReturnTrackingCode(returnRequest, txn);
   const previousReturnStatus = returnRequest?.status || '';

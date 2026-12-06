@@ -271,7 +271,8 @@ router.post('/', auth, requireAuctionAccess, async (req, res) => {
     // Only a live, in-stock listing can be auctioned. Without this check a
     // seller could auction an item that is already sold, and closing that
     // auction would mint a second order for merchandise that is gone.
-    if (listing.status !== 'active' || listing.sold || listing.available === false) {
+    if (listing.status !== 'active' || listing.sold || listing.available === false
+      || (listing.quantity !== undefined && Number(listing.quantity) <= 0)) {
       return res.status(400).json({ message: 'Listing is not available for auction' });
     }
 
@@ -1000,6 +1001,29 @@ router.delete('/:id', auth, async (req, res) => {
       auction.streamInfo.endedAt = new Date();
     }
     await auction.save();
+
+    // A cancelled auction can never produce a winner, so the card holds its
+    // bid-intents created must be released now. The release-retry job only
+    // inspects closed auctions, so anything left `authorized` here kept the
+    // bidder's money frozen until their bank dropped the hold.
+    const openHolds = await AuctionBidAuthorization.find({
+      auction: auction._id,
+      status: 'authorized',
+    });
+    for (const hold of openHolds) {
+      try {
+        await releaseAuthorization(hold.paymentIntentId);
+      } catch (releaseError) {
+        // Still held at the provider: leave it `authorized` so a retry can
+        // free it instead of labelling a live hold as released.
+        console.error('Cancelled auction hold release failed:', releaseError.message);
+        continue;
+      }
+      await AuctionBidAuthorization.updateOne(
+        { _id: hold._id, status: 'authorized' },
+        { $set: { status: 'released', releasedAt: new Date() } },
+      );
+    }
 
     res.json({ message: 'Auction cancelled', auction: sanitizeAuction(auction) });
   } catch (error) {
