@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { useAuth } from './AuthContext';
 import api from '../services/api';
 import { toast } from 'react-toastify';
-import { convertAmount, defaultListingImage } from '../utils/helpers';
+import { convertAmount, currencies, defaultListingImage } from '../utils/helpers';
 import { usePreferredCurrency } from '../utils/currencyStore';
 
 // Cart item shape (local, source of truth for the UI):
@@ -185,7 +185,9 @@ export const CartProvider = ({ children }) => {
   const addToCart = (item) => {
     if (!item?.listingId) return;
 
-    const qtyToAdd = Math.max(1, item.quantity || 1);
+    // A cart line is whole units. A computed quantity (2.5) used to be stored
+    // verbatim, creating a line the server cannot fulfil at checkout.
+    const qtyToAdd = Math.max(1, Math.floor(Number(item.quantity) || 1));
     // Compute the next cart OUTSIDE the updater and run the network side
     // effect after it. React.StrictMode double-invokes updaters in
     // development, so posting from inside one sent the same quantity twice —
@@ -223,9 +225,14 @@ export const CartProvider = ({ children }) => {
     }
   };
 
-  // Remove an item completely from the cart
+  // Remove an item completely from the cart. cartRef is updated in the same
+  // tick: a setState updater alone leaves the ref holding the removed line, so
+  // an addToCart called right after ("remove and add") rebuilt the cart from
+  // the stale snapshot and resurrected it.
   const removeFromCart = (listingId) => {
-    setCart((prev) => prev.filter((i) => i.listingId !== listingId));
+    const next = (cartRef.current || []).filter((i) => i.listingId !== listingId);
+    cartRef.current = next;
+    setCart(next);
     if (isAuthed) {
       api.delete(`/cart/items/${listingId}`).catch(() => syncCartFromServer());
     }
@@ -235,7 +242,9 @@ export const CartProvider = ({ children }) => {
   const updateQuantity = (listingId, quantity) => {
     const current = cart.find((i) => i.listingId === listingId);
     const qty = Math.max(1, Math.min(Math.floor(Number(quantity)) || 1, stockCap(current?.available)));
-    setCart((prev) => prev.map((i) => (i.listingId === listingId ? { ...i, quantity: qty } : i)));
+    const next = (cartRef.current || []).map((i) => (i.listingId === listingId ? { ...i, quantity: qty } : i));
+    cartRef.current = next;
+    setCart(next);
     if (isAuthed) {
       api.post('/cart/items', { listingId, quantity: qty }).catch(() => syncCartFromServer());
     }
@@ -275,10 +284,17 @@ export const CartProvider = ({ children }) => {
   // currency. Item prices are denominated per item currency (a bag can mix
   // currencies), so each line is converted BEFORE summing.
   const preferredCurrency = usePreferredCurrency();
-  const totalAmount = cart.reduce(
+  const rawTotal = cart.reduce(
     (sum, i) => sum + convertAmount((i.price || 0) * (i.quantity || 1), i.currency || 'USD', preferredCurrency),
     0
   );
+  // Each line is already rounded to the display currency; summing the rounded
+  // lines still accumulates binary float noise (0.1 + 0.2 = 0.30000000000000004),
+  // which leaked into totals and assertions on them. Round the sum once more
+  // onto the same currency grid.
+  const totalDecimals = currencies[preferredCurrency]?.decimals ?? 2;
+  const totalFactor = Math.pow(10, totalDecimals);
+  const totalAmount = Math.round(rawTotal * totalFactor) / totalFactor;
   const itemCount = cart.reduce((sum, i) => sum + (i.quantity || 1), 0);
 
   return (

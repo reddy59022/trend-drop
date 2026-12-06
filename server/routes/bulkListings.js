@@ -46,14 +46,27 @@ router.patch('/bulk-status', auth, blockFlaggedSeller, async (req, res) => {
       update.sold = false;
     }
     
-    const result = await Listing.updateMany(
-      { _id: { $in: listingIds }, seller: req.user._id },
-      { $set: update }
-    );
+    // Publishing is a stock promise: a zero-stock draft must not become an
+    // active, "available" listing that every buyer clicks into a failed
+    // checkout. Those rows are reported as skipped instead of silently listed.
+    const filter = { _id: { $in: listingIds }, seller: req.user._id };
+    let skipped = [];
+    if (status === 'active') {
+      filter.quantity = { $gt: 0 };
+      const blocked = await Listing.find({
+        _id: { $in: listingIds },
+        seller: req.user._id,
+        quantity: { $lte: 0 },
+      }).select('_id').lean();
+      skipped = blocked.map((row) => String(row._id));
+    }
+
+    const result = await Listing.updateMany(filter, { $set: update });
     
     res.json({
       success: true,
       modified: result.modifiedCount,
+      skipped,
       status,
     });
   } catch (error) {
@@ -72,8 +85,11 @@ router.patch('/bulk-price', auth, blockFlaggedSeller, async (req, res) => {
       return res.status(400).json({ message: 'listingIds array is required' });
     }
     
-    const priceNum = parseFloat(price);
-    if (isNaN(priceNum) || priceNum < 5) {
+    // Number() rejects '25.99abc' and 'Infinity'. parseFloat read the prefix
+    // and silently repriced the item, and a non-finite price poisoned every
+    // sort and total that touched the listing.
+    const priceNum = typeof price === 'string' && price.trim() === '' ? NaN : Number(price);
+    if (!Number.isFinite(priceNum) || priceNum < 5) {
       // The number is stored in each listing's own currency, so the message
       // must not claim dollars for a EUR/GBP shop.
       return res.status(400).json({ message: 'Price must be at least 5.00' });
@@ -136,6 +152,14 @@ router.post('/bulk-boost', auth, blockFlaggedSeller, async (req, res) => {
     if (!validTiers.includes(tier)) {
       return res.status(400).json({ message: `Invalid tier. Must be: ${validTiers.join(', ')}` });
     }
+
+    // A boost runs for a bounded number of whole hours. 'forever' produced an
+    // Invalid Date (500), a negative duration produced an already-expired
+    // boost the seller paid attention for, and Infinity broke the end date.
+    const hours = Number(durationHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 24 * 30) {
+      return res.status(400).json({ message: 'durationHours must be a whole number between 1 and 720' });
+    }
     
     const priorityScore = tier === 'standard' ? 100 : tier === 'premium' ? 150 : 200;
     
@@ -146,8 +170,8 @@ router.post('/bulk-boost', auth, blockFlaggedSeller, async (req, res) => {
           'boost.active': true,
           'boost.tier': tier,
           'boost.startDate': new Date(),
-          'boost.endDate': new Date(Date.now() + durationHours * 60 * 60 * 1000),
-          'boost.durationDays': Math.floor(durationHours / 24),
+          'boost.endDate': new Date(Date.now() + hours * 60 * 60 * 1000),
+          'boost.durationDays': Math.floor(hours / 24),
           'boost.priorityScore': priorityScore,
         }
       }
@@ -157,7 +181,7 @@ router.post('/bulk-boost', auth, blockFlaggedSeller, async (req, res) => {
       success: true,
       boosted: result.modifiedCount,
       tier,
-      durationHours,
+      durationHours: hours,
     });
   } catch (error) {
     console.error('Bulk boost error:', error);
@@ -314,6 +338,11 @@ router.get('/bulk-export', auth, async (req, res) => {
           val = val.join(';');
         }
         // Escape quotes and commas
+        // A title beginning with = + - @ is executable when the file is opened
+        // in a spreadsheet. Prefix it so it stays literal text on re-import.
+        if (typeof val === 'string' && /^[=+\-@\t\r]/.test(val)) {
+          val = `'${val}`;
+        }
         if (typeof val === 'string' && (val.includes(',') || val.includes('"'))) {
           val = `"${val.replace(/"/g, '""')}"`;
         }

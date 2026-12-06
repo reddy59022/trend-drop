@@ -354,15 +354,37 @@ const offsetNegativePending = async (userId) => User.updateOne(
  */
 const reverseSellerCredits = async (credits = []) => {
   for (const credit of credits) {
+    const amt = round2(credit.amount);
+    if (!Number.isFinite(amt) || amt <= 0) continue;
     try {
+      // A purchase credits `pending`, but a concurrent settlement can release
+      // that credit to `available` before the rollback runs. Decrementing only
+      // pending (floored at 0) then recovered nothing, so the seller kept money
+      // for an order that never existed. Drain available first and let any
+      // remainder make pending negative — the same receivable convention used
+      // by chase/chargeback debits, offset by the next sale.
       await User.updateOne({ _id: credit.sellerId }, [
         {
           $set: {
-            'balance.pending': {
-              $max: [0, { $subtract: [{ $ifNull: ['$balance.pending', 0] }, credit.amount] }],
+            __reverseFromAvailable: {
+              $min: [{ $max: [{ $ifNull: ['$balance.available', 0] }, 0] }, amt],
             },
           },
         },
+        {
+          $set: {
+            'balance.available': {
+              $subtract: [{ $ifNull: ['$balance.available', 0] }, '$__reverseFromAvailable'],
+            },
+            'balance.pending': {
+              $subtract: [
+                { $ifNull: ['$balance.pending', 0] },
+                { $subtract: [amt, '$__reverseFromAvailable'] },
+              ],
+            },
+          },
+        },
+        { $unset: ['__reverseFromAvailable'] },
       ]);
     } catch (e) {
       console.error('Seller credit rollback failed:', e.message);

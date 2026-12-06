@@ -8,6 +8,10 @@
  *   - (optional) likers automatically RECEIVE an accepted offer at minPrice
  */
 
+// The auto-respond message is copied onto every offer notification and every
+// listing read; it needs a bound like any other user-authored text.
+const MAX_AUTO_RESPOND_MESSAGE = 500;
+
 const toBool = (v) => {
   if (typeof v === 'boolean') return v;
   if (v === 'true') return true;
@@ -40,6 +44,9 @@ function buildAutoRespondForCreate(parsed, opts) {
   if (parsed.minPrice === undefined || isNaN(parsed.minPrice) || parsed.minPrice <= 0) {
     return { error: 'autoRespond minPrice (least price) is required when auto-respond is enabled' };
   }
+  if (parsed.message !== undefined && parsed.message.length > MAX_AUTO_RESPOND_MESSAGE) {
+    return { error: `autoRespond message must be at most ${MAX_AUTO_RESPOND_MESSAGE} characters` };
+  }
   const arCurrency = parsed.currency || currency;
   if (arCurrency !== currency) {
     return { error: 'autoRespond currency must match the listing currency' };
@@ -54,6 +61,15 @@ function buildAutoRespondForUpdate(parsed, existing, opts) {
   opts = opts || {};
   const current = (existing && typeof existing.toObject === 'function') ? existing.toObject() : (existing || {});
   if (!parsed.provided) return { autoRespond: undefined };
+  // parseAutoRespondBody turns junk into NaN. Even while auto-respond is off,
+  // that NaN used to be written into the document (Mongoose cast it to null /
+  // failed the update), so validate the value whenever it was supplied.
+  if (parsed.minPrice !== undefined && !Number.isFinite(parsed.minPrice)) {
+    return { error: 'autoRespond minPrice (least price) must be a number' };
+  }
+  if (parsed.message !== undefined && parsed.message.length > MAX_AUTO_RESPOND_MESSAGE) {
+    return { error: `autoRespond message must be at most ${MAX_AUTO_RESPOND_MESSAGE} characters` };
+  }
   if (parsed.enabled === false) {
     return { autoRespond: { enabled: false, minPrice: current.minPrice || 0, currency: current.currency || opts.listingCurrency || 'USD', autoOfferToLikers: current.autoOfferToLikers || false, message: current.message || '' } };
   }

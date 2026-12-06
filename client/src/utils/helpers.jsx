@@ -373,37 +373,35 @@ export const displayDateTime = (value) => {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString();
 };
 
-// Status colors
-export const getStatusColor = (status) => {
-  const colors = {
-    pending: '#f59e0b', paid: '#3b82f6', processing: '#8b5cf6',
-    shipped: '#3b82f6', in_transit: '#6366f1', out_for_delivery: '#f97316',
-    to_ship: '#3b82f6', to_deliver: '#6366f1',
-    delivered: '#10b981', completed: '#10b981',
-    cancelled: '#ef4444', cancelled_by_buyer: '#ef4444', cancelled_by_seller: '#ef4444',
-    refunded: '#ef4444', disputed: '#f97316', dispute_resolved: '#6b7280',
-    buyer_confirmed: '#10b981',
-    return_requested: '#f59e0b', return_accepted: '#3b82f6', return_rejected: '#ef4444',
-    return_in_transit: '#6366f1', return_delivered: '#10b981',
-  };
-  return colors[status] || '#6b7280';
-};
+// Status colors. Null prototype so an inherited key ('constructor',
+// 'toString', …) cannot return a function instead of a CSS colour.
+const statusColors = Object.assign(Object.create(null), {
+  pending: '#f59e0b', paid: '#3b82f6', processing: '#8b5cf6',
+  shipped: '#3b82f6', in_transit: '#6366f1', out_for_delivery: '#f97316',
+  to_ship: '#3b82f6', to_deliver: '#6366f1',
+  delivered: '#10b981', completed: '#10b981',
+  cancelled: '#ef4444', cancelled_by_buyer: '#ef4444', cancelled_by_seller: '#ef4444',
+  refunded: '#ef4444', disputed: '#f97316', dispute_resolved: '#6b7280',
+  buyer_confirmed: '#10b981',
+  return_requested: '#f59e0b', return_accepted: '#3b82f6', return_rejected: '#ef4444',
+  return_in_transit: '#6366f1', return_delivered: '#10b981',
+});
+export const getStatusColor = (status) => statusColors[status] || '#6b7280';
 
-// Status labels
-export const getStatusLabel = (status) => {
-  const labels = {
-    pending: 'Pending', paid: 'Payment Confirmed', processing: 'Processing',
-    to_ship: 'To Ship', shipped: 'Shipped', in_transit: 'In Transit', out_for_delivery: 'Out for Delivery',
-    to_deliver: 'To Deliver', delivered: 'Delivered', completed: 'Completed',
-    cancelled: 'Cancelled', cancelled_by_buyer: 'Cancelled by Buyer', cancelled_by_seller: 'Cancelled by Seller',
-    refunded: 'Refunded', disputed: 'Dispute Open', dispute_resolved: 'Dispute Resolved',
-    buyer_confirmed: 'Confirmed Received',
-    return_requested: 'Return Requested', return_accepted: 'Return Accepted',
-    return_rejected: 'Return Rejected', return_in_transit: 'Return Shipped',
-    return_delivered: 'Return Received',
-  };
-  return labels[status] || status;
-};
+// Status labels (same null-prototype guard: a bad status must render as its
+// own text, not as an inherited Object member).
+const statusLabels = Object.assign(Object.create(null), {
+  pending: 'Pending', paid: 'Payment Confirmed', processing: 'Processing',
+  to_ship: 'To Ship', shipped: 'Shipped', in_transit: 'In Transit', out_for_delivery: 'Out for Delivery',
+  to_deliver: 'To Deliver', delivered: 'Delivered', completed: 'Completed',
+  cancelled: 'Cancelled', cancelled_by_buyer: 'Cancelled by Buyer', cancelled_by_seller: 'Cancelled by Seller',
+  refunded: 'Refunded', disputed: 'Dispute Open', dispute_resolved: 'Dispute Resolved',
+  buyer_confirmed: 'Confirmed Received',
+  return_requested: 'Return Requested', return_accepted: 'Return Accepted',
+  return_rejected: 'Return Rejected', return_in_transit: 'Return Shipped',
+  return_delivered: 'Return Received',
+});
+export const getStatusLabel = (status) => statusLabels[status] || status;
 
 // Condition badge color
 // Semantic tone for the condition chip. The chip renders with the theme's
@@ -416,13 +414,11 @@ export const getConditionTone = (condition) => {
   return tones[condition] || 'neutral';
 };
 
-export const getConditionColor = (condition) => {
-  const colors = {
-    'New with tags': '#10b981', 'New without tags': '#34d399',
-    'Good': '#3b82f6', 'Fair': '#f59e0b', 'Poor': '#ef4444',
-  };
-  return colors[condition] || '#6b7280';
-};
+const conditionColors = Object.assign(Object.create(null), {
+  'New with tags': '#10b981', 'New without tags': '#34d399',
+  'Good': '#3b82f6', 'Fair': '#f59e0b', 'Poor': '#ef4444',
+});
+export const getConditionColor = (condition) => conditionColors[condition] || '#6b7280';
 
 // Discount percentage
 export const getDiscount = (price, originalPrice) => {

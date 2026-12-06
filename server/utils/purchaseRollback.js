@@ -17,7 +17,7 @@ const Offer = require('../models/Offer');
 const Cart = require('../models/Cart');
 const Transaction = require('../models/Transaction');
 const { releaseAuthorization, issueRefund, retrievePaymentIntent } = require('../config/payments');
-const { refundShippingLabel } = require('../services/easypostService');
+const { refundLabelOrQueue } = require('../services/labelRefunds');
 const { deleteTransactionsWithNotifications } = require('./transactionNotifications');
 
 function createPurchaseRollback() {
@@ -248,16 +248,15 @@ function createPurchaseRollback() {
     }
 
     // 6. Platform postage — labels are bought by TrendDrop, so a failed
-    //    purchase must request a carrier refund for each label.
+    //    purchase must request a carrier refund for each label. DURABLE: two
+    //    in-memory attempts that both fail used to drop the shipment on the
+    //    floor, so a provider outage during rollback silently absorbed the
+    //    postage. refundLabelOrQueue persists the shipment for the retry cron.
     for (const shipmentId of state.labels) {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          const result = await refundShippingLabel(shipmentId);
-          if (result?.refunded !== false) break;
-          console.error('Purchase rollback: shipping label refund rejected:', result?.status || 'unknown');
-        } catch (e) {
-          console.error('Purchase rollback: shipping label refund failed:', e.message);
-        }
+      try {
+        await refundLabelOrQueue(shipmentId, { reason: 'purchase_rollback' });
+      } catch (e) {
+        console.error('Purchase rollback: shipping label refund failed:', e.message);
       }
     }
 

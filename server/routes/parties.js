@@ -14,13 +14,17 @@ router.get('/', async (req, res) => {
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
     const now = new Date();
     
-    let query = { status: { $in: ['scheduled', 'active'] } };
+    // Private parties are invitation-only; the public list must not announce
+    // their title, host or cover image (the detail route already hides them).
+    let query = { status: { $in: ['scheduled', 'active'] }, isPublic: { $ne: false } };
     if (category) {
       query.category = category;
     }
     
+    // Soonest first: an upcoming-parties list sorted newest-first buried the
+    // party happening tonight under one happening next month.
     const parties = await Party.find(query)
-      .sort({ startTime: -1 })
+      .sort({ startTime: 1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .select('hostName hostAvatar title description coverImage category startTime endTime status discountPercent participantCount shareCount isPublic createdAt');

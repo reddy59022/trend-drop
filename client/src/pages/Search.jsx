@@ -150,7 +150,13 @@ const Search = () => {
   const activeFilters = Object.entries(filters).filter(([k, v]) => v && k !== 'sort');
 
   // Save search functionality
+  const savingSearchRef = useRef(false);
+  const [savingSearch, setSavingSearch] = useState(false);
   const handleSaveSearch = async () => {
+    // Two taps used to POST the same search twice.
+    if (savingSearchRef.current) return;
+    savingSearchRef.current = true;
+    setSavingSearch(true);
     try {
       await saveSearchFilter({
         query,
@@ -162,6 +168,9 @@ const Search = () => {
     } catch (error) {
       console.error('Error saving search:', error);
       toast.error('Could not save search');
+    } finally {
+      savingSearchRef.current = false;
+      setSavingSearch(false);
     }
   };
 
@@ -355,8 +364,8 @@ const Search = () => {
 
           {/* Save Search Button */}
           <div className="filter-group">
-            <button onClick={handleSaveSearch} className="btn btn-primary btn-block" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <FaSave size={14} /> Save This Search
+            <button onClick={handleSaveSearch} disabled={savingSearch} className="btn btn-primary btn-block" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <FaSave size={14} /> {savingSearch ? 'Saving…' : 'Save This Search'}
             </button>
           </div>
 

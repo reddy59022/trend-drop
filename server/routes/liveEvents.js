@@ -188,9 +188,13 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ message: 'maxViewers must be a whole number between 1 and 10000' });
     }
 
+    // Picking the same item twice is legitimate in a picker UI; comparing the
+    // raw length counted the duplicate and rejected the honest host with 403.
+    const uniqueListingIds = [...new Set(listingIds.map((id) => String(id)))];
+
     // Verify all listings belong to user
-    const listings = await Listing.find({ _id: { $in: listingIds } });
-    const allBelong = listings.length === listingIds.length &&
+    const listings = await Listing.find({ _id: { $in: uniqueListingIds } });
+    const allBelong = listings.length === uniqueListingIds.length &&
       listings.every(l => l.seller.toString() === req.user._id.toString());
 
     if (!allBelong) {
@@ -201,7 +205,7 @@ router.post('/', auth, async (req, res) => {
       host: req.user._id,
       title: trimmedTitle,
       description,
-      listings: listingIds,
+      listings: uniqueListingIds,
       startTime: start,
       endTime: end,
       discount: discountValue,
@@ -332,7 +336,11 @@ router.post('/:id/purchase', auth, async (req, res) => {
       return res.status(400).json({ message: 'Listing is not part of this event' });
     }
     // A live quote is only meaningful for an item that can still be bought: a
-    // sold-out listing used to be quoted (and discounted) anyway.
+    // sold-out listing used to be quoted (and discounted) anyway, and so was a
+    // listing the seller had already deleted or never published.
+    if (['draft', 'deleted'].includes(listing.status)) {
+      return res.status(409).json({ message: 'This item is no longer available' });
+    }
     if (listing.sold || listing.available === false || Number(listing.quantity) <= 0) {
       return res.status(409).json({ message: 'This item is no longer available' });
     }

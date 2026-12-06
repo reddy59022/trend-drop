@@ -103,6 +103,12 @@ const Offers = () => {
   const handleSellerAcceptBuyerCounter = (offerId) => runOfferAction(
     offerId, `/offers/${offerId}/seller-accept-buyer-counter`, 'Counter accepted!', 'Failed to accept counter',
   );
+
+  // Buyer accepting the seller's counter moves money too, so it needs the
+  // same one-request-per-offer guard as the seller-side actions.
+  const handleBuyerAcceptCounter = (offerId) => runOfferAction(
+    offerId, `/offers/${offerId}/accept-counter`, 'Counter accepted!', 'Failed',
+  );
   
   const handleDecline = (offerId) => runOfferAction(
     offerId, `/offers/${offerId}/decline`, 'Offer declined', 'Failed',
@@ -285,9 +291,7 @@ const Offers = () => {
         {/* Sent offers - buyer actions */}
         {type === 'sent' && !isTerminalState && offer.status === 'countered' && (
           <div className="offer-actions">
-            <button className="btn btn-primary btn-sm" onClick={async () => {
-              try { await api.patch(`/offers/${offer._id}/accept-counter`); toast.success('Counter accepted!'); fetchOffers(); } catch (e) { toast.error(e.response?.data?.message || 'Failed'); }
-            }}>
+            <button className="btn btn-primary btn-sm" onClick={() => handleBuyerAcceptCounter(offer._id)}>
               <FaCheck size={12} /> Accept
             </button>
             <button className="btn btn-outline btn-sm" onClick={() => handleBuyerCounter(offer)}>

@@ -314,7 +314,11 @@ router.post('/items', auth, async (req, res) => {
 
     // Quantity must be a positive whole unit: zero/negative/fractional values
     // would otherwise corrupt line totals and stock accounting downstream.
-    const numericQuantity = Number(quantity);
+    // Type-check before coercion: Number(true) is 1 and Number('') is 0, so a
+    // JSON boolean used to add a unit to the bag as if it were quantity 1.
+    const validQuantityType = typeof quantity === 'number'
+      || (typeof quantity === 'string' && /^\d+$/.test(quantity.trim()));
+    const numericQuantity = validQuantityType ? Number(quantity) : NaN;
     if (!Number.isInteger(numericQuantity) || numericQuantity <= 0) {
       return res.status(400).json({ message: 'Quantity must be a positive integer' });
     }

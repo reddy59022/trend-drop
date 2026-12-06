@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
@@ -13,7 +13,10 @@ const Referrals = () => {
   const [referral, setReferral] = useState(null);
   const [loading, setLoading] = useState(true);
   const [settings, setSettings] = useState(null);
-  const [copied, setCopied] = useState(false);
+  // Which control copied last ('code' | 'link' | null). A single boolean made
+  // "Copy Link" relabel the code button as "Copied!".
+  const [copied, setCopied] = useState(null);
+  const copyTimerRef = useRef(null);
   const [shareText, setShareText] = useState('');
   // Referral reward is a USD-denominated platform policy amount; all
   // displays go through formatPrice(…, 'USD') so it converts into the
@@ -25,6 +28,16 @@ const Referrals = () => {
     fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
+
+  // The "Copied!" flash has to stop on unmount too; the timeout otherwise
+  // fires a state update on a removed component.
+  useEffect(() => () => clearTimeout(copyTimerRef.current), []);
+
+  const flashCopied = (target) => {
+    setCopied(target);
+    clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(null), 2000);
+  };
 
   const fetchData = async () => {
     try {
@@ -71,8 +84,7 @@ const Referrals = () => {
     if (!code) return;
     try {
       await copyText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      flashCopied('code');
     } catch {
       toast.error('Failed to copy');
     }
@@ -83,8 +95,7 @@ const Referrals = () => {
     if (!code) return;
     try {
       await copyText(`${window.location.origin}/register?ref=${code}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      flashCopied('link');
     } catch {
       toast.error('Failed to copy');
     }
@@ -191,11 +202,11 @@ const Referrals = () => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'var(--td-surface-2)', padding: '12px 20px', borderRadius: 'var(--td-radius-md)', border: '1px dashed var(--td-primary)', flex: 1, minWidth: 200 }}>
                 <span style={{ fontWeight: 800, fontSize: 20, letterSpacing: 2 }}>{code}</span>
                 <button className="btn btn-sm btn-outline" onClick={copyCode} style={{ marginLeft: 'auto' }}>
-                  {copied ? <FaCheckCircle style={{ color: 'var(--td-success)' }} /> : <FaCopy />} {copied ? 'Copied!' : 'Copy'}
+                  {copied === 'code' ? <FaCheckCircle style={{ color: 'var(--td-success)' }} /> : <FaCopy />} {copied === 'code' ? 'Copied!' : 'Copy'}
                 </button>
               </div>
               <button className="btn btn-sm btn-outline" onClick={copyLink}>
-                <FaLink size={12} /> Copy Link
+                {copied === 'link' ? <FaCheckCircle style={{ color: 'var(--td-success)' }} /> : <FaLink size={12} />} {copied === 'link' ? 'Copied!' : 'Copy Link'}
               </button>
               <button className="btn btn-sm btn-outline" onClick={shareOnTwitter}>
                 <FaTwitter size={12} /> Tweet

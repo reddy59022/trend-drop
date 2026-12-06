@@ -111,9 +111,17 @@ router.get('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Video not found' });
     }
 
-    // Increment view count
-    video.analytics.views += 1;
-    await video.save();
+    // Unlisted and not-yet-approved videos are owner-only: a signed-in
+    // stranger used to be able to read any video by id.
+    const ownerId = video.seller && video.seller._id ? String(video.seller._id) : String(video.seller);
+    if (ownerId !== String(req.user._id) && (!video.isPublic || video.status !== 'active')) {
+      return res.status(404).json({ message: 'Video not found' });
+    }
+
+    // Atomic counter: read-modify-write lost concurrent views and could throw
+    // a VersionError (500) when two reads saved the same document.
+    await Video.updateOne({ _id: video._id }, { $inc: { 'analytics.views': 1 } });
+    video.analytics.views = (Number(video.analytics.views) || 0) + 1;
 
     res.json(video);
   } catch (error) {
@@ -140,13 +148,25 @@ router.put('/:id', auth, async (req, res) => {
       if (typeof value !== 'string') {
         return res.status(400).json({ message: `${field} must be a string` });
       }
+      // Bounds and URL shape: a `javascript:` thumbnail was stored verbatim
+      // and an arbitrarily long title/description was accepted.
+      if (field === 'title' && value.length > 200) {
+        return res.status(400).json({ message: 'title must be at most 200 characters' });
+      }
+      if (field === 'description' && value.length > 5000) {
+        return res.status(400).json({ message: 'description must be at most 5000 characters' });
+      }
+      if (field === 'thumbnailUrl' && value !== '' && !isHttpUrl(value)) {
+        return res.status(400).json({ message: 'thumbnailUrl must be a valid http(s) URL' });
+      }
       update[field] = value;
     }
     for (const field of ['effects', 'tags']) {
       const value = req.body[field];
       if (value === undefined) continue;
-      if (!Array.isArray(value)) {
-        return res.status(400).json({ message: `${field} must be an array` });
+      if (!Array.isArray(value) || value.length > 20
+        || value.some((item) => typeof item !== 'string' || item.length > 50)) {
+        return res.status(400).json({ message: `${field} must be an array of at most 20 strings of at most 50 characters` });
       }
       update[field] = value;
     }
@@ -157,8 +177,9 @@ router.put('/:id', auth, async (req, res) => {
       update.isPublic = req.body.isPublic;
     }
     if (req.body.duration !== undefined) {
-      if (typeof req.body.duration !== 'number' || !Number.isFinite(req.body.duration)) {
-        return res.status(400).json({ message: 'duration must be a number' });
+      if (typeof req.body.duration !== 'number' || !Number.isFinite(req.body.duration)
+        || req.body.duration < 0 || req.body.duration > 86400) {
+        return res.status(400).json({ message: 'duration must be a number between 0 and 86400 seconds' });
       }
       update.duration = req.body.duration;
     }

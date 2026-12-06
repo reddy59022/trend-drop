@@ -12,6 +12,9 @@ const Notifications = () => {
   const confirmDialog = useConfirm();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load used to fall through to the empty state, which told the
+  // reader they had no notifications instead of that the request failed.
+  const [error, setError] = useState(false);
   // One request at a time: a double click used to fire two PUTs.
   const [markingAll, setMarkingAll] = useState(false);
 
@@ -22,11 +25,16 @@ const Notifications = () => {
   }, [user]);
 
   const fetchNotifications = async () => {
+    setError(false);
+    setLoading(true);
     try {
       const res = await api.get('/notifications');
       setNotifications(Array.isArray(res.data) ? res.data : (res.data?.notifications || []));
-    } catch (error) { console.error(error);
-    toast.error('Could not load notifications'); }
+    } catch (error) {
+      console.error(error);
+      toast.error('Could not load notifications');
+      setError(true);
+    }
     setLoading(false);
   };
 
@@ -97,10 +105,19 @@ const Notifications = () => {
 
   const getNotificationLink = (notification) => {
     switch (notification.type) {
-      case 'follow': return `/profile/${notification.from?._id || notification.from}`;
+      case 'follow': {
+        // A deleted account leaves no profile to open; sending the reader to
+        // /profile/undefined is a dead end.
+        const followerId = notification.from?._id || notification.from;
+        return followerId ? `/profile/${followerId}` : '/search';
+      }
       case 'like': case 'comment': case 'offer': case 'sale': case 'share':
-      case 'priceDrop': case 'restock':
-        return `/listing/${notification.listing?._id}`;
+      case 'priceDrop': case 'restock': {
+        // The listing may have sold and been removed since the notification
+        // was written; fall back to browsing instead of /listing/undefined.
+        const listingId = notification.listing?._id;
+        return listingId ? `/listing/${listingId}` : '/search';
+      }
       default: return '#';
     }
   };
@@ -154,7 +171,13 @@ const Notifications = () => {
         )}
       </div>
 
-      {notifications.length === 0 ? (
+      {error ? (
+        <div className="empty-state" role="alert">
+          <h2>Could not load notifications</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchNotifications()}>Try again</button>
+        </div>
+      ) : notifications.length === 0 ? (
         <div className="empty-state" style={{ animation: 'fadeInUp 0.4s ease-out' }}>
           <div className="empty-state-icon"><FaBell aria-hidden="true" /></div>
           <h2>No notifications yet</h2>

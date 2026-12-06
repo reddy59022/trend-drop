@@ -124,6 +124,17 @@ router.post('/suggest', auth, async (req, res) => {
 router.post('/similar', auth, async (req, res) => {
   try {
     const { title, category, brand } = req.body;
+
+    // Body values become query fields. An operator object (`{$ne: null}`,
+    // `{$regex: ...}`) would be executed as part of the filter, letting the
+    // caller search outside the comparable they asked for. They must be plain
+    // short strings or absent.
+    const isOptionalString = (value, max = 120) => value === undefined
+      || value === null
+      || (typeof value === 'string' && value.length <= max);
+    if (!isOptionalString(title) || !isOptionalString(category) || !isOptionalString(brand)) {
+      return res.status(400).json({ message: 'title, category and brand must be strings' });
+    }
     
     // Search for similar sold listings
     const searchQuery = {

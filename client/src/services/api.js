@@ -63,6 +63,10 @@ const getBaseURL = () => {
 
 const api = axios.create({
   baseURL: getBaseURL(),
+  // Without a client-side timeout a request on a dead connection (or a
+  // suspended mobile WebView) stays pending until the OS gives up — minutes
+  // later — and every spinner in the app hangs with it.
+  timeout: 20000,
 });
 
 // Guard against accidentally interpolating undefined/null/NaN into URLs
@@ -356,7 +360,10 @@ export const getReferralStats = () => api.get('/referrals/my');
 export const generateReferralCode = () => api.post('/referrals/generate');
 export const applyReferralCode = (data) => api.post('/referrals/apply', data);
 export const claimReferralReward = () => api.post('/referrals/claim');
-export const validateReferralCode = (code) => api.get(`/referrals/${code}`);
+// A referral code is user input and can contain '/', '?' or '#'. Splitting it
+// into the path addressed a different route or truncated the query, so a valid
+// lookup could hit the wrong endpoint.
+export const validateReferralCode = (code) => api.get(`/referrals/${encodeURIComponent(String(code ?? ''))}`);
 
 // ====== Returns Center ======
 const withValidReturnId = (id, request) => {

@@ -16,6 +16,9 @@ const Subscriptions = () => {
   const confirmDialog = useConfirm();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  // A failed load left an empty pricing grid (or a stale "Free plan" card)
+  // with no explanation and no retry.
+  const [error, setError] = useState(false);
   const [plans, setPlans] = useState([]);
   const [subscription, setSubscription] = useState(null);
   const [billingCycle, setBillingCycle] = useState('monthly');
@@ -59,6 +62,7 @@ const Subscriptions = () => {
 
   const fetchData = async () => {
     setLoading(true);
+    setError(false);
     try {
       const [plansRes, subRes] = await Promise.all([
         api.get('/subscriptions/plans'),
@@ -69,6 +73,7 @@ const Subscriptions = () => {
     } catch (error) {
       console.error('Error fetching subscription data:', error);
       toast.error('Could not load your subscription');
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -180,6 +185,18 @@ const Subscriptions = () => {
     );
   }
 
+  if (error) {
+    return (
+      <div className="page-container" style={{ maxWidth: 1000, margin: '0 auto' }}>
+        <div className="empty-state" role="alert">
+          <h2>Could not load your subscription</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchData()}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="page-container" style={{ maxWidth: 1000, margin: '0 auto' }}>
       <h1 style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
@@ -241,7 +258,9 @@ const Subscriptions = () => {
                     {plan.platformFeePercent}% platform fee
                   </li>
                 )}
-                {Object.entries(plan.features).map(([feature, enabled]) => (
+                {/* A plan returned without a features map used to crash the
+                    whole grid on Object.entries(undefined). */}
+                {Object.entries(plan.features || {}).map(([feature, enabled]) => (
                   <li key={feature} style={{ padding: '4px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
                     {enabled ? <FaCheck color="var(--td-success)" /> : <span style={{ opacity: 0.3 }}>○</span>}
                     {feature.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}

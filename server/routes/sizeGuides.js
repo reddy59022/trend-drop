@@ -148,18 +148,25 @@ router.get('/suggestions/:category/:size', (req, res) => {
   }
 
   const guide = sizeGuides[matchedKey];
-  const sizeData = guide.sizing[size.toUpperCase()];
+  // Sizes are stored with their display casing ('One Size', 'Extra Large'),
+  // so upper-casing the request made those guides unreachable even though the
+  // size exists. Match case-insensitively and echo the canonical key.
+  const sizeKey = Object.keys(guide.sizing).find(
+    (key) => key.toLowerCase() === String(size).trim().toLowerCase()
+  );
 
-  if (!sizeData) {
+  if (!sizeKey) {
     return res.status(404).json({
       message: `Size "${size}" not found for ${matchedKey}`,
       availableSizes: Object.keys(guide.sizing),
     });
   }
 
+  const sizeData = guide.sizing[sizeKey];
+
   res.json({
     category: matchedKey,
-    size: size.toUpperCase(),
+    size: sizeKey,
     measurements: sizeData,
     guide: guide.description,
   });

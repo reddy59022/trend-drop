@@ -92,6 +92,19 @@ router.put('/verify', auth, async (req, res) => {
   try {
     const badge = await getOrCreateBadge(req.user._id);
 
+    // Genuinely admin-approved (the reviewer record is the authority, not the
+    // self-settable flags): re-requesting must not revoke the seller's own
+    // verification and its benefits. A stale/self-set verified flag still goes
+    // through the reset below.
+    if (badge.isVerified && badge.verificationReviewedAt) {
+      return res.status(409).json({ message: 'Your seller badge is already verified' });
+    }
+    // A pending request is idempotent: double-clicking the button must not
+    // reset the request date or clear anything else.
+    if (badge.verificationRequested) {
+      return res.json({ badge });
+    }
+
     // A seller may request verification, but cannot self-approve it or grant
     // themselves reduced fees/priority benefits. Admin review must set the
     // authoritative verification fields separately.

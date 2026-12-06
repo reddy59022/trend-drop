@@ -431,13 +431,28 @@ router.post('/bundle/apply', auth, async (req, res) => {
       || !isValidObjectId(item.listingId))) {
       return res.status(400).json({ message: 'Each item must include a valid listingId' });
     }
+    // The cart is a client payload: bound it so one request cannot force an
+    // unbounded listing lookup and discount computation.
+    const MAX_BUNDLE_LINES = 50;
+    if (items.length > MAX_BUNDLE_LINES) {
+      return res.status(400).json({ message: `A cart can hold at most ${MAX_BUNDLE_LINES} bundle lines` });
+    }
     const listingIds = items.map(i => i.listingId);
     const listings = await Listing.find({ _id: { $in: listingIds } });
 
-    const sellerGroups = {};
+    // One listing is one cart line, however many times the client repeats it.
+    // Counting duplicate lines let a single unit unlock a "2 or more" rule.
+    const requestedQuantities = new Map();
     for (const item of items) {
-      const listing = listings.find(l => l._id.toString() === item.listingId);
-      if (!listing) continue;
+      const key = String(item.listingId);
+      const requested = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
+      requestedQuantities.set(key, (requestedQuantities.get(key) || 0) + requested);
+    }
+
+    const sellerGroups = {};
+    for (const listing of listings) {
+      const key = String(listing._id);
+      if (!requestedQuantities.has(key)) continue;
       // A sold, paused or draft listing cannot be bought, so it must never
       // unlock a bundle discount (or count toward its quantity threshold).
       if (listing.status !== 'active' || listing.available === false || listing.sold) continue;
@@ -446,11 +461,10 @@ router.post('/bundle/apply', auth, async (req, res) => {
       // Bundle pricing is a discount decision: use the current listing price,
       // never a client-supplied price that can inflate the seller's discount,
       // and never more units than the listing actually has in stock.
-      const requested = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
       const stock = Number.isInteger(listing.quantity) ? Math.max(1, listing.quantity) : 1;
-      const quantity = Math.min(requested, stock);
+      const quantity = Math.min(requestedQuantities.get(key), stock);
       sellerGroups[sellerId].items.push({
-        ...item, price: listing.price, currency: listing.currency || 'USD',
+        listingId: key, price: listing.price, currency: listing.currency || 'USD',
         category: listing.category, title: listing.title, quantity,
       });
       sellerGroups[sellerId].totalPrice += listing.price * quantity;

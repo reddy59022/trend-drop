@@ -240,6 +240,15 @@ router.get('/conversations', auth, async (req, res) => {
 // GET /api/messages/conversation/:userId - Get ALL messages with a user (across all listings)
 router.get('/conversation/:userId', auth, async (req, res) => {
   try {
+    // A self-addressed thread is never meaningful: `$all: [me, me]` matches
+    // every thread the caller participates in, so asking for a conversation
+    // with yourself used to return (and mark read) somebody else's thread.
+    if (!isValidObjectId(req.params.userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    if (String(req.user._id) === String(req.params.userId)) {
+      return res.status(400).json({ message: 'Cannot open a conversation with yourself' });
+    }
     const conversations = await Message.find({
       participants: { $all: [req.user._id, req.params.userId] },
     })
@@ -339,6 +348,12 @@ router.get('/conversation/:userId', auth, async (req, res) => {
 // GET /api/messages/conversation/:userId/:listingId - Get messages for specific listing (legacy support)
 router.get('/conversation/:userId/:listingId', auth, async (req, res) => {
   try {
+    // The global ObjectId guard only inspects the first capture group of this
+    // path shape, so both ids are validated here: otherwise a malformed
+    // listingId reached Mongoose and threw a CastError (500).
+    if (!isValidObjectId(req.params.userId) || !isValidObjectId(req.params.listingId)) {
+      return res.status(400).json({ message: 'Invalid conversation or listing ID' });
+    }
     const conversation = await Message.findOne({
       participants: { $all: [req.user._id, req.params.userId] },
       listing: req.params.listingId,

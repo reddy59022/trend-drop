@@ -34,7 +34,13 @@ export const SocketProvider = ({ children }) => {
     s.on('connect_error', (err) => {
       console.warn('Socket connection error:', err.message);
       setConnected(false);
-      if (AUTH_ERROR.test(String(err?.message || ''))) {
+      // The server may refuse with a structured payload (data.code /
+      // data.message) instead of a message on the error itself; matching only
+      // err.message missed those refusals and reconnected forever.
+      const refusal = [err?.message, err?.data?.message, err?.data?.code]
+        .filter(Boolean)
+        .join(' ');
+      if (AUTH_ERROR.test(refusal)) {
         // Stop the reconnect loop; the auth layer signs the user in again with
         // a fresh token, which rebuilds this effect.
         s.disconnect();

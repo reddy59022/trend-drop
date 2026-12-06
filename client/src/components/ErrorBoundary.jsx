@@ -56,12 +56,14 @@ class ErrorBoundary extends React.Component {
   };
 
   handleGoHome = () => {
+    // Clear the error state BEFORE navigating. Navigating alone left
+    // hasError true, so the fallback stayed mounted and the destination
+    // route was never shown (the user was stuck on the error screen).
+    this.handleReset();
     // Router-aware navigation — works on web AND inside the Capacitor
     // WebView where a hard `window.location.href = '/'` would break.
     if (this.props.onGoHome) {
       this.props.onGoHome();
-    } else {
-      this.handleReset();
     }
   };
 

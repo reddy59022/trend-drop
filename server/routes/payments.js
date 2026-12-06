@@ -357,6 +357,30 @@ router.post('/create-intent', auth, async (req, res) => {
     if (!itemsArray || !Array.isArray(itemsArray) || itemsArray.length === 0) {
       return res.status(400).json({ message: 'No items provided' });
     }
+    // Bound the checkout: every extra line is another DB lookup, and the joined
+    // itemIds value is written into a single intent metadata field that Stripe
+    // caps at 500 characters. A huge cart used to authorize work and then fail
+    // provider-side with a 500 instead of a deterministic 400.
+    if (itemsArray.length > 50) {
+      return res.status(400).json({ message: 'A checkout may contain at most 50 items' });
+    }
+    // The same listing twice is not a quantity request: each line passes the
+    // per-line stock check on its own, so the pair is authorized even when the
+    // combined quantity exceeds stock, and the order dies later at the atomic
+    // inventory claim with the buyer's hold stranded. Quantities belong in the
+    // line's `quantity`.
+    const seenListingIds = new Set();
+    for (const item of itemsArray) {
+      if (!item || typeof item !== 'object' || Array.isArray(item) || !isValidObjectId(item.listingId)) continue;
+      const key = String(item.listingId);
+      if (seenListingIds.has(key)) {
+        return res.status(400).json({
+          message: `Duplicate listing ${key} in checkout. Each listing may appear once; use quantity instead.`,
+          failedItem: item.listingId,
+        });
+      }
+      seenListingIds.add(key);
+    }
 
     const rawCredit = req.body.creditAmount;
     if (rawCredit !== undefined && rawCredit !== null && rawCredit !== ''
@@ -813,7 +837,11 @@ router.post('/guest-intent', async (req, res) => {
       return res.status(400).json({ message: 'Cannot purchase your own listing' });
     }
 
-    const sellerCountry = seller?.country || listing.shipsFrom || 'US';
+    // Same origin precedence as create-intent and /api/transactions/guest: the
+    // listing's registered ship-from address wins over the seller's profile
+    // country. Preferring the profile quoted a CA-shipped item at US domestic
+    // rates, so the guest's hold no longer matched the amount gate.
+    const sellerCountry = listing.shipsFrom || seller?.country || 'US';
     const toCountry = (shippingAddress && shippingAddress.country) || buyerCountry || 'US';
 
     if (!hasShipFromOrigin(seller)) {
@@ -922,11 +950,22 @@ router.post('/confirm-batch', auth, async (req, res) => {
     // replaying the same intent here would otherwise capture and credit twice.
     const existingTxn = await Transaction.findOne({
       'paymentBreakdown.paymentIntentId': paymentIntentId,
-    }).select('_id');
+    }).select('_id buyer');
     const existingPayout = await Payout.findOne({ paymentIntentId });
     if (existingPayout || existingTxn) {
       const dupTxns = await Transaction.find({ 'paymentBreakdown.paymentIntentId': paymentIntentId }).select('_id');
-      const dupOrder = await Order.findOne({ 'payment.paymentIntentId': paymentIntentId }).select('_id');
+      const dupOrder = await Order.findOne({ 'payment.paymentIntentId': paymentIntentId }).select('_id buyer');
+      // BINDING BEFORE IDEMPOTENCY: the replay reply exposes transaction and
+      // order ids. Serving it by intent id alone handed another buyer's order
+      // details to anyone who presented that id. Only the owner of the recorded
+      // money state may receive it; everyone else gets the same 403 a binding
+      // mismatch produces later in the flow.
+      const foreignOwner = (existingTxn?.buyer
+        && String(existingTxn.buyer) !== String(req.user._id))
+        || (dupOrder?.buyer && String(dupOrder.buyer) !== String(req.user._id));
+      if (foreignOwner) {
+        return res.status(403).json({ message: 'This payment belongs to another buyer.' });
+      }
       return res.status(200).json({
         message: 'Order already processed',
         // Idempotent contract: no NEW transactions were created, so the
@@ -3083,12 +3122,19 @@ router.post('/payout', auth, async (req, res) => {
     // Amount validation: when omitted, default to the full available balance
     // (legacy behavior); never accept zero/negative/non-numeric amounts, and
     // never allow a cashout larger than the seller's available balance.
+    // Strict coercion: Number(true) is 1 and Number([]) is 0, so a malformed
+    // JSON body used to perform a real (tiny) cash-out instead of a 400.
     const requested = req.body && req.body.amount;
+    const parsedAmount = (() => {
+      if (typeof requested === 'number') return requested;
+      if (typeof requested === 'string' && /^\d+(\.\d{1,2})?$/.test(requested.trim())) return Number(requested.trim());
+      return NaN;
+    })();
     let amount;
     if (typeof requested === 'undefined' || requested === null || requested === '') {
       amount = user.balance.available;
     } else {
-      amount = Number(requested);
+      amount = parsedAmount;
       if (!Number.isFinite(amount) || amount <= 0) {
         return res.status(400).json({ message: 'Invalid payout amount' });
       }

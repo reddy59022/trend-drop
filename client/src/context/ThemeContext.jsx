@@ -18,7 +18,10 @@ export const ThemeProvider = ({ children }) => {
   const [theme, setTheme] = useState(() => {
     let saved = null;
     try { saved = localStorage.getItem('theme'); } catch (e) { /* private-mode WebView */ }
-    if (saved) return saved;
+    // Only the two themes the CSS defines may be restored. Any other stored
+    // string used to set data-theme to a value with no tokens, leaving the
+    // app unstyled, and was then written back as if it were valid.
+    if (saved === 'dark' || saved === 'light') return saved;
     // Guard for older/native WebViews where matchMedia may be unavailable
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       try {

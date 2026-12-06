@@ -26,6 +26,9 @@ const SavedSearches = () => {
   // slow response for the previous search must not overwrite the new one.
   const resultsSeqRef = useRef(0);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  // Saving is a network round trip; two taps used to create two searches.
+  const creatingRef = useRef(false);
+  const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState({
     name: '',
@@ -55,6 +58,9 @@ const SavedSearches = () => {
   };
 
   useEffect(() => {
+    // Clear first: otherwise the previous search's listings stay on screen
+    // under the new search's name until its results arrive.
+    setResults([]);
     if (activeSearch?._id) {
       fetchResults(activeSearch._id);
     }
@@ -76,6 +82,9 @@ const SavedSearches = () => {
 
   const handleCreate = async () => {
     if (!form.name.trim() || !form.query.trim()) return;
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
     try {
       await saveSearch({
         name: form.name,
@@ -89,6 +98,9 @@ const SavedSearches = () => {
     } catch (error) {
       console.error('Error creating saved search:', error);
       toast.error('Could not create the saved search');
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
     }
   };
 
@@ -197,7 +209,7 @@ const SavedSearches = () => {
             </select>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={handleCreate} className="btn btn-primary btn-sm"><FaSave /> Save Search</button>
+            <button onClick={handleCreate} className="btn btn-primary btn-sm" disabled={creating}><FaSave /> {creating ? 'Saving…' : 'Save Search'}</button>
             <button onClick={() => setShowCreateForm(false)} className="btn btn-outline btn-sm"><FaTimes /> Cancel</button>
           </div>
         </div>

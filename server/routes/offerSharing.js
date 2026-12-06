@@ -7,6 +7,10 @@ const Listing = require('../models/Listing');
 const { isValidObjectId } = require('../utils/validators');
 const { roundToCurrency } = require('../utils/money');
 
+// A share fans out into one offer document per recipient, so the recipient
+// list is bounded: an unbounded array let one request write thousands of offers.
+const MAX_SHARE_RECIPIENTS = 50;
+
 // GET /api/offer-sharing/stats - Get sharing statistics
 router.get('/stats', auth, async (req, res) => {
   try {
@@ -58,8 +62,9 @@ router.post('/to-likers/:listingId', auth, async (req, res) => {
     }
 
     // GA-7c: likers must not be handed offers on items that can no longer
-    // be purchased.
-    if (listing.status !== 'active' || !listing.available || listing.sold) {
+    // be purchased. An out-of-stock listing is just as unbuyable as a sold one.
+    if (listing.status !== 'active' || !listing.available || listing.sold
+      || (listing.quantity !== undefined && Number(listing.quantity) <= 0)) {
       return res.status(400).json({ message: 'Listing is no longer available' });
     }
 
@@ -79,9 +84,11 @@ router.post('/to-likers/:listingId', auth, async (req, res) => {
     const offers = [];
 
     for (const likerId of likers) {
+      // The offered price is money in the listing's currency: a ¥9999 lot at
+      // 10% off is ¥8999, not ¥8999.1 (which cannot be charged in yen).
       const amount = offerDiscountType === 'percentage'
-        ? Math.round(listing.price * (1 - numericDiscount / 100) * 100) / 100
-        : listing.price - numericDiscount;
+        ? roundToCurrency(listing.price * (1 - numericDiscount / 100), listing.currency || 'USD')
+        : roundToCurrency(listing.price - numericDiscount, listing.currency || 'USD');
       const offer = await Offer.create({
         listing: listingId,
         seller: req.user._id,
@@ -133,6 +140,11 @@ router.post('/bundle', auth, async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(buyerId)) {
       return res.status(400).json({ message: 'buyerId must be a valid id' });
     }
+    // A bundle offer is addressed TO a buyer; offering it to yourself created
+    // a self-negotiation nobody can accept.
+    if (String(buyerId) === String(req.user._id)) {
+      return res.status(400).json({ message: 'Cannot create a bundle offer for yourself' });
+    }
 
     // Verify all listings belong to user
     const listings = await Listing.find({ _id: { $in: listingIds } });
@@ -145,8 +157,10 @@ router.post('/bundle', auth, async (req, res) => {
     }
 
     // GA-7e: every item in the bundle must still be purchasable — bundling
-    // sold items produces an offer the buyer can never complete.
-    const unavailable = listings.filter((l) => l.sold || !l.available);
+    // sold, draft, paused or out-of-stock items produces an offer the buyer
+    // can never complete.
+    const unavailable = listings.filter((l) => l.status !== 'active' || l.sold || !l.available
+      || (l.quantity !== undefined && Number(l.quantity) <= 0));
     if (unavailable.length > 0) {
       return res.status(400).json({ message: 'One or more bundled listings are no longer available' });
     }
@@ -204,6 +218,11 @@ router.post('/share/:offerId', auth, async (req, res) => {
     if (uniqueFriendIds.length === 0) {
       return res.status(400).json({ message: 'friendIds must include at least one other user' });
     }
+    if (uniqueFriendIds.length > MAX_SHARE_RECIPIENTS) {
+      return res.status(400).json({
+        message: `A share can be sent to at most ${MAX_SHARE_RECIPIENTS} people at once`,
+      });
+    }
 
     const offer = await Offer.findById(offerId);
     if (!offer) {
@@ -212,6 +231,16 @@ router.post('/share/:offerId', auth, async (req, res) => {
 
     if (offer.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized to share this offer' });
+    }
+
+    // The price being shared must still be buyable: sharing a dead listing
+    // notified friends and created offers nothing could ever be purchased from.
+    const shareListing = await Listing.findById(offer.listing)
+      .select('status available sold quantity currency');
+    if (!shareListing || shareListing.status !== 'active' || !shareListing.available
+      || shareListing.sold
+      || (shareListing.quantity !== undefined && Number(shareListing.quantity) <= 0)) {
+      return res.status(400).json({ message: 'Listing is no longer available' });
     }
     
     // Create new offers for friends
@@ -222,6 +251,9 @@ router.post('/share/:offerId', auth, async (req, res) => {
         seller: offer.seller,
         buyer: friendId,
         amount: offer.amount,
+        // A shared deal keeps its own currency: defaulting to USD turned a
+        // €32 offer into a $32 charge the seller never agreed to.
+        currency: offer.currency || shareListing.currency || 'USD',
         originalPrice: offer.originalPrice,
         status: 'pending',
         sharedFromOffer: offer._id,

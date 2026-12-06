@@ -14,6 +14,9 @@ const RecentlyViewed = () => {
   useTheme();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  // A failed load rendered "No recently viewed items", hiding the outage
+  // behind an empty-state message with no way to retry.
+  const [error, setError] = useState(false);
   const confirmDialog = useConfirm();
   // Clearing wipes the whole history and cannot be undone, and the button used
   // to stay live while the request was in flight (two clicks, two DELETEs).
@@ -25,11 +28,14 @@ const RecentlyViewed = () => {
   }, []);
 
   const fetchRecentlyViewed = async () => {
+    setError(false);
+    setLoading(true);
     try {
       const res = await api.get('/recently-viewed');
       setItems(res.data.items || []);
     } catch (error) {
       toast.error('Failed to load recently viewed items');
+      setError(true);
     }
     setLoading(false);
   };
@@ -96,7 +102,13 @@ const RecentlyViewed = () => {
         )}
       </div>
 
-      {items.length === 0 ? (
+      {error ? (
+        <div className="empty-state" role="alert">
+          <h2>Could not load your history</h2>
+          <p>Check your connection and try again.</p>
+          <button type="button" className="btn btn-primary" onClick={() => fetchRecentlyViewed()}>Try again</button>
+        </div>
+      ) : items.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state-icon"><FaEye aria-hidden="true" /></div>
           <h2>No recently viewed items</h2>

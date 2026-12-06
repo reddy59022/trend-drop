@@ -134,7 +134,7 @@ router.post('/push-token', auth, async (req, res) => {
     // compatibility with the app's preferences screen.
     await pushService.registerDevice(req.user._id, {
       token,
-      platform: platform || 'Android',
+      platform,
       deviceId: deviceId || '',
       appVersion: req.body.appVersion || '',
     });
@@ -150,8 +150,10 @@ router.post('/push-token', auth, async (req, res) => {
 
     res.json({ message: 'Push token registered successfully' });
   } catch (error) {
-    if (error.status === 400) {
-      return res.status(400).json({ message: error.message });
+    // Propagate every client error from the service (400 validation, 409 token
+    // already owned by another account); only real failures become a 500.
+    if (Number.isInteger(error.status) && error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ message: error.message });
     }
     res.status(500).json({ message: 'Failed to register push token' });
   }
@@ -170,8 +172,8 @@ router.delete('/push-token', auth, async (req, res) => {
     await pushService.unregisterDevice(req.user._id, token);
     res.json({ message: 'Push token unregistered' });
   } catch (error) {
-    if (error.status === 400) {
-      return res.status(400).json({ message: error.message });
+    if (Number.isInteger(error.status) && error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ message: error.message });
     }
     res.status(500).json({ message: 'Failed to unregister push token' });
   }

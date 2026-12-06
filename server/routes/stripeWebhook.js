@@ -19,6 +19,7 @@ const restoreListingInventory = require('../utils/restoreListingInventory');
 const { syncOrderFromTransaction } = require('./orderLifecycle');
 const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit } = require('../utils/accountCredit');
+const { currencies } = require('../config/currencies');
 
 // Transactions created by older checkout paths stored the provider intent only
 // in paymentBreakdown.paymentIntentId. Webhook reconciliation must support both
@@ -656,8 +657,21 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
           );
 
           const sellerEarnings = sellerSaleTotal(transaction.paymentBreakdown);
-          const fullRefund = Number(charge.amount_refunded || 0) / 100
-            >= Math.round(((transaction.paymentBreakdown?.totalPaid || 0) - 0.01) * 100) / 100;
+          // Full-refund detection in the PROVIDER's own units. Dividing minor
+          // units by 100 assumed a 2-decimal currency, so a fully refunded
+          // zero-decimal sale (JPY/KRW/…) compared 100× too small and was read
+          // as partial: account credit was never restored and loyalty points
+          // were under-reversed. Stripe's `refunded` flag and amount_refunded
+          // >= amount are authoritative; the converted comparison keeps legacy
+          // payloads working.
+          const chargeCurrency = String(charge.currency || transaction.currency || 'USD').toUpperCase();
+          const chargeDecimals = currencies[chargeCurrency]?.decimals ?? 2;
+          const refundedMinor = Number(charge.amount_refunded || 0);
+          const chargedMinor = Number(charge.amount || 0);
+          const refundedMajor = refundedMinor / (10 ** chargeDecimals);
+          const fullRefund = charge.refunded === true
+            || (chargedMinor > 0 && refundedMinor >= chargedMinor)
+            || refundedMajor >= Math.round(((transaction.paymentBreakdown?.totalPaid || 0) - 0.01) * 100) / 100;
           if (fullRefund) {
             await restoreTransactionCredit(transaction, { reason: 'provider_refund' })
               .catch((e) => console.error('Account credit restore failed:', e.message));
@@ -666,8 +680,8 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
           // the charge amount is used as-is only when it is already in the
           // sale's currency (otherwise the reversal stays whole rather than
           // guessing an exchange rate).
-          const refundedInChargeCurrency = Number(charge.amount_refunded || 0) / 100;
-          const refundCurrencyMatches = String(charge.currency || transaction.currency || 'USD').toUpperCase()
+          const refundedInChargeCurrency = refundedMajor;
+          const refundCurrencyMatches = chargeCurrency
             === String(transaction.currency || 'USD').toUpperCase();
           const loyaltyReversal = fullRefund || !refundCurrencyMatches
             ? {}
