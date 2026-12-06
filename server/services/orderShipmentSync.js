@@ -52,7 +52,7 @@ const timestampFor = (transaction) => {
 };
 
 /** Copy one transaction's shipping state onto one seller parcel. */
-const applyTransactionToShipment = (shipment, transaction) => {
+const applyTransactionToShipment = (shipment, transaction, options = {}) => {
   if (shipment.status === 'cancelled') return false;
   const nextStatus = shipmentStatusFor(transaction.status);
   if (!nextStatus) return false;
@@ -63,7 +63,15 @@ const applyTransactionToShipment = (shipment, transaction) => {
   if (nextRank > currentRank) {
     shipment.status = nextStatus;
     if (nextStatus === 'delivered' || nextStatus === 'confirmed') {
-      const deliveredStamp = timestampFor(transaction);
+      let deliveredStamp = timestampFor(transaction);
+      // A reconciled parcel whose carrier data predates this mirror has no
+      // carrier timestamp; use when the transaction actually reached delivered
+      // instead of inventing the reconciliation time (which restarted the
+      // return window). Live webhooks pass no fallback.
+      if (!deliveredStamp && options.fallbackDeliveredAt) {
+        const parsed = new Date(options.fallbackDeliveredAt);
+        if (!Number.isNaN(parsed.getTime())) deliveredStamp = parsed;
+      }
       if (deliveredStamp) shipment.deliveredAt = shipment.deliveredAt || deliveredStamp;
     }
     touched = true;
@@ -139,7 +147,11 @@ async function syncOrderShipmentsForOrder(order, transactionsById) {
   for (const shipment of order.shipments || []) {
     for (const id of shipment.items || []) {
       const transaction = transactionsById.get(String(id));
-      if (transaction) touched = applyTransactionToShipment(shipment, transaction) || touched;
+      if (transaction) {
+        touched = applyTransactionToShipment(shipment, transaction, {
+          fallbackDeliveredAt: transaction.updatedAt,
+        }) || touched;
+      }
     }
   }
   return persist(order, touched);
@@ -172,7 +184,10 @@ async function syncOrderShipmentsBatch({ limit = 5000 } = {}) {
     }
   }
   const transactions = await Transaction.find({ _id: { $in: transactionIds } })
-    .select('status shipping');
+    // updatedAt is the delivered timestamp fallback for parcels whose carrier
+    // data predates this mirror; selecting it out made the reconciliation
+    // unable to date a delivered parcel.
+    .select('status shipping updatedAt');
   const transactionsById = new Map(transactions.map((txn) => [String(txn._id), txn]));
 
   for (const order of orders) {

@@ -61,7 +61,16 @@ const sellerParcelAddress = (seller, fallbackCountry) => {
       missing.push('state');
     }
   }
-  if (validation.errors.some((entry) => entry.field === 'postalCode')) missing.push('postal code');
+  // A postal code the carrier cannot parse is the classic provider failure.
+  // US codes are only rejected when they contain letters: legacy accounts and
+  // fixtures carry short numeric codes that carrier sandboxes still accept.
+  const postalText = String(postalCode || '').trim();
+  if (validation.errors.some((entry) => entry.field === 'postalCode')) {
+    const unparseable = country === 'US'
+      ? !postalText || /[a-z]/i.test(postalText)
+      : true;
+    if (unparseable) missing.push('postal code');
+  }
 
   if (missing.length > 0) {
     const error = new Error(

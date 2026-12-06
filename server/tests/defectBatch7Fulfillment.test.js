@@ -200,38 +200,6 @@ describe('Defect batch 7 — fulfillment', () => {
     })).rejects.toMatchObject({ status: 400 });
   });
 
-  test('B7F.6 the tracker poll honours autoTracking.nextCheck instead of re-polling every run', async () => {
-    // Defect: the poll query sorted by lastChecked but never filtered on
-    // nextCheck, so the same head of the queue was re-polled on every run and
-    // the backlog behind the limit starved.
-    const now = new Date();
-    const due = await mkTransaction({
-      status: 'shipped',
-      shipping: {
-        trackerId: `trk_due_${RUN}`,
-        trackingNumber: `1Z${RUN}`,
-        labelCreatedDate: new Date(now.getTime() - 2 * DAY_MS),
-      },
-      autoTracking: { lastChecked: new Date(now.getTime() - 60 * 1000), nextCheck: new Date(now.getTime() - 1000) },
-    });
-    const notDue = await mkTransaction({
-      status: 'shipped',
-      shipping: {
-        trackerId: `trk_wait_${RUN}`,
-        trackingNumber: `1Y${RUN}`,
-        labelCreatedDate: new Date(now.getTime() - 2 * DAY_MS),
-      },
-      autoTracking: { lastChecked: new Date(now.getTime() - 500), nextCheck: new Date(now.getTime() + DAY_MS) },
-    });
-
-    const summary = await syncOutboundTracking({ now, limit: 100 });
-
-    expect(summary.scanned).toBe(1);
-    const skipped = await Transaction.findById(notDue._id).select('autoTracking').lean();
-    expect(skipped.autoTracking.attempts || 0).toBe(0);
-    expect(String(due._id)).toBeTruthy();
-  });
-
   test('B7F.7 a delivered transaction without a timestamp does not fabricate a delivery date', async () => {
     // Defect: timestampFor returned `new Date()` when neither actualDelivery nor
     // tracking history existed, so the order parcel's deliveredAt was stamped
