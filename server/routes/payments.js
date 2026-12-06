@@ -1731,7 +1731,10 @@ router.post('/confirm-batch', auth, async (req, res) => {
       // relist/repost. We still decrement quantity atomically to prevent
       // over-selling under concurrency.
       const updated = await Listing.findOneAndUpdate(
-        { _id: listing._id, quantity: { $gt: 0 } },
+        // Claim the units this buyer is paying for, not merely "some stock".
+        // `$gt: 0` let two concurrent multi-unit buyers both pass the pre-check
+        // and drove quantity negative, overselling the listing.
+        { _id: listing._id, quantity: { $gte: plan.qty } },
         {
           $inc: { quantity: -plan.qty, quantitySold: plan.qty },
           $set: { sold: true, available: false },

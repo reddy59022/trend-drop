@@ -1198,9 +1198,25 @@ router.post('/checkout', auth, async (req, res) => {
       rollback.track.addPayout(payout._id);
     }
 
-    // Mark cart as purchased
-    cart.status = 'purchased';
-    await cart.save();
+    // Mark cart as purchased.
+    // This runs after capture, inventory, seller credits and payouts are
+    // committed, so it must never be able to undo the sale. A read-modify-save
+    // threw VersionError when the buyer edited the bag in another tab and sent
+    // the whole paid order through the compensating rollback. The atomic
+    // update cannot lose a version race, and even a failed status write is not
+    // worth refunding a completed purchase over.
+    try {
+      const marked = await Cart.updateOne(
+        { _id: cart._id },
+        { $set: { status: 'purchased' } },
+        { runValidators: false },
+      );
+      if (!marked.matchedCount) {
+        console.error('Cart status update matched no cart after checkout:', String(cart._id));
+      }
+    } catch (statusError) {
+      console.error('Cart status update failed after checkout:', statusError.message);
+    }
 
     res.json({
       // Buyer-facing receipt: shaped through the same viewer rule as the
