@@ -95,6 +95,10 @@ describe('v53.0 AI-Powered Trend Forecasting', () => {
   });
 
   test('v53.6 - Should generate new forecast data', async () => {
+    // Forecasts are global catalog data: the route documents (and now enforces)
+    // an administrator. This test keeps its original 200 assertion by acting as
+    // one; the shopper-forbidden case is covered in defectBatch10Gaps.
+    await User.updateOne({ _id: user._id }, { $set: { role: 'admin' } });
     const res = await request(app)
       .post('/api/trend-forecast/generate')
       .set('Authorization', `Bearer ${userToken}`)

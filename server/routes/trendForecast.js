@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { auth } = require('../middleware/auth');
+const { adminAuth } = require('../middleware/admin');
 const { asNumber } = require('../utils/validators');
 const TrendForecast = require('../models/TrendForecast');
 const TrendAlert = require('../models/TrendAlert');
@@ -98,7 +99,7 @@ router.get('/:category/trending', auth, async (req, res) => {
 });
 
 // POST /api/trend-forecast/generate - Generate new forecast data
-router.post('/generate', auth, async (req, res) => {
+router.post('/generate', auth, adminAuth, async (req, res) => {
   try {
     const { category, timeframe = 'weekly' } = req.body || {};
 

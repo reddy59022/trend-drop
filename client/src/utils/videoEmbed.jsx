@@ -187,14 +187,11 @@ export const parseVideoUrl = (url) => {
     }
   }
 
-  // Unrecognized URL — return as generic embed attempt
-  return {
-    platform: 'unknown',
-    embedUrl: trimmed,
-    thumbnail: '',
-    url: trimmed,
-    type: 'unknown',
-  };
+  // Unrecognized URL: reject instead of fabricating an embed of the raw
+  // string. Returning `{ platform: 'unknown', embedUrl: trimmed }` let callers
+  // that only checked for non-null embed arbitrary pages (and, before the
+  // http(s) guard above, javascript:/ftp: URLs).
+  return null;
 };
 
 // Null-prototype maps: a plain object literal answers inherited keys
@@ -251,10 +248,8 @@ export const getVideoPlatformColor = (videoInfo) => {
  * @returns {boolean}
  */
 export const isValidVideoUrl = (url) => {
-  const parsed = parseVideoUrl(url);
-  // parseVideoUrl returns a { platform: 'unknown' } fallback object for
-  // unrecognized strings — that is NOT a valid, playable video URL.
-  return parsed !== null && parsed.platform !== 'unknown';
+  // parseVideoUrl returns null for anything it cannot embed.
+  return parseVideoUrl(url) !== null;
 };
 
 export { PLATFORMS };

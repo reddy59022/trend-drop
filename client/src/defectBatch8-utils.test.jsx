@@ -43,15 +43,17 @@ describe('D8U.2 a provider name only counts as the host', () => {
   test('a youtube link hidden in another site query is not a YouTube video', () => {
     // Defect: the regexes matched `youtube.com/...` anywhere in the string, so
     // an attacker-controlled link was rendered as an embedded YouTube player.
+    // Since batch 10 the parser rejects unpublishable input outright rather
+    // than returning an 'unknown' fallback object; both mean "not a video".
     expect(
-      parseVideoUrl('https://evil.example/?next=//youtube.com/watch?v=dQw4w9WgXcQ').platform,
-    ).toBe('unknown');
+      parseVideoUrl('https://evil.example/?next=//youtube.com/watch?v=dQw4w9WgXcQ'),
+    ).toBeNull();
   });
 
   test('a path segment that spells instagram.com is not an Instagram reel', () => {
     expect(
-      parseVideoUrl('https://evil.example/instagram.com/reel/CxYzAbC1234/').platform,
-    ).toBe('unknown');
+      parseVideoUrl('https://evil.example/instagram.com/reel/CxYzAbC1234/'),
+    ).toBeNull();
   });
 });
 

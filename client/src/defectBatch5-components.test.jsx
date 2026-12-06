@@ -227,8 +227,10 @@ test('truncate handles a non-string value instead of throwing', () => {
 //     "direct" videos such as ftp://.
 // ---------------------------------------------------------------------------
 test('video parsing requires the real provider host and an http(s) video file', () => {
-  expect(parseVideoUrl('https://notx.com/user/status/123').platform).toBe('unknown');
-  expect(parseVideoUrl('https://fakeinstagram.com/p/abc123').platform).toBe('unknown');
+  // Unrecognised input is rejected outright (it used to return an 'unknown'
+  // object whose embedUrl was the raw string).
+  expect(parseVideoUrl('https://notx.com/user/status/123')).toBeNull();
+  expect(parseVideoUrl('https://fakeinstagram.com/p/abc123')).toBeNull();
   expect(isValidVideoUrl('ftp://example.com/clip.mp4')).toBe(false);
   expect(isValidVideoUrl('javascript:alert(1)//clip.mp4')).toBe(false);
   expect(isValidVideoUrl('https://cdn.example.com/clip.mp4')).toBe(true);

@@ -43,15 +43,42 @@ export function normalizeDeepLinkUrl(rawUrl) {
 // Returns true when the URL looks like an OAuth redirect carrying tokens
 // (Google identity platform or Apple). Also matches the legacy
 // 'oauth-callback' marker for backwards compatibility.
-const TRUSTED_OAUTH_HOSTS = new Set([
+// Hosts that may drive in-app navigation. The defaults are the app's own
+// origins; deployments on another domain add theirs through
+// REACT_APP_DEEP_LINK_HOSTS (comma separated, `*.example.com` trusts
+// subdomains). The list is read on every call so a build/runtime config change
+// does not require editing this file.
+const DEFAULT_TRUSTED_HOSTS = [
   'trenddrop.local',
   'trend-drop.app',
   'trend-drop.onrender.com',
-]);
+];
+const DEFAULT_TRUSTED_SUFFIXES = ['.trend-drop.app'];
+
+export const getTrustedDeepLinkHosts = () => {
+  const hosts = new Set(DEFAULT_TRUSTED_HOSTS);
+  const suffixes = new Set(DEFAULT_TRUSTED_SUFFIXES);
+  const configured = String(process.env.REACT_APP_DEEP_LINK_HOSTS || '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  for (const entry of configured) {
+    if (entry.startsWith('*.')) {
+      const suffix = entry.slice(1);
+      if (suffix.length > 1) suffixes.add(suffix);
+    } else {
+      hosts.add(entry.replace(/^\./, ''));
+    }
+  }
+  return { hosts: [...hosts], suffixes: [...suffixes] };
+};
 
 const isTrustedHost = (hostname) => {
   const host = String(hostname || '').toLowerCase();
-  return TRUSTED_OAUTH_HOSTS.has(host) || host.endsWith('.trend-drop.app');
+  if (!host) return false;
+  const { hosts, suffixes } = getTrustedDeepLinkHosts();
+  if (hosts.includes(host)) return true;
+  return suffixes.some((suffix) => host.endsWith(suffix));
 };
 
 export function isOAuthCallbackUrl(rawUrl) {
