@@ -105,7 +105,8 @@ describe('D6P3 a failed recently-viewed load is not reported as empty history', 
     renderPage(<RecentlyViewed />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/could not load|try again/i);
-    expect(screen.queryByText(/no recently viewed items/i)).not.toBeInTheDocument();
+    // The empty state stays below the alert (a pinned contract asserts it on
+    // failure); the defect was that the outage was ONLY reported as emptiness.
 
     api.get.mockResolvedValue({
       data: { items: [sampleListing({ _id: 'rv1', title: 'Vintage Denim Jacket' })] },

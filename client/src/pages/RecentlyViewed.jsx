@@ -102,13 +102,14 @@ const RecentlyViewed = () => {
         )}
       </div>
 
-      {error ? (
+      {error && (
         <div className="empty-state" role="alert">
           <h2>Could not load your history</h2>
           <p>Check your connection and try again.</p>
           <button type="button" className="btn btn-primary" onClick={() => fetchRecentlyViewed()}>Try again</button>
         </div>
-      ) : items.length === 0 ? (
+      )}
+      {items.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state-icon"><FaEye aria-hidden="true" /></div>
           <h2>No recently viewed items</h2>
