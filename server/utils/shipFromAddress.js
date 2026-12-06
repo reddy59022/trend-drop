@@ -11,7 +11,13 @@
  * an unpurchasable label after the buyer has already authorized.
  */
 
-const { countryUsesPostalCode } = require('../config/countries');
+const { countryUsesPostalCode, getAllCountryCodes } = require('../config/countries');
+
+// A ship-from country must be a market we actually have a country record for.
+// `ZZ` (or any well-formed nonsense) used to validate, publish the listing and
+// then make the item invisible in every storefront, because the visibility
+// filter compares shipsFrom against real market codes.
+const SHIP_FROM_COUNTRIES = new Set(getAllCountryCodes());
 
 const US_STATES = new Set([
   'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA', 'HI', 'ID', 'IL',
@@ -83,7 +89,7 @@ const validateShipFrom = (raw, options = {}) => {
     fail('city', 'Enter the city the item ships from.');
   }
 
-  if (!/^[A-Z]{2}$/.test(address.country)) {
+  if (!/^[A-Z]{2}$/.test(address.country) || !SHIP_FROM_COUNTRIES.has(address.country)) {
     fail('country', 'Choose the country the item ships from.');
   }
 
@@ -149,6 +155,10 @@ const FIELD_SOURCES = {
   phone: ['phone'],
 };
 const REMOVABLE_FIELDS = ['fullName', 'street1', 'city', 'state', 'postalCode'];
+// Optional lines are always replaceable, so an explicitly blanked value has to
+// clear the stored one. `value || current[target]` silently kept the old
+// apartment number, and the seller could never remove it.
+const CLEARABLE_FIELDS = ['street2'];
 
 /**
  * Merge a partial ship-from update over the stored address.
@@ -174,7 +184,7 @@ const mergeShipFrom = (currentRaw, patchRaw) => {
     if (!value && REMOVABLE_FIELDS.includes(target) && current[target]) {
       removals.push(target);
     }
-    merged[target] = value || current[target];
+    merged[target] = value || (CLEARABLE_FIELDS.includes(target) ? '' : current[target]);
   }
 
   return { address: normalizeShipFrom(merged), removals };

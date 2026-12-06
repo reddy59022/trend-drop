@@ -2,13 +2,18 @@ import React from 'react';
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 
 const Pagination = ({ currentPage, totalPages, onPageChange }) => {
-  const pageCount = Number(totalPages);
-  const requestedPage = Number(currentPage);
+  const rawCount = Number(totalPages);
+  // A page count is a ceiling, not a promise of an integer: an endpoint that
+  // reported total/limit (2.4 pages) made the whole control disappear and left
+  // every page after the first unreachable.
+  const pageCount = Number.isFinite(rawCount) && rawCount > 0 ? Math.ceil(rawCount) : 0;
+  const rawPage = Number(currentPage);
+  const requestedPage = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 0;
 
   // API responses can be partial while a search is loading or when a legacy
   // endpoint omits pagination metadata. Never render controls with an
   // "undefined" page; wait until the contract is complete instead.
-  if (!Number.isInteger(pageCount) || pageCount <= 1 || !Number.isInteger(requestedPage) || requestedPage < 1) {
+  if (pageCount <= 1 || requestedPage < 1) {
     return null;
   }
 

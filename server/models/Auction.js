@@ -33,6 +33,9 @@ const auctionSchema = new mongoose.Schema({
   currentBid: {
     type: Number,
     default: 0,
+    // The standing bid is what the winner pays: a negative one would make the
+    // platform owe the buyer money.
+    min: 0,
   },
   // Smallest step a new bid must clear, in the auction's currency (¥100 for a
   // yen lot, €5 for a euro one). A hardcoded +1 made a ¥30000 lot advance by a

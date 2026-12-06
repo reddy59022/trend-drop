@@ -54,8 +54,13 @@ const Messages = () => {
   useEffect(() => {
     if (!user) { navigate('/login'); return; }
     fetchConversations();
-    // The 10s poll is a background refresh: it must not toast.
-    const iv = setInterval(() => fetchConversations(true), 10000);
+    // The 10s poll is a background refresh: it must not toast, and it must not
+    // run while the tab is hidden — a pocketed phone was refreshing an inbox
+    // nobody was looking at, every ten seconds, for the life of the tab.
+    const iv = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchConversations(true);
+    }, 10000);
     return () => clearInterval(iv);
   }, [user, navigate]); // eslint-disable-line
 

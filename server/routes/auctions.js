@@ -50,6 +50,15 @@ const sanitizeAuction = (auction) => {
 // when its start time arrives, so the bid routes (which only accept `active`)
 // refused every bid on a lot that had already started. Opening it here keeps
 // the stored status honest for every reader, not just this request.
+// A bid is a binding promise on an item that must still be sellable. The lot can
+// go away mid-auction (bought through another channel, withdrawn), and a bid on
+// it only holds the bidder's money for a close that can award nothing.
+const listingIsPurchasable = (listing) => Boolean(listing)
+  && listing.status === 'active'
+  && listing.sold !== true
+  && listing.available !== false
+  && (listing.quantity === undefined || listing.quantity === null || Number(listing.quantity) > 0);
+
 const openScheduledAuctionIfStarted = async (auction) => {
   if (auction && auction.status === 'scheduled' && new Date(auction.startTime) <= new Date()) {
     auction.status = 'active';
@@ -94,7 +103,11 @@ router.get('/settings', optionalAuth, async (req, res) => {
     res.json({
       minBidIncrement: 1,
       minBidIncrementDecimals: decimals,
-      maxAuctionDuration: 30, // days
+      // The creation endpoint refuses anything longer: a bid authorization is a
+      // card hold, and holds expire after about seven days, so a longer auction
+      // could never charge its winner. Advertising 30 made the form offer a
+      // duration that always failed on submit.
+      maxAuctionDuration: 7, // days
       minAuctionDuration: 1, // day
       maxImagesPerAuction: 10,
       currency,
@@ -208,6 +221,12 @@ router.post('/', auth, requireAuctionAccess, async (req, res) => {
     }
     if (parsedEnd <= parsedStart) {
       return res.status(400).json({ message: 'end time must be after start time' });
+    }
+    // A window that has already ended is not an auction: the lot was stored
+    // `active` while every bid answered "Auction has ended", and the close job
+    // could only award nothing.
+    if (parsedEnd <= new Date()) {
+      return res.status(400).json({ message: 'endTime must be in the future' });
     }
     // A bid authorization is a card hold, and card holds expire after about
     // seven days. Longer auctions could end after the winner's hold is gone,
@@ -326,6 +345,12 @@ router.post('/', auth, requireAuctionAccess, async (req, res) => {
         closeFinalized: false,
         streamInfo: undefined,
       });
+      // A lease and a retry stamp belong to the PREVIOUS run. Left behind by a
+      // close that crashed, the lease made the fresh auction answer "close is
+      // already being processed" for up to two minutes and the retry stamp
+      // suppressed its first automatic charge.
+      existingAuction.closeLease = undefined;
+      existingAuction.chargeRetriedAt = undefined;
       await existingAuction.save();
       return res.status(201).json({ auction: existingAuction });
     }
@@ -360,6 +385,13 @@ router.post('/', auth, requireAuctionAccess, async (req, res) => {
 router.get('/', optionalAuth, async (req, res) => {
   try {
     const { status, mine } = req.query;
+    // `status` is client input handed straight to Mongo. An operator object
+    // (`?status[$ne]=closed`) replaced the filter entirely, and an unknown value
+    // silently returned an empty list instead of saying the filter is wrong.
+    const AUCTION_STATUSES = ['scheduled', 'active', 'closed', 'cancelled'];
+    if (status !== undefined && (typeof status !== 'string' || !AUCTION_STATUSES.includes(status))) {
+      return res.status(400).json({ message: `status must be one of ${AUCTION_STATUSES.join(', ')}` });
+    }
     // Clamp page size to the platform max (50) and skip to a non-negative int:
     // an unbounded ?limit pulls the whole collection (resource exhaustion).
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
@@ -493,11 +525,14 @@ router.get('/:id', optionalAuth, async (req, res) => {
         .select('status currency itemPrice paymentBreakdown paymentIntentId')
         .lean();
       if (txn) {
+        // A refunded or cancelled win is not "paid": the buyer was told they
+        // still owed money (or that an order they no longer own was settled).
+        const moneyReturned = ['refunded', 'cancelled', 'canceled'].includes(String(txn.status));
         pendingPayment = {
           transactionId: txn._id,
           amount: txn.paymentBreakdown?.totalPaid ?? txn.itemPrice ?? 0,
           currency: (txn.currency || auction.currency || 'USD').toUpperCase(),
-          paid: Boolean(txn.paymentBreakdown?.paymentIntentId) || txn.status !== 'pending',
+          paid: !moneyReturned && (Boolean(txn.paymentBreakdown?.paymentIntentId) || txn.status !== 'pending'),
           status: txn.status,
         };
       }
@@ -539,6 +574,12 @@ router.post('/:id/bid-intent', auth, async (req, res) => {
     }
     if (new Date() > auction.endTime) {
       return res.status(400).json({ message: 'Auction has ended' });
+    }
+    // The lot must still be sellable before a card hold is created for it.
+    if (!listingIsPurchasable(auction.listing)) {
+      return res.status(400).json({
+        message: `"${auction.listing?.title || 'This item'}" is no longer available`,
+      });
     }
 
     const auctionCurrency = (auction.currency || 'USD').toUpperCase();
@@ -698,6 +739,13 @@ router.post('/:id/bids', auth, async (req, res) => {
     }
     if (new Date() > auction.endTime) {
       return res.status(400).json({ message: 'Auction has ended' });
+    }
+    // The lot must still be sellable before a card hold is created for it.
+    const bidListing = await Listing.findById(auction.listing).select('title status sold available quantity');
+    if (!listingIsPurchasable(bidListing)) {
+      return res.status(400).json({
+        message: `"${bidListing?.title || 'This item'}" is no longer available`,
+      });
     }
 
     const auctionCurrency = (auction.currency || 'USD').toUpperCase();
@@ -861,16 +909,25 @@ router.post('/:id/bids', auth, async (req, res) => {
       await stale.save();
     }
 
+    // Atomic prepend: reading the seller, unshifting and save()ing threw a
+    // VersionError whenever the account was written at the same moment, and the
+    // bid then arrived with the seller never being told.
     try {
-      const seller = await User.findById(auction.seller);
-      if (seller) {
-        seller.notifications.unshift({
-          type: 'sale',
-          listing: auction.listing,
-          message: `New bid of ${formatMoney(numericAmount, bidCurrency)} placed on your auction!`,
-        });
-        await seller.save();
-      }
+      await User.updateOne(
+        { _id: auction.seller },
+        {
+          $push: {
+            notifications: {
+              $each: [{
+                type: 'sale',
+                listing: auction.listing,
+                message: `New bid of ${formatMoney(numericAmount, bidCurrency)} placed on your auction!`,
+              }],
+              $position: 0,
+            },
+          },
+        },
+      );
     } catch (notifErr) {
       console.error('Failed to notify seller of bid:', notifErr.message);
     }
@@ -1213,7 +1270,10 @@ router.post('/:id/payment-intent', auth, async (req, res) => {
           1,
           { platformFeePercent: 8, freeShipping: Boolean(listing.shipping?.freeShipping) },
         );
-        transaction.paymentBreakdown = {
+        // ONE guarded update, not a document save: save() threw a VersionError
+        // (500) whenever the order was being written elsewhere, so the winner
+        // could not start paying at all.
+        const requoted = {
           ...(transaction.paymentBreakdown?.toObject ? transaction.paymentBreakdown.toObject() : transaction.paymentBreakdown || {}),
           subtotal: transaction.itemPrice,
           shippingCost: quote.buyer.shippingCost,
@@ -1223,7 +1283,11 @@ router.post('/:id/payment-intent', auth, async (req, res) => {
           platformFeePercent: 8,
           sellerEarnings: quote.seller.sellerEarnings,
         };
-        await transaction.save();
+        await Transaction.updateOne(
+          { _id: transaction._id },
+          { $set: { paymentBreakdown: requoted } },
+        );
+        transaction.paymentBreakdown = requoted;
       }
     }
 

@@ -203,10 +203,13 @@ router.post('/:id/claim', auth, async (req, res) => {
     if (typeof description === 'string' && description.length > 2000) {
       return res.status(400).json({ message: 'description must be at most 2000 characters' });
     }
+    // The admin queue renders evidence as links, so only real http(s) URLs may
+    // be stored: a `javascript:` value became a script in a reviewer's browser.
     if (evidence !== undefined && evidence !== null
         && (!Array.isArray(evidence) || evidence.length > 10
-          || evidence.some((url) => typeof url !== 'string' || url.length > 1000))) {
-      return res.status(400).json({ message: 'evidence must be an array of at most 10 URLs' });
+          || evidence.some((url) => typeof url !== 'string' || url.length > 1000
+            || !/^https?:\/\//i.test(url.trim())))) {
+      return res.status(400).json({ message: 'evidence must be an array of at most 10 http(s) URLs' });
     }
 
     const insurance = await ShippingInsurance.findById(insuranceId);
@@ -247,28 +250,82 @@ router.post('/:id/claim', auth, async (req, res) => {
       return res.status(400).json({ message: 'Claim already filed' });
     }
 
-    insurance.claim = {
-      filedAt: new Date(),
-      reason,
-      description,
-      evidence: evidence || [],
-      status: 'pending',
-    };
-    insurance.status = 'claimed';
-
-    await insurance.save();
-
-    // Notify admin
-    const user = await User.findById(req.user._id);
-    if (user) {
-      user.notifications.unshift({
-        type: 'sale',
-        message: `Insurance claim filed for transaction ${insurance.transaction}. Reason: ${reason}`,
-      });
-      await user.save();
+    const reasonText = reason.trim();
+    // CLAIM ATOMICALLY. `insurance.save()` threw VersionError whenever anything
+    // else touched the policy, answering 500 with no claim recorded — and two
+    // concurrent requests could otherwise both file one.
+    const claimedPolicy = await ShippingInsurance.findOneAndUpdate(
+      {
+        _id: insurance._id,
+        seller: req.user._id,
+        status: 'active',
+        $or: [
+          { claim: { $exists: false } },
+          { claim: null },
+          { 'claim.status': { $exists: false } },
+          { 'claim.status': null },
+        ],
+      },
+      {
+        $set: {
+          claim: {
+            filedAt: new Date(),
+            reason: reasonText,
+            description,
+            evidence: evidence || [],
+            status: 'pending',
+          },
+          status: 'claimed',
+        },
+      },
+      { new: true },
+    );
+    if (!claimedPolicy) {
+      return res.status(400).json({ message: 'Claim already filed' });
     }
 
-    res.json({ insurance });
+    // The claim queue is the ADMIN'S work list: the notice went onto the
+    // seller's own notifications, so no administrator ever learned a claim had
+    // been filed. Both writes are atomic — a concurrent account write used to
+    // throw VersionError and answer 500 after the claim was recorded.
+    await Promise.all([
+      User.updateMany(
+        { role: 'admin' },
+        {
+          $push: {
+            notifications: {
+              $each: [{
+                type: 'system',
+                transaction: claimedPolicy.transaction,
+                message: `Insurance claim filed for transaction ${claimedPolicy.transaction}. Reason: ${reasonText}`,
+              }],
+              $position: 0,
+            },
+          },
+        },
+      ),
+      User.updateOne(
+        { _id: req.user._id },
+        {
+          $push: {
+            notifications: {
+              $each: [{
+                type: 'system',
+                transaction: claimedPolicy.transaction,
+                message: `Your insurance claim for transaction ${claimedPolicy.transaction} has been filed and is awaiting review.`,
+              }],
+              $position: 0,
+            },
+          },
+        },
+      ),
+    ]).catch((notifyError) => {
+      // The claim itself is recorded; a notification failure must not turn it
+      // into an error the seller retries.
+      console.error('Insurance claim notification failed:', notifyError.message);
+    });
+
+    res.json({ insurance: claimedPolicy });
   } catch (error) {
     console.error('File claim error:', error);
     res.status(500).json({ message: 'Failed to file claim' });
@@ -287,6 +344,12 @@ router.put('/:id/claim/review', auth, adminAuth, async (req, res) => {
     const { status, payoutAmount, notes } = req.body;
     if (!['approved', 'denied'].includes(status)) {
       return res.status(400).json({ message: 'status must be approved or denied' });
+    }
+    // The note is stored on the policy and shown to the seller; an unbounded
+    // body was persisted verbatim.
+    if (notes !== undefined && notes !== null
+        && (typeof notes !== 'string' || notes.length > 2000)) {
+      return res.status(400).json({ message: 'notes must be a string of at most 2000 characters' });
     }
 
     const insurance = await ShippingInsurance.findById(req.params.id);

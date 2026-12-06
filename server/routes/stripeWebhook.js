@@ -21,16 +21,31 @@ const { handleBuyerIssue } = require('../utils/sellerProbation');
 const { restoreTransactionCredit } = require('../utils/accountCredit');
 const { currencies } = require('../config/currencies');
 
+// Stripe can deliver the intent as an id OR as an expanded object
+// (`payment_intent: { id: … }`). Casting the object into a String path threw a
+// CastError, so the event answered 500 on every retry while the local ledger
+// stayed paid. Both shapes are reduced to the id here.
+const intentIdOf = (value) => {
+  if (typeof value === 'string') return value.trim() || null;
+  if (value && typeof value === 'object' && typeof value.id === 'string') return value.id.trim() || null;
+  return null;
+};
+
 // Transactions created by older checkout paths stored the provider intent only
 // in paymentBreakdown.paymentIntentId. Webhook reconciliation must support both
 // representations or provider refunds/disputes can be acknowledged while the
-// local ledger remains paid.
-const paymentIntentMatch = (paymentIntentId) => ({
-  $or: [
-    { stripePaymentIntentId: paymentIntentId },
-    { 'paymentBreakdown.paymentIntentId': paymentIntentId },
-  ],
-});
+// local ledger remains paid. An unresolvable id matches NOTHING (never the
+// first document in the collection).
+const paymentIntentMatch = (paymentIntentId) => {
+  const intentId = intentIdOf(paymentIntentId);
+  if (!intentId) return { _id: { $in: [] } };
+  return {
+    $or: [
+      { stripePaymentIntentId: intentId },
+      { 'paymentBreakdown.paymentIntentId': intentId },
+    ],
+  };
+};
 
 // Apply a TERMINAL dispute outcome (won/lost) exactly once.
 //
@@ -82,10 +97,15 @@ function disputeFeeFrom(dispute) {
     const fee = Number(bt?.fee);
     return Number.isFinite(fee) && fee > 0 ? sum + fee : sum;
   }, 0);
-  const currency = balanceTransactions.find((bt) => Number(bt?.fee) > 0)?.currency
+  const currency = String(
+    balanceTransactions.find((bt) => Number(bt?.fee) > 0)?.currency
     || dispute?.currency
-    || 'usd';
-  return { amount: Math.round(feeMinor) / 100, currency: String(currency).toUpperCase() };
+    || 'usd',
+  ).toUpperCase();
+  // Minor units are not always hundredths: a ¥150000 dispute fee was booked as
+  // ¥1500 on a zero-decimal currency.
+  const decimals = currencies[currency]?.decimals ?? 2;
+  return { amount: Math.round(feeMinor) / (10 ** decimals), currency };
 }
 
 /**
@@ -252,6 +272,39 @@ async function completeLostChargeback(transaction, dispute) {
   await syncOrderForLostChargeback(transaction);
 }
 
+/**
+ * Find the sale a dispute belongs to.
+ *
+ * The dispute id is only known once `charge.dispute.created` has been handled.
+ * If that delivery was missed (the app was down, or the endpoint was briefly
+ * failing) a later terminal event was looked up by dispute id alone, found
+ * nothing, and was acknowledged — leaving the lost chargeback un-reversed while
+ * the buyer's money had already been taken. The provider intent recorded on the
+ * transaction is the durable link, so fall back to it and remember the dispute
+ * on the sale for the events that follow.
+ */
+async function findDisputeTransaction(dispute) {
+  if (!dispute || typeof dispute !== 'object') return null;
+  if (dispute.id) {
+    const byDispute = await Transaction.findOne({ 'disputeInfo.stripeDisputeId': dispute.id });
+    if (byDispute) return byDispute;
+  }
+  const intentId = intentIdOf(dispute.payment_intent);
+  if (!intentId) return null;
+  const byIntent = await Transaction.findOne(paymentIntentMatch(intentId));
+  if (!byIntent) return null;
+  await Transaction.updateOne(
+    { _id: byIntent._id, 'disputeInfo.stripeDisputeId': { $ne: dispute.id } },
+    {
+      $set: {
+        'disputeInfo.stripeDisputeId': dispute.id,
+        'disputeInfo.openedAt': byIntent.disputeInfo?.openedAt || new Date(),
+      },
+    },
+  );
+  return byIntent;
+}
+
 async function settleDisputeOutcome(transaction, dispute) {
   if (!transaction || !['won', 'lost'].includes(dispute.status)) return false;
   const nextStatus = dispute.status === 'won' ? 'chargeback_won' : 'chargeback_lost';
@@ -365,6 +418,15 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
     event = verification.event;
     increment('trenddrop_webhook_events_total', { event_type: event.type, result: 'received' });
 
+    // Every handler below reads `event.data.object`. A malformed (or truncated)
+    // delivery used to throw a TypeError that became a 500, so the provider
+    // retried an event that could never succeed. Acknowledge it instead.
+    const eventObject = event?.data?.object;
+    if (!eventObject || typeof eventObject !== 'object') {
+      console.error(`[WEBHOOK] ${event?.type || 'unknown'} arrived without data.object — acknowledged and ignored`);
+      return res.json({ received: true, ignored: true });
+    }
+
     // Handle chargeback events
     switch (event.type) {
       case 'charge.dispute.created': {
@@ -388,6 +450,19 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
             (['chargeback_won', 'chargeback_lost'].includes(transaction.status) ||
               ['won', 'lost'].includes(transaction.disputeInfo?.status));
           if (alreadyResolved) {
+            increment('trenddrop_webhook_retries_total', { event_type: 'charge.dispute.created' });
+            break;
+          }
+
+          // A sale that was already refunded or unwound has no earnings left to
+          // claw back. Opening the dispute on it flipped the order to
+          // chargeback_open, so losing that dispute debited the seller a second
+          // time for the same sale (and revived a cancelled order).
+          const alreadyUnwound = transaction.status === 'refunded'
+            || ['cancelled', 'cancelled_by_buyer', 'cancelled_by_seller', 'auto_cancelled',
+              'chargeback_won', 'chargeback_lost'].includes(transaction.status)
+            || Boolean(transaction.cancellation?.cancelledAt);
+          if (alreadyUnwound) {
             increment('trenddrop_webhook_retries_total', { event_type: 'charge.dispute.created' });
             break;
           }
@@ -460,10 +535,9 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
         
         console.log(`[WEBHOOK] charge.dispute.updated dispute=${dispute.id} status=${dispute.status} payment_intent=${dispute.payment_intent}`);
         
-        // Find transaction by stripe dispute ID
-        const transaction = await Transaction.findOne({
-          'disputeInfo.stripeDisputeId': dispute.id
-        });
+        // Find the sale by dispute id, falling back to the provider intent
+        // when the creation event never arrived.
+        const transaction = await findDisputeTransaction(dispute);
         
         console.log(`[WEBHOOK] found transaction:`, transaction ? transaction._id : 'NOT FOUND');
         
@@ -507,9 +581,7 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
         
         console.log(`Chargeback closed: ${dispute.id} status=${dispute.status}`);
         
-        const transaction = await Transaction.findOne({
-          'disputeInfo.stripeDisputeId': dispute.id
-        });
+        const transaction = await findDisputeTransaction(dispute);
         
         if (transaction) {
           // Stripe's real resolution path ends here: the closed event carries
@@ -557,8 +629,14 @@ router.post('/', express.raw({ type: 'application/json' }), async (req, res) => 
           });
         }
         if (transaction) {
-          transaction.stripePaymentIntentId = paymentIntent.id;
-          await transaction.save();
+          // Atomic and idempotent: saving the whole document threw VersionError
+          // whenever anything else touched the order (shipment sync, payout, an
+          // order update), so a valid `succeeded` event answered 500 and Stripe
+          // retried it forever.
+          await Transaction.updateOne(
+            { _id: transaction._id },
+            { $set: { stripePaymentIntentId: paymentIntent.id } },
+          );
         }
         break;
       }

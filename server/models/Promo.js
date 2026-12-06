@@ -21,6 +21,15 @@ const promoSchema = new mongoose.Schema({
     type: Number,
     required: true,
     min: 0.01,
+    // A percentage above 100 exceeds the order it discounts. The create route
+    // already refuses it, so any other writer (seed, admin tool, migration)
+    // was the only way to store one and every checkout then trusted it.
+    validate: {
+      validator(value) {
+        return !(this.discountType === 'percentage' && Number(value) > 100);
+      },
+      message: 'A percentage discount cannot exceed 100',
+    },
   },
   // Optional: minimum purchase amount to apply promo
   minPurchaseAmount: {

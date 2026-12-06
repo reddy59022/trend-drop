@@ -18,7 +18,9 @@ const messageSchema = new mongoose.Schema({
   },
   messages: [{
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    text: { type: String, required: true },
+    // Mirrors MAX_MESSAGE_LENGTH in routes/messages.js: the route refuses a
+    // longer body, so the schema must not accept one written by any other path.
+    text: { type: String, required: true, maxlength: 5000 },
     read: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
   }],

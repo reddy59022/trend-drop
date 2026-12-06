@@ -159,7 +159,15 @@ describe('security hardening', () => {
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
     const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(4)]);
     const heic = Buffer.concat([Buffer.alloc(4), Buffer.from('ftypheic'), Buffer.alloc(8)]);
-    const bmp = Buffer.concat([Buffer.from('BM'), Buffer.alloc(20)]);
+    // Defect batch 14 fixture update: `'BM' + 20 zero bytes` was what the old
+    // two-byte prefix check accepted, and it is not a BMP — the contract under
+    // test (a real BMP is accepted) is unchanged, so the sample is now a real
+    // 54-byte BMP with a BITMAPINFOHEADER.
+    const bmp = Buffer.alloc(54);
+    bmp.write('BM', 0, 'ascii');
+    bmp.writeUInt32LE(54, 2);
+    bmp.writeUInt32LE(54, 10);
+    bmp.writeUInt32LE(40, 14);
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
     const html = Buffer.from('<html><script>alert(1)</script></html>');
 

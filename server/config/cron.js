@@ -64,14 +64,29 @@ const {
 async function expireListings() {
   try {
     const now = new Date();
+    // A listing with a live auction is a promise to bidders: their card holds
+    // are binding and the close job will crown a winner. Expiring it mid-auction
+    // left them bidding on an item that could no longer be sold, and settlement
+    // then built an order from a draft listing. The seller-facing edit and
+    // delete paths already refuse this.
+    const liveAuctions = await Auction.find({
+      status: { $in: ['active', 'scheduled'] },
+    }).select('listing').lean();
+    const auctionedListingIds = liveAuctions
+      .map((row) => row.listing)
+      .filter(Boolean);
+
     const result = await Listing.updateMany(
-      { 
+      {
         expiresAt: { $lt: now, $ne: null },
-        available: true,
         status: 'active',
+        // Availability is deliberately not part of the filter: a listing the
+        // seller paused before its expiry stayed `active` forever (never
+        // re-drafted, never out of the active list).
+        ...(auctionedListingIds.length > 0 ? { _id: { $nin: auctionedListingIds } } : {}),
       },
-      { 
-        $set: { 
+      {
+        $set: {
           status: 'draft',
           available: false,
         }
@@ -163,10 +178,27 @@ async function autoCancelUnshippedOrders(now = Date.now()) {
       if (claimed.payout) claimed.payout.status = 'refunded';
       else claimed.payout = { status: 'refunded' };
 
-      await Listing.findByIdAndUpdate(claimed.listing, {
-        $inc: { quantity: claimed.quantity || 1, quantitySold: -(claimed.quantity || 1) },
-        $set: { sold: false, available: true },
-      });
+      // Restock only a listing that is still in the catalogue: a cancellation
+      // used to flip a soft-deleted listing back to available (buyable again)
+      // after its seller had removed it. `quantitySold` is clamped at zero —
+      // subtracting units an earlier return or cancellation already restored
+      // corrupted every sales figure the seller sees.
+      const restockQty = claimed.quantity || 1;
+      await Listing.findOneAndUpdate(
+        { _id: claimed.listing, status: { $ne: 'deleted' } },
+        [
+          {
+            $set: {
+              quantity: { $add: [{ $ifNull: ['$quantity', 0] }, restockQty] },
+              quantitySold: {
+                $max: [0, { $subtract: [{ $ifNull: ['$quantitySold', 0] }, restockQty] }],
+              },
+              sold: false,
+              available: true,
+            },
+          },
+        ],
+      );
       await Payout.updateMany({ transaction: claimed._id, status: { $ne: 'refunded' } }, { $set: { status: 'refunded', refundedAt: new Date(now) } });
 
       const sellerEarnings = sellerSaleTotal(claimed.paymentBreakdown);
@@ -371,6 +403,10 @@ async function autoProcessOrders() {
           }
   
           // Update buyer stats
+          // Atomic counter. A read-modify-save of the whole user document threw
+        // VersionError on any concurrent write (a notification, a cart edit) —
+        // and that happened AFTER the seller had been paid, so the order stayed
+        // `buyer_confirmed` and every later run walked into the same wall.
           const buyer = await User.findById(txn.buyer);
           if (buyer) {
             buyer.stats.totalPurchases = (buyer.stats.totalPurchases || 0) + 1;
@@ -567,6 +603,11 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
     const refundAmount = responsibility === 'buyer'
       ? Math.max(0, Math.round((itemPrice - returnLabelCost) * 100) / 100)
       : Math.round(totalPaid * 100) / 100;
+    // Part of the payment may have been account credit, which never reached the
+    // card: only the cash part belongs to the provider, and the credit part
+    // goes back to the buyer's balance below.
+    const { splitCreditRefund, restoreTransactionCredit } = require('../utils/accountCredit');
+    const creditRefund = splitCreditRefund(claimed, refundAmount);
 
     if (!returnRequest.providerRefunded) {
       if (intent.status === 'requires_capture') {
@@ -580,11 +621,19 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
         // items that were never returned, whose sellers stay credited and
         // whose inventory stays sold. Refund only this transaction's amount;
         // a legacy row without one keeps the full-refund fallback.
-        const refund = await issueRefund(
-          paymentIntentId,
-          refundAmount > 0 ? refundAmount : undefined,
-        );
-        applyProviderRefundResult(returnRequest, refund, paymentIntentId);
+        // Only the CASH portion goes back to the card. Refunding the full paid
+        // amount sent the credit share to the card as well — paying the buyer
+        // twice — while the credit itself was never restored.
+        if (creditRefund.cash > 0) {
+          const refund = await issueRefund(
+            paymentIntentId,
+            creditRefund.cash,
+            claimed.currency || 'USD',
+          );
+          applyProviderRefundResult(returnRequest, refund, paymentIntentId);
+        } else {
+          recordProviderSettlement(returnRequest, 'credit_only_refund', new Date(now));
+        }
         await returnRequest.save();
       } else if (intent.status === 'refunded') {
         // Refunded outside this job (dashboard/support); nothing left to send.
@@ -648,8 +697,17 @@ async function settleDeliveredReturn(txn, returnRequest, now) {
     claimed.status = orderStates.REFUNDED;
     claimed.returnProcessing = false;
     claimed.returnDetails = { ...claimed.returnDetails, receivedAt: returnRequest.deliveredAt, autoRefunded: true, autoRefundedAt: new Date(now), refundAmount };
-    claimed.payout = { status: 'refunded', processedAt: new Date(now) };
+    // Merge, never replace: the payout subdocument carries `transactionId`, the
+    // provider reference every later reconciliation, dispute and refund lookup
+    // resolves through. Replacing it silently erased that link.
+    const priorPayout = claimed.payout?.toObject
+      ? claimed.payout.toObject()
+      : { ...(claimed.payout || {}) };
+    claimed.payout = { ...priorPayout, status: 'refunded', processedAt: new Date(now) };
     await claimed.save();
+    // Idempotent (paymentBreakdown.accountCreditRestoredAt): a retry after the
+    // card refund cannot credit the buyer twice.
+    await restoreTransactionCredit(claimed, { reason: 'return_refund', amount: creditRefund.credit });
     await markReturnSettlementComplete(claimed._id);
     const { syncOrderFromTransaction } = require('../routes/orderLifecycle');
     await syncOrderFromTransaction(claimed, orderStates.REFUNDED, refundAmount);
@@ -745,36 +803,66 @@ async function autoProcessReturns() {
         ? new Date(txn.returnDetails.requestedAt).getTime() 
         : new Date(txn.updatedAt).getTime();
       
-      if (now - requestedAt >= timeWindows.SELLER_RESPOND_RETURN) {
-        // Auto-reject: seller didn't respond in time
-        txn.status = 'return_rejected';
-        txn.returnDetails = {
-          ...txn.returnDetails,
-          rejectionReason: 'Auto-rejected: Seller did not respond within 3 days',
-          autoRejected: true,
-          autoRejectedAt: new Date(),
-        };
-        
-        // Notify buyer
-        const buyer = await User.findById(txn.buyer);
-        if (buyer) {
-          buyer.notifications.unshift({
-            type: 'sale',
-            listing: txn.listing,
-            transaction: txn._id,
-            message: 'Return request auto-rejected. Seller did not respond within 3 days.',
-          });
-          await buyer.save();
-        }
-        
-        await txn.save();
+      if (now - requestedAt < timeWindows.SELLER_RESPOND_RETURN) continue;
+
+      // Every return is isolated here. A single failure (the buyer notification
+      // write, a stale document) used to throw out of this loop, aborting the
+      // whole job: 5b and 5c then never ran for ANY seller, and the remaining
+      // returns were never looked at again on later runs either.
+      try {
+        const priorDetails = txn.returnDetails?.toObject
+          ? txn.returnDetails.toObject()
+          : { ...(txn.returnDetails || {}) };
+        // Guarded on the current status: an overlapping run, or a seller
+        // answering in the same minute, can only reject this return once.
+        const rejected = await Transaction.findOneAndUpdate(
+          { _id: txn._id, status: 'return_requested' },
+          {
+            $set: {
+              status: 'return_rejected',
+              returnDetails: {
+                ...priorDetails,
+                rejectionReason: 'Auto-rejected: Seller did not respond within 3 days',
+                autoRejected: true,
+                autoRejectedAt: new Date(now),
+              },
+            },
+          },
+          { new: true },
+        );
+        if (!rejected) continue;
+
+        // Atomic prepend. unshift() + save() wrote the whole user document back
+        // and threw VersionError whenever anything else touched the account —
+        // it is the very write that used to abort this job.
+        await User.updateOne(
+          { _id: rejected.buyer },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'sale',
+                  listing: rejected.listing,
+                  transaction: rejected._id,
+                  message: 'Return request auto-rejected. Seller did not respond within 3 days.',
+                }],
+                $position: 0,
+              },
+            },
+          },
+        ).catch((notifyError) => {
+          console.error(`[CRON 5a] Buyer notification failed for ${rejected._id}:`, notifyError.message);
+        });
+
         // Sync linked Return doc (Returns Center path)
         try {
-          if (txn.returnDetails?.returnId) {
-            await Return.findByIdAndUpdate(txn.returnDetails.returnId, { $set: { status: 'denied' } });
+          if (rejected.returnDetails?.returnId) {
+            await Return.findByIdAndUpdate(rejected.returnDetails.returnId, { $set: { status: 'denied' } });
           }
         } catch (e) { console.error('[CRON 5a] Failed to sync Return doc:', e.message); }
         autoRejected++;
+      } catch (rejectError) {
+        console.error(`[CRON 5a] Auto-reject failed for ${txn._id}:`, rejectError.message);
       }
     }
 
@@ -1068,6 +1156,16 @@ async function cleanExpiredTokens() {
     if (resetResult.modifiedCount > 0) {
       console.log(`[CRON] Cleared ${resetResult.modifiedCount} expired password reset token(s)`);
     }
+    // Verification material lives on the User document too (re-verification of
+    // an existing address). Its expiry is enforced at the endpoint, so an
+    // expired token sat on the account — and in every dump/backup — forever.
+    const verificationResult = await User.updateMany(
+      { verificationTokenExpires: { $lt: now }, verificationToken: { $ne: null } },
+      { $set: { verificationToken: null, verificationTokenExpires: null } },
+    );
+    if (verificationResult.modifiedCount > 0) {
+      console.log(`[CRON] Cleared ${verificationResult.modifiedCount} expired e-mail verification token(s)`);
+    }
   } catch (error) {
     console.error('[CRON] Error cleaning tokens:', error.message);
   }
@@ -1080,19 +1178,52 @@ async function cleanExpiredTokens() {
 async function activateAuctions() {
   try {
     const now = new Date();
-    const result = await Auction.updateMany(
-      {
-        status: 'scheduled',
-        startTime: { $lte: now },
-      },
-      {
-        $set: { status: 'active' },
+    const due = await Auction.find({ status: 'scheduled', startTime: { $lte: now } })
+      .select('_id listing')
+      .lean();
+    let activated = 0;
+    let cancelled = 0;
+
+    // Activation is a promise that bids will be honoured. A listing that was
+    // deleted, sold or emptied while the auction was scheduled can never be
+    // bought, so bidding on it (and the settlement order that follows) is
+    // meaningless: the auction is cancelled instead.
+    for (const candidate of due) {
+      // eslint-disable-next-line no-await-in-loop
+      const listing = await Listing.findById(candidate.listing)
+        .select('status sold available quantity')
+        .lean();
+      const sellable = Boolean(listing)
+        && listing.status === 'active'
+        && listing.sold !== true
+        && listing.available !== false
+        && (listing.quantity === undefined || listing.quantity === null || listing.quantity > 0);
+
+      if (!sellable) {
+        // eslint-disable-next-line no-await-in-loop
+        const cancelledRow = await Auction.updateOne(
+          { _id: candidate._id, status: 'scheduled' },
+          { $set: { status: 'cancelled', closeFinalized: true } },
+        );
+        if (cancelledRow.modifiedCount > 0) cancelled += 1;
+        continue;
       }
-    );
-    if (result.modifiedCount > 0) {
-      console.log(`[CRON] Activated ${result.modifiedCount} scheduled auctions`);
+
+      // eslint-disable-next-line no-await-in-loop
+      const result = await Auction.updateOne(
+        { _id: candidate._id, status: 'scheduled' },
+        { $set: { status: 'active' } },
+      );
+      if (result.modifiedCount > 0) activated += 1;
     }
-    return result.modifiedCount;
+
+    if (activated > 0) {
+      console.log(`[CRON] Activated ${activated} scheduled auctions`);
+    }
+    if (cancelled > 0) {
+      console.log(`[CRON] Cancelled ${cancelled} scheduled auctions whose listing is no longer sellable`);
+    }
+    return activated;
   } catch (error) {
     console.error('[CRON] Error activating auctions:', error.message);
   }

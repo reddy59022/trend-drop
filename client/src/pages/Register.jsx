@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import { toast } from 'react-toastify';
 import api from '../services/api';
 import { countries } from '../utils/helpers';
+import { isValidEmail } from '../utils/validation';
 import { FaUser, FaEnvelope, FaLock, FaEye, FaEyeSlash, FaCamera, FaCheck } from 'react-icons/fa';
 
 const Register = () => {
   const { user, register } = useAuth();
+  const { country: detectedCountry } = useTheme() || {};
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const referralCode = searchParams.get('ref') || '';
@@ -17,7 +20,19 @@ const Register = () => {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [country, setCountry] = useState('US');
+  // The selector starts on the market the app already resolved for this
+  // shopper. Defaulting to 'US' created American accounts (currency, tax
+  // jurisdiction and consent) for people who were browsing the UK store.
+  const [country, setCountry] = useState(() => (
+    countries.some((item) => item.code === detectedCountry) ? detectedCountry : 'US'
+  ));
+  const [emailError, setEmailError] = useState('');
+  // A double submit lands before `disabled={loading}` renders, so two accounts
+  // were created from one form and the second answer said the email was taken.
+  const inFlightRef = useRef(false);
+  // The preview blob URL has no owner once it is replaced or the page unmounts,
+  // so each selection must release the previous one.
+  const avatarUrlRef = useRef(null);
   const [legalVersions, setLegalVersions] = useState({ terms: '', privacy: '' });
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
@@ -35,12 +50,18 @@ const Register = () => {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => () => {
+    if (avatarUrlRef.current) URL.revokeObjectURL(avatarUrlRef.current);
+  }, []);
+
   const handleAvatarChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setAvatar(file);
-      setAvatarPreview(URL.createObjectURL(file));
-    }
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (avatarUrlRef.current) URL.revokeObjectURL(avatarUrlRef.current);
+    const nextUrl = URL.createObjectURL(file);
+    avatarUrlRef.current = nextUrl;
+    setAvatar(file);
+    setAvatarPreview(nextUrl);
   };
 
   const passwordStrength = () => {
@@ -64,10 +85,17 @@ const Register = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (inFlightRef.current) return;
     if (!formData.name || !formData.email || !formData.password) {
       toast.error('Please fill in all fields');
       return;
     }
+    // The form is `noValidate`, so nothing else checks the shape of the address.
+    if (!isValidEmail(formData.email)) {
+      setEmailError('Please enter a valid email address');
+      return;
+    }
+    setEmailError('');
     if (formData.password.length < 8) {
       toast.error('Password must be at least 8 characters');
       return;
@@ -81,6 +109,7 @@ const Register = () => {
       return;
     }
 
+    inFlightRef.current = true;
     setLoading(true);
     try {
       const fd = new FormData();
@@ -104,6 +133,7 @@ const Register = () => {
     } catch (error) {
       toast.error(error.response?.data?.message || 'Registration failed');
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -129,8 +159,17 @@ const Register = () => {
 
         {/* Avatar Upload */}
         <div className="avatar-upload" style={{ marginBottom: 24 }}>
-          <label className="avatar-label">
-            <input type="file" accept="image/*" onChange={handleAvatarChange} style={{ display: 'none' }} />
+          {/* An invisible input stretched over the avatar: `display: none` took
+              it out of the accessibility tree entirely (no focus, no name, no
+              way to add a photo without a mouse). */}
+          <label className="avatar-label" style={{ position: 'relative', display: 'inline-block' }}>
+            <input
+              type="file"
+              accept="image/*"
+              aria-label="Upload profile photo"
+              onChange={handleAvatarChange}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', zIndex: 2 }}
+            />
             {avatarPreview ? (
               <img src={avatarPreview} alt="Preview" className="avatar-preview" />
             ) : (
@@ -157,10 +196,15 @@ const Register = () => {
             <label className="form-label" htmlFor="reg-email">Email</label>
             <div style={{ position: 'relative' }}>
               <FaEnvelope style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--td-text-tertiary)' }} />
-              <input id="reg-email" type="email" className="form-input" placeholder="you@example.com" value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                autoComplete="email" style={{ paddingLeft: 36 }} required />
+              <input id="reg-email" type="email" className={`form-input ${emailError ? 'form-input-error' : ''}`} placeholder="you@example.com" value={formData.email}
+                onChange={(e) => { setFormData({ ...formData, email: e.target.value }); if (emailError) setEmailError(''); }}
+                autoComplete="email" style={{ paddingLeft: 36 }} required
+                aria-invalid={Boolean(emailError)}
+                aria-describedby={emailError ? 'reg-email-error' : undefined} />
             </div>
+            {emailError && (
+              <span id="reg-email-error" className="form-error" role="alert">{emailError}</span>
+            )}
           </div>
 
           <div className="form-group">
@@ -226,7 +270,7 @@ const Register = () => {
             <label className="legal-check" style={{ display: 'block' }}><input type="checkbox" checked={ageConfirmed} onChange={(e) => setAgeConfirmed(e.target.checked)} />{' '}I confirm I meet the minimum age requirement for this service in my country.</label>
           </div>
 
-          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
+          <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading} aria-busy={loading}>
             {loading ? <><span className="spinner spinner-sm" /> Creating Account...</> : 'Create Account'}
           </button>
         </form>

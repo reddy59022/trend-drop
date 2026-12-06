@@ -7,7 +7,10 @@ const { bcryptRounds } = require('../config/hashing');
 // and this pending entry will be removed.
 const PendingUserSchema = new mongoose.Schema({
   name: { type: String, required: true },
-  email: { type: String, required: true, unique: true },
+  // Normalised exactly like User.email: 'Ada@Example.com' and 'ada@example.com'
+  // are one address, and storing them as two let the second registration sit
+  // pending until verification failed on the User unique index.
+  email: { type: String, required: true, unique: true, trim: true, lowercase: true, maxlength: 254 },
   // Password is hashed with bcrypt before persistence (never stored in plaintext).
   password: { type: String, required: true },
   avatar: { type: String, default: '' },

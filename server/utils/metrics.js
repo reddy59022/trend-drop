@@ -19,8 +19,14 @@ const normalizeLabels = (labels = {}) => Object.keys(labels)
     return out;
   }, {});
 
+// Label values are user-adjacent strings (a reason, an event type) and may
+// contain "," or "=" themselves. Joining them raw meant { reason: 'x,status=y' }
+// and { reason: 'x', status: 'y' } produced the same series key: the second
+// increment was added to the first series, which was then exported with the
+// wrong labels and one series disappeared entirely. The values are escaped so
+// the key is unambiguous.
 const labelsKey = (labels) => Object.entries(labels)
-  .map(([key, value]) => `${key}=${value}`)
+  .map(([key, value]) => `${key}=${encodeURIComponent(String(value))}`)
   .join(',');
 
 const increment = (name, labels = {}, value = 1) => {

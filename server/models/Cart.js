@@ -16,6 +16,9 @@ const cartSchema = new mongoose.Schema({
     quantity: {
       type: Number,
       default: 1,
+      // A bag line is a number of units: zero renders as a free item and a
+      // negative one subtracts from the cart total.
+      min: 1,
     },
     addedAt: {
       type: Date,

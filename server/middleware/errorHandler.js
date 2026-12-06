@@ -45,6 +45,18 @@ const errorHandler = (err, req, res, next) => {
     return res.status(400).json({ message: 'Invalid ID', param: err.path || 'id' });
   }
 
+  // A schema validation failure is the client's input being wrong (a missing
+  // required field, an over-long string, a bad enum), not a broken service.
+  // Reporting 500 told the user to retry and told monitoring to page someone.
+  if (err.name === 'ValidationError' && err.errors && typeof err.errors === 'object') {
+    const first = Object.values(err.errors)[0];
+    console.warn(`Rejected ${req.method} ${req.originalUrl}: 400 ${first?.message || ''}`.trim());
+    return res.status(400).json({
+      message: first?.message || 'Invalid request',
+      ...(first?.path ? { field: first.path } : {}),
+    });
+  }
+
   // A status attached by the thrower is a deliberate decision (a 413 from an
   // upload limit, a 429 from a limiter, a 409 from a conflict check). It used
   // to be discarded and every such error reached the client as a 500, which

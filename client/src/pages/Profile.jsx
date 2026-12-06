@@ -21,6 +21,11 @@ const Profile = () => {
   const [isFollowing, setIsFollowing] = useState(false);
   const [listingsCount, setListingsCount] = useState(0);
   const [relistingId, setRelistingId] = useState(null);
+  // Both follow and the people list are one-shot actions that landed before
+  // their state update. A second tap toggled the follow back off, and a second
+  // list request could answer after the first and paint the wrong people.
+  const followInFlightRef = useRef(false);
+  const peopleSeqRef = useRef(0);
   const [peopleList, setPeopleList] = useState(null);
   const peopleDialogRef = useRef(null);
   const peopleReturnFocusRef = useRef(null);
@@ -99,11 +104,15 @@ const Profile = () => {
   // and hands focus back to the count that was clicked.
   const openPeopleList = async (kind, trigger) => {
     if (trigger) peopleReturnFocusRef.current = trigger;
+    const seq = ++peopleSeqRef.current;
     setPeopleList({ kind, loading: true, users: [], error: '' });
     try {
       const res = await api.get(`/users/${id}/${kind}`);
+      // Only the list opened last may paint.
+      if (seq !== peopleSeqRef.current) return;
       setPeopleList({ kind, loading: false, users: Array.isArray(res.data) ? res.data : [], error: '' });
     } catch (error) {
+      if (seq !== peopleSeqRef.current) return;
       setPeopleList({ kind, loading: false, users: [], error: 'Could not load this list.' });
     }
   };
@@ -137,6 +146,10 @@ const Profile = () => {
       toast.error('Cannot follow yourself');
       return;
     }
+    // Two POSTs toggle the follow twice: the buyer ends up not following while
+    // two opposite toasts claim otherwise.
+    if (followInFlightRef.current) return;
+    followInFlightRef.current = true;
     try {
       const res = await api.post(`/users/${id}/follow`);
       setIsFollowing(res.data.following);
@@ -151,6 +164,8 @@ const Profile = () => {
     } catch (error) {
       console.error('Follow error:', error);
       toast.error(error.response?.data?.message || 'Failed to follow');
+    } finally {
+      followInFlightRef.current = false;
     }
   };
 

@@ -24,11 +24,17 @@
  * checkout still refuses a cross-border purchase.
  */
 const { isInternationalShippingEnabled } = require('../config/features');
+const { getAllCountryCodes } = require('../config/countries');
 const { resolveRequestCountry } = require('../middleware/marketAccess');
+
+// Only a real market scopes the catalog. The hint only had to be two letters,
+// so `X-Country-Code: ZZ` scoped the storefront to a market that does not
+// exist and every catalog read answered with an empty list.
+const COUNTRY_CODES = new Set(getAllCountryCodes());
 
 const normalizeCountry = (value) => {
   const code = String(value || '').trim().toUpperCase();
-  return /^[A-Z]{2}$/.test(code) ? code : null;
+  return /^[A-Z]{2}$/.test(code) && COUNTRY_CODES.has(code) ? code : null;
 };
 
 /**

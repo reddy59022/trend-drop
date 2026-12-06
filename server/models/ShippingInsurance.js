@@ -17,11 +17,14 @@ const insuranceSchema = new mongoose.Schema({
   itemValue: {
     type: Number,
     required: true,
+    // Coverage priced on a negative item value would be free insurance.
+    min: 0,
   },
   // Insurance premium (2% of item value)
   premium: {
     type: Number,
     required: true,
+    min: 0,
   },
   // Currency of `itemValue`
   currency: {

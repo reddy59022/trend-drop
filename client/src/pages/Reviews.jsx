@@ -17,6 +17,10 @@ const Reviews = () => {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ listingId: '', rating: 5, review: '' });
   const [submitting, setSubmitting] = useState(false);
+  // The disabled attribute lands after the render, so two submit events in one
+  // tick both posted: the buyer's own review failed as a duplicate after a
+  // success toast had already been shown.
+  const submitInFlightRef = useRef(false);
   // Deleting had no in-flight guard, so a double tap sent two DELETEs and the
   // second surfaced a spurious failure toast.
   const [deletingId, setDeletingId] = useState(null);
@@ -66,6 +70,8 @@ const Reviews = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setSubmitting(true);
     try {
       await createRating({ listingId: form.listingId, rating: form.rating, review: form.review });
@@ -74,6 +80,7 @@ const Reviews = () => {
       setForm({ listingId: '', rating: 5, review: '' });
       fetchRatings();
     } catch (error) { toast.error(error.response?.data?.message || 'Failed'); }
+    submitInFlightRef.current = false;
     setSubmitting(false);
   };
 

@@ -202,7 +202,11 @@ describe('R53 — refund reconciliation', () => {
       },
     });
 
-    const listingSpy = jest.spyOn(Listing, 'findByIdAndUpdate').mockRejectedValueOnce(new Error('db down'));
+    // Defect batch 14: the restock became a guarded pipeline update (a
+    // cancellation must not revive a soft-deleted listing, and quantitySold is
+    // clamped at zero), so the same local-unwind failure is injected at the
+    // write that performs it now. Every assertion below is unchanged.
+    const listingSpy = jest.spyOn(Listing, 'findOneAndUpdate').mockRejectedValueOnce(new Error('db down'));
     await autoCancelUnshippedOrders(Date.now());
     listingSpy.mockRestore();
 

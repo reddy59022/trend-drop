@@ -27,7 +27,14 @@ const { roundToCurrency } = require('./money');
 // amounts: adding epsilon to a negative moves it toward zero, so round2(-1.005)
 // lost a cent (-1) while utils/money.roundToCurrency returned -1.01. Every
 // money path now rounds through the one helper that handles sign correctly.
-const round2 = (v) => roundToCurrency(typeof v === 'number' && isFinite(v) ? v : 0, 'USD');
+const round2 = (v) => {
+  // `roundToCurrency` reads a numeric string (Number(amount)), but this guard
+  // required an actual number and turned '12.34' into 0. A balance mutation fed
+  // a numeric string — form input, a Decimal128 serialised to JSON — therefore
+  // moved no money while reporting success. Non-numeric input is still 0.
+  const n = typeof v === 'number' ? v : Number(v);
+  return roundToCurrency(Number.isFinite(n) ? n : 0, 'USD');
+};
 
 /**
  * Release seller earnings: pending -= earnings (floor 0),
@@ -429,7 +436,13 @@ const withdrawAvailable = async (userId, amount, extraInc = {}) => {
   // created money. Callers validate too; this is the last line of defence.
   if (!Number.isFinite(amt) || amt <= 0) return null;
   const inc = { 'balance.available': -amt };
-  for (const [k, v] of Object.entries(extraInc)) inc[k] = round2(v);
+  for (const [k, v] of Object.entries(extraInc)) {
+    // The debit above owns this path. Letting extraInc write it again replaced
+    // the -amount with a positive number, so the $gte filter proved the balance
+    // covered the withdrawal and the update then ADDED money instead.
+    if (k === 'balance.available') continue;
+    inc[k] = round2(v);
+  }
   return User.findOneAndUpdate(
     { _id: userId, 'balance.available': { $gte: amt } },
     { $inc: inc },

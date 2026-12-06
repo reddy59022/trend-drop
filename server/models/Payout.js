@@ -20,18 +20,27 @@ const payoutSchema = new mongoose.Schema({
   salePrice: {
     type: Number,
     required: true,
+    // A sale cannot be worth a negative amount: the payout maths downstream
+    // would subtract it from the seller's balance.
+    min: 0,
   },
   commissionRate: {
     type: Number,
     default: 0.08, // 8% platform fee
+    min: 0,
+    max: 1,
   },
   commissionAmount: {
     type: Number,
     required: true,
+    min: 0,
   },
   payoutAmount: {
     type: Number,
     required: true,
+    // This is money paid TO the seller: a negative row debits them for a sale
+    // they made, so the schema refuses it rather than trusting every writer.
+    min: 0,
   },
   // The seller's primary share vs. the co-vendors' share of this transaction.
   // `payoutAmount` is what THIS seller receives; `vendorShareAmount` is money

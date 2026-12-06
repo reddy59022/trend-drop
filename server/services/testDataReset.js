@@ -50,6 +50,11 @@ const buildMetricReset = () => ({
   },
   followers: [],
   following: [],
+  // The reset empties every collection except users, so each notification a
+  // kept account still holds points at a transaction, listing or offer that
+  // the same reset removed: the inbox rendered dead links and the daily
+  // orphan-notification audit alerted about the database it had just reset.
+  notifications: [],
   'moderation.invalidShipFromAttempts': 0,
   'moderation.review.orderNumber': 0,
   'moderation.issueEvidence': [],

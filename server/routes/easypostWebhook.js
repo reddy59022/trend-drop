@@ -58,6 +58,15 @@ router.post(
         return res.status(400).json({ message: 'Invalid JSON body' });
       }
 
+      // Sandbox and live webhooks can share this endpoint (and its secret): a
+      // test-mode scan must never advance a real order, because a delivery stamp
+      // releases the seller's money for a parcel that never moved. Local
+      // sandbox runs opt in explicitly.
+      if (String(payload?.mode || '').toLowerCase() === 'test'
+          && process.env.EASYPOST_ALLOW_TEST_MODE_EVENTS !== '1') {
+        return res.json({ received: true, ignored: true, reason: 'test_mode' });
+      }
+
       // EasyPost can deliver several event types; only tracker updates carry
       // the status this endpoint is allowed to apply.
       if (payload?.description !== 'tracker.updated' || !payload?.result) {
@@ -96,15 +105,39 @@ router.post(
         ? tracker.tracking_details[tracker.tracking_details.length - 1]
         : null;
       const results = [];
+      const failures = [];
       for (const transaction of transactions) {
-        results.push(await applyOutboundTrackingEvent(transaction, {
-          status,
-          trackingNumber: tracker.tracking_code,
-          timestamp: latest?.datetime,
-          description: latest?.message,
-          location: [latest?.tracking_location?.city, latest?.tracking_location?.state]
-            .filter(Boolean).join(', ') || null,
-        }));
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          results.push(await applyOutboundTrackingEvent(transaction, {
+            status,
+            trackingNumber: tracker.tracking_code,
+            timestamp: latest?.datetime,
+            description: latest?.message,
+            location: [latest?.tracking_location?.city, latest?.tracking_location?.state]
+              .filter(Boolean).join(', ') || null,
+          }));
+        } catch (updateError) {
+          // ISOLATION: the loop used to abort on the first error, so every later
+          // parcel sharing this label stayed "shipped" forever — its buyer
+          // never saw delivery and its seller's money was never released. The
+          // failed one is reported (and retried), the rest still advance.
+          failures.push({ transactionId: String(transaction._id), message: updateError.message });
+        }
+      }
+
+      if (failures.length) {
+        console.error(
+          `EasyPost tracker webhook: ${failures.length} of ${transactions.length} parcels failed to update`,
+        );
+        // Non-2xx makes EasyPost retry; every successful update above is
+        // idempotent, so a replay finishes only what is still missing.
+        return res.status(500).json({
+          received: false,
+          matched: true,
+          updated: results.length,
+          failed: failures.length,
+        });
       }
 
       return res.json({

@@ -22,10 +22,21 @@ const priceRangeClauses = ({ minPrice, maxPrice, currency } = {}) => {
   const viewer = currencies[requested] ? requested : 'USD';
   const viewerRate = currencies[viewer].rate || 1;
 
-  const min = Number(minPrice);
-  const max = Number(maxPrice);
-  const minUsd = Number.isFinite(min) && min >= 0 ? min / viewerRate : null;
-  const maxUsd = Number.isFinite(max) && max >= 0 ? max / viewerRate : null;
+  // A cleared price box sends `minPrice=` (an empty string), and Number('') is
+  // 0 — so "no minimum and no maximum" became `price >= 0 AND price <= 0` in
+  // every currency and the catalog answered empty the moment the shopper
+  // cleared the filter. Only a real number is a bound; blanks and non-scalars
+  // are absent.
+  const bound = (value) => {
+    if (typeof value !== 'number' && typeof value !== 'string') return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const min = bound(minPrice);
+  const max = bound(maxPrice);
+  const minUsd = min !== null ? min / viewerRate : null;
+  const maxUsd = max !== null ? max / viewerRate : null;
   if (minUsd === null && maxUsd === null) return [];
 
   const clauses = [];

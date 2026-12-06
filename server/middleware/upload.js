@@ -45,8 +45,21 @@ const isSupportedImageBuffer = (buffer) => {
   // WebP: RIFF....WEBP
   if (buffer.slice(0, 4).toString('ascii') === 'RIFF'
     && buffer.slice(8, 12).toString('ascii') === 'WEBP') return true;
-  // BMP: BM (Windows mobiles still send these)
-  if (buffer.slice(0, 2).toString('ascii') === 'BM') return true;
+  // BMP: "BM" plus a real BITMAPFILEHEADER/BITMAPINFOHEADER. The two-byte
+  // prefix alone matched any text file beginning with "BM", which then passed
+  // the "real image signature" gate and was stored and served from the asset
+  // host. A real file carries a known DIB header size and a plausible size and
+  // pixel-data offset.
+  if (buffer.length >= 26 && buffer.slice(0, 2).toString('ascii') === 'BM') {
+    const fileSize = buffer.readUInt32LE(2);
+    const pixelOffset = buffer.readUInt32LE(10);
+    const dibHeaderSize = buffer.length >= 18 ? buffer.readUInt32LE(14) : 0;
+    if ([12, 40, 52, 56, 64, 108, 124].includes(dibHeaderSize)
+      && (fileSize === 0 || fileSize >= 26)
+      && (pixelOffset === 0 || pixelOffset >= 26)) {
+      return true;
+    }
+  }
   // HEIF/HEIC/AVIF: ISO-BMFF box "ftyp" at byte 4, brand at byte 8
   if (buffer.slice(4, 8).toString('ascii') === 'ftyp') {
     const brand = buffer.slice(8, 12).toString('ascii');

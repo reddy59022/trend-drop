@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { toast } from 'react-toastify';
 import { FaEnvelope, FaLock, FaEye, FaEyeSlash, FaGoogle, FaApple, FaFacebook, FaSpinner, FaExclamationCircle } from 'react-icons/fa';
+import { isValidEmail } from '../utils/validation';
 
 // Only a same-origin absolute path is a safe post-login destination. A
 // protocol-relative `//evil.example` (or a full URL) pushed through
@@ -22,6 +23,10 @@ const Login = () => {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
   const [facebookLoading, setFacebookLoading] = useState(false);
+  // `setLoading(true)` only lands on the next render, so the disabled attribute
+  // on the button cannot stop a second submit fired in the same tick (a double
+  // tap, or Enter plus a click). One attempt at a time is tracked in a ref.
+  const inFlightRef = useRef(false);
   const { login, loginWithGoogle, loginWithApple, loginWithFacebook, user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -37,7 +42,7 @@ const Login = () => {
     const errs = {};
     if (!form.email.trim()) {
       errs.email = 'Email is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    } else if (!isValidEmail(form.email)) {
       errs.email = 'Please enter a valid email address';
     }
     if (!form.password.trim()) {
@@ -51,7 +56,9 @@ const Login = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (inFlightRef.current) return;
     if (!validate()) return;
+    inFlightRef.current = true;
     setLoading(true);
     try {
       await login(form.email, form.password);
@@ -66,42 +73,32 @@ const Login = () => {
         setErrors(prev => ({ ...prev, password: msg }));
       }
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
 
-  const handleGoogleLogin = async () => {
-    setGoogleLoading(true);
+  // The social providers share the same in-flight guard: opening a second auth
+  // flow over a sign-in that is already running races the two callbacks, and
+  // whichever lands last rewrites the session.
+  const runSocial = async (start, setProviderLoading, failureMessage) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setProviderLoading(true);
     try {
-      await loginWithGoogle();
+      await start();
     } catch (error) {
-      toast.error('Google login failed. Please try again.');
+      toast.error(failureMessage);
     } finally {
-      setGoogleLoading(false);
+      inFlightRef.current = false;
+      setProviderLoading(false);
     }
   };
 
-  const handleAppleLogin = async () => {
-    setAppleLoading(true);
-    try {
-      await loginWithApple();
-    } catch (error) {
-      toast.error('Apple login failed. Please try again.');
-    } finally {
-      setAppleLoading(false);
-    }
-  };
-
-  const handleFacebookLogin = async () => {
-    setFacebookLoading(true);
-    try {
-      await loginWithFacebook();
-    } catch (error) {
-      toast.error('Facebook login failed. Please try again.');
-    } finally {
-      setFacebookLoading(false);
-    }
-  };
+  const handleGoogleLogin = () => runSocial(loginWithGoogle, setGoogleLoading, 'Google login failed. Please try again.');
+  const handleAppleLogin = () => runSocial(loginWithApple, setAppleLoading, 'Apple login failed. Please try again.');
+  const handleFacebookLogin = () => runSocial(loginWithFacebook, setFacebookLoading, 'Facebook login failed. Please try again.');
+  const anyAuthBusy = loading || googleLoading || appleLoading || facebookLoading;
 
   const handleChange = (field) => (e) => {
     setForm(prev => ({ ...prev, [field]: e.target.value }));
@@ -185,7 +182,7 @@ const Login = () => {
             </Link>
           </div>
 
-          <button type="submit" className="btn btn-primary btn-lg" disabled={loading} style={{ width: '100%' }}>
+          <button type="submit" className="btn btn-primary btn-lg" disabled={anyAuthBusy} style={{ width: '100%' }} aria-busy={loading}>
             {loading ? <><FaSpinner className="spinner-sm" /> Signing in...</> : 'Sign In'}
           </button>
         </form>
@@ -195,7 +192,7 @@ const Login = () => {
         <button
           className="btn btn-outline btn-lg"
           onClick={handleGoogleLogin}
-          disabled={googleLoading}
+          disabled={anyAuthBusy}
           style={{ width: '100%', marginBottom: 8 }}
           aria-label="Sign in with Google"
         >
@@ -210,7 +207,7 @@ const Login = () => {
         <button
           className="btn btn-outline btn-lg"
           onClick={handleAppleLogin}
-          disabled={appleLoading}
+          disabled={anyAuthBusy}
           style={{ width: '100%', marginBottom: 8, backgroundColor: '#000', color: '#fff' }}
           aria-label="Sign in with Apple"
         >
@@ -225,7 +222,7 @@ const Login = () => {
         <button
           className="btn btn-outline btn-lg"
           onClick={handleFacebookLogin}
-          disabled={facebookLoading}
+          disabled={anyAuthBusy}
           style={{ width: '100%', marginBottom: 16, backgroundColor: '#1877F2', color: '#fff' }}
           aria-label="Sign in with Facebook"
         >

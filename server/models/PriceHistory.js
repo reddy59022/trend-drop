@@ -9,15 +9,20 @@ const priceHistorySchema = new mongoose.Schema({
   price: {
     type: Number,
     required: true,
+    // Price history is buyer-facing evidence of what an item cost: a negative
+    // point makes every later comparison nonsense.
+    min: 0,
   },
   // Historical price tracking support
   oldPrice: {
     type: Number,
     default: null,
+    min: 0,
   },
   newPrice: {
     type: Number,
     default: null,
+    min: 0,
   },
   changedBy: {
     type: mongoose.Schema.Types.ObjectId,

@@ -169,6 +169,28 @@ const finalizeAuction = async (auctionId) => {
     if (!winner) {
       // Nobody won, so no card should stay on hold.
       await releaseLosingAuthorizations(auction._id, null, null);
+      // The seller is the party who has to act on this outcome (re-list the
+      // item). Without a notification the auction simply vanished from their
+      // console with the listing still unsold and nothing explaining why.
+      try {
+        await User.updateOne(
+          { _id: auction.seller?._id || auction.seller },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'sale',
+                  listing: auction.listing?._id || auction.listing,
+                  message: `Your auction for "${auction.listing?.title || 'your item'}" ended without a winner (${noWinnerReason}). You can re-list the item.`,
+                }],
+                $position: 0,
+              },
+            },
+          },
+        );
+      } catch (notifyError) {
+        console.error('Auction no-winner notification failed:', notifyError.message);
+      }
       await releaseLease();
       return { auction, transaction: null, noWinnerReason };
     }
@@ -292,28 +314,53 @@ const finalizeAuction = async (auctionId) => {
     }
 
     if (createdTransaction) {
-      const winnerUser = await User.findById(winner._id || winner);
-      if (winnerUser) {
-        winnerUser.notifications.unshift({
-          type: 'purchase',
-          listing: listing._id,
-          transaction: transaction._id,
-          message: paymentResult
-            ? `You won "${listing.title}" for ${formatMoney(winningBid, winningCurrency)}. Your card was charged ${formatMoney(transaction.paymentBreakdown.totalPaid, winningCurrency)} including shipping, and your order is confirmed.`
-            : `Congratulations! You won "${listing.title}" with a bid of ${formatMoney(winningBid, winningCurrency)}. ${paymentError ? 'The automatic charge failed — please complete payment.' : 'Please complete payment.'}`,
-        });
-        await winnerUser.save();
+      // ATOMIC PREPENDS, BEST EFFORT. Reading the account, unshifting and
+      // save()ing threw a VersionError whenever anything else wrote the user at
+      // the same moment — and by this point the card had already been captured,
+      // so the loser saw a 500 for a win that was paid for. Each write is one
+      // guarded update and a failure is logged, never fatal.
+      try {
+        await User.updateOne(
+          { _id: winner._id || winner },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'purchase',
+                  listing: listing._id,
+                  transaction: transaction._id,
+                  message: paymentResult
+                    ? `You won "${listing.title}" for ${formatMoney(winningBid, winningCurrency)}. Your card was charged ${formatMoney(transaction.paymentBreakdown.totalPaid, winningCurrency)} including shipping, and your order is confirmed.`
+                    : `Congratulations! You won "${listing.title}" with a bid of ${formatMoney(winningBid, winningCurrency)}. ${paymentError ? 'The automatic charge failed — please complete payment.' : 'Please complete payment.'}`,
+                }],
+                $position: 0,
+              },
+            },
+          },
+        );
+      } catch (notifyError) {
+        console.error('Auction winner notification failed:', notifyError.message);
       }
 
-      const sellerUser = await User.findById(listing.seller._id || listing.seller);
-      if (sellerUser) {
-        sellerUser.notifications.unshift({
-          type: 'sale',
-          listing: listing._id,
-          transaction: transaction._id,
-          message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, winningCurrency)}. You'll earn ${formatMoney(transaction.paymentBreakdown.sellerEarnings, winningCurrency)} after fees.`,
-        });
-        await sellerUser.save();
+      try {
+        await User.updateOne(
+          { _id: listing.seller._id || listing.seller },
+          {
+            $push: {
+              notifications: {
+                $each: [{
+                  type: 'sale',
+                  listing: listing._id,
+                  transaction: transaction._id,
+                  message: `Your auction for "${listing.title}" ended! Winner bid ${formatMoney(winningBid, winningCurrency)}. You'll earn ${formatMoney(transaction.paymentBreakdown.sellerEarnings, winningCurrency)} after fees.`,
+                }],
+                $position: 0,
+              },
+            },
+          },
+        );
+      } catch (notifyError) {
+        console.error('Auction seller notification failed:', notifyError.message);
       }
     }
 

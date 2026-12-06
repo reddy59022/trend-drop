@@ -56,6 +56,9 @@ const returnSchema = new mongoose.Schema({
   refundAmount: {
     type: Number,
     default: 0,
+    // A refund moves money back to the buyer; a negative value would charge
+    // them again for returning an item.
+    min: 0,
   },
   // BUSINESS RULES: "Return shipping cost responsibility varies by reason
   // (buyer/seller)". 'seller' = seller-fault reasons (defective / not as

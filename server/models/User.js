@@ -15,6 +15,9 @@ const userSchema = new mongoose.Schema({
     unique: true,
     trim: true,
     lowercase: true,
+    // RFC 5321 caps a full address at 254 characters; an unbounded value is
+    // storage no mail provider can ever deliver to.
+    maxlength: 254,
   },
   password: {
     type: String,

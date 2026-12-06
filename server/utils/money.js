@@ -51,6 +51,11 @@ const roundToCurrency = (amount, currency) => {
   const sign = scaled < 0 ? -1 : 1;
   const abs = Math.abs(scaled);
   const rounded = Math.round(abs + abs * 1e-12 + 1e-9);
+  if (rounded === 0) return 0;
+  // A negative amount smaller than half a minor unit rounds to ZERO, not to
+  // negative zero: `-0` is a different number to Object.is, serialises oddly
+  // and `1 / -0` is -Infinity, so a fee or refund rounded away wrote -0 into
+  // ledgers and message text.
   return (sign * rounded) / factor;
 };
 

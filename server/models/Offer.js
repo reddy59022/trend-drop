@@ -34,12 +34,15 @@ const offerSchema = new mongoose.Schema({
   // Latest counter-offer amount (for backward compatibility)
   counterAmount: {
     type: Number,
+    // A counter-offer is a price: a negative one would flip the direction of
+    // the payment when the offer is accepted.
+    min: 0,
   },
   // CRITICAL: Full counter-offer history chain
   // Tracks every counter-offer with who made it and when
   counterHistory: {
     type: [{
-      amount: { type: Number, required: true },
+      amount: { type: Number, required: true, min: 0 },
       counteredBy: { type: String, enum: ['buyer', 'seller'], required: true },
       message: { type: String, default: '' },
       createdAt: { type: Date, default: Date.now },

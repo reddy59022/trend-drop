@@ -10,6 +10,10 @@ const SellerAnalytics = () => {
   const [revenueData, setRevenueData] = useState([]);
   const [topListings, setTopListings] = useState([]);
   const [period, setPeriod] = useState('30d');
+  // A period change keeps the previous period's numbers mounted (the page is
+  // already loaded), so without a busy signal the seller read stale revenue
+  // under the new label and could stack requests by tapping repeatedly.
+  const [refreshing, setRefreshing] = useState(false);
 
   // Declared before the effect that uses them. All three are keyed to `period`
   // only, so they stay stable between period changes and the effect below fires
@@ -30,7 +34,10 @@ const SellerAnalytics = () => {
     } catch (error) {
       if (seq === overviewSeqRef.current) toast.error('Failed to load analytics overview');
     } finally {
-      if (seq === overviewSeqRef.current) setLoading(false);
+      if (seq === overviewSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [period]);
 
@@ -63,6 +70,7 @@ const SellerAnalytics = () => {
   }, [period]);
 
   useEffect(() => {
+    setRefreshing(true);
     fetchOverview();
     fetchRevenue();
     fetchTopListings();
@@ -102,6 +110,7 @@ const SellerAnalytics = () => {
                 className={period === value ? 'active' : ''}
                 aria-pressed={period === value}
                 onClick={() => setPeriod(value)}
+                disabled={refreshing}
               >
                 {label}
               </button>
@@ -109,7 +118,7 @@ const SellerAnalytics = () => {
           </div>
         </div>
 
-        <div className="metrics-grid">
+        <div className="metrics-grid" data-analytics-metrics aria-busy={refreshing}>
           <div className="metric-card">
             <div className="metric-icon"><FaDollarSign /></div>
             <div className="metric-content">

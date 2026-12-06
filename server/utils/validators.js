@@ -9,7 +9,17 @@ const mongoose = require('mongoose');
  */
 const asText = (value) => {
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) return value.filter((v) => typeof v === 'string').join(' ');
+  // Repeated params arrive as arrays and every scalar entry is part of the
+  // search text. Keeping only strings dropped numeric entries entirely, so
+  // `?q[]=12` collapsed to '' — which callers read as "no query" and answered
+  // with the whole catalog.
+  if (Array.isArray(value)) {
+    return value
+      .filter((v) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+      .map((v) => String(v).trim())
+      .filter((v) => v !== '')
+      .join(' ');
+  }
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return '';
 };
