@@ -266,6 +266,14 @@ router.post('/:id/review', async (req, res) => {
       return res.status(409).json({ message: 'This verification has already been decided' });
     }
 
+    // An identity decision is a trust grant on a live account. Approving one for
+    // an anonymized seller blesses a seller that no longer exists (and the
+    // notification below would silently no-op against the deleted row).
+    const sellerAccount = await User.findById(verification.seller).select('deletedAt');
+    if (!sellerAccount || sellerAccount.deletedAt) {
+      return res.status(404).json({ message: 'Seller not found' });
+    }
+
     verification.status = decision === 'approve'
       ? 'approved'
       : decision === 'reject' ? 'rejected' : 'needs_more_info';

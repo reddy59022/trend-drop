@@ -288,7 +288,10 @@ export const getAdminListings = (params) => api.get('/admin/listings', { params 
 export const deleteAdminListing = (id) => withValidResourceId(id, 'admin listing', () => api.delete(`/admin/listings/${id}`));
 export const getAdminReports = (params) => api.get('/admin/reports', { params });
 export const updateAdminReportStatus = (id, status) => withValidResourceId(id, 'admin report', () => api.put(`/admin/reports/${id}/status`, { status }));
-export const getAdminDispute = (transactionId) => api.get(`/admin/disputes/${transactionId}`);
+// Every sibling admin read validates its id; interpolating raw here produced
+// `/admin/disputes/undefined`, which the request interceptor then refused with
+// an unrelated "Invalid request URL".
+export const getAdminDispute = (transactionId) => withValidResourceId(transactionId, 'transaction', () => api.get(`/admin/disputes/${transactionId}`));
 export const getAdminTransactions = (params) => api.get('/admin/transactions', { params });
 export const adminRefundTransaction = (id) => withValidResourceId(id, 'transaction', () => api.post(`/admin/transactions/${id}/refund`));
 export const autoSuspendUsers = () => api.post('/admin/auto-suspend');
@@ -421,7 +424,7 @@ export const getCart = () => api.get('/cart');
 export const addItemToCart = (data) => api.post('/cart/items', data);
 // Backend POST /cart/items replaces quantity (no separate PUT endpoint)
 export const updateCartItem = (listingId, quantity) => api.post('/cart/items', { listingId, quantity });
-export const removeCartItem = (listingId) => api.delete(`/cart/items/${listingId}`);
+export const removeCartItem = (listingId) => withValidResourceId(listingId, 'listing', () => api.delete(`/cart/items/${listingId}`));
 export const cartCheckout = (shippingAddress, paymentIntentId) => api.post('/cart/checkout', { shippingAddress, paymentIntentId });
 
 // ====== Fraud Detection ======

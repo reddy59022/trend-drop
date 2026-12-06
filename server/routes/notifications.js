@@ -34,7 +34,10 @@ router.get('/', auth, async (req, res) => {
     const start = (page - 1) * pageSize;
     const paged = notifications.slice(start, start + pageSize);
 
-    res.setHeader('X-Total-Count', unreadCount);
+    // X-Total-Count is the pagination contract: the number of rows the current
+    // filter would return. It used to carry the unread count, so a client
+    // paging a mailbox of 40 notifications with 3 unread stopped after 3.
+    res.setHeader('X-Total-Count', total);
     res.setHeader('X-Unread-Count', unreadCount);
     res.json({
       notifications: paged,

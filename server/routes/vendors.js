@@ -35,6 +35,11 @@ router.post('/', auth, async (req, res) => {
     if (!listing) {
       return res.status(404).json({ message: 'Listing not found' });
     }
+    // A soft-deleted listing is gone from the catalogue, so a vendor team on it
+    // can never sell anything — the row only complicates settlement later.
+    if (listing.status === 'deleted') {
+      return res.status(400).json({ message: 'That listing is no longer available and cannot host a vendor team' });
+    }
     if (listing.seller.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Only the listing seller can open a vendor row' });
     }
@@ -107,6 +112,15 @@ router.post('/:id/invite', auth, async (req, res) => {
     }
     if (!invited) {
       return res.status(404).json({ message: 'Seller not found' });
+    }
+    // A closed or suspended account cannot receive a balance credit: the split
+    // drops deleted sellers at settlement time, so inviting one would either
+    // silently hand their commission back to the primary or record money no
+    // ledger can ever pay.
+    if (invited.deletedAt || invited.role === 'suspended') {
+      return res.status(400).json({
+        message: 'The invited account has been deleted or suspended and cannot join a vendor team',
+      });
     }
     if (invited._id.toString() === req.user._id.toString()) {
       return res.status(400).json({ message: 'You are already the primary seller' });
@@ -194,11 +208,14 @@ router.put('/shared-inventory', auth, async (req, res) => {
     // `Vendor.sharedInventory` is a team-facing view of the listing's stock,
     // not a second pile of inventory. Previously this endpoint changed only the
     // vendor row, so checkout kept selling units the vendor had marked gone.
-    const existing = await Listing.findById(listingId).select('status suspensionPaused').lean();
+    const existing = await Listing.findById(listingId).select('status suspensionPaused sold').lean();
     if (!existing || existing.status === 'deleted') {
       return res.status(404).json({ message: 'Listing not found' });
     }
-    const set = { quantity: numericQty, available: numericQty > 0, sold: false };
+    // `sold` records that the item was purchased. Clearing it while restocking
+    // zero units left a "sold" listing whose sold flag said otherwise, so the
+    // order and settlement paths disagreed about what had been sold.
+    const set = { quantity: numericQty, available: numericQty > 0, sold: numericQty > 0 ? false : Boolean(existing.sold) };
     // Restocking a sold listing must also republish it, otherwise the stock is
     // invisible to the catalog and checkout still refuses the sale.
     if (numericQty > 0 && existing.status === 'sold' && !existing.suspensionPaused) {
@@ -213,8 +230,11 @@ router.put('/shared-inventory', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
 
+    // Atomic write: assigning then save()ing the whole document threw a
+    // VersionError (500) whenever another member touched the same vendor row,
+    // even though the listing had already been updated.
+    await Vendor.updateOne({ _id: vendor._id }, { $set: { sharedInventory: numericQty } });
     vendor.sharedInventory = numericQty;
-    await vendor.save();
 
     res.json(vendor);
   } catch (error) {

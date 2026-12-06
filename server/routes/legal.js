@@ -26,7 +26,14 @@ router.get('/documents', async (req, res) => {
     const pack = country ? await JurisdictionPolicyPack.findOne({ country, status: 'published' }).lean() : null;
     const baseline = getCountryPolicy(country);
     const countryPolicy = pack ? { status: 'approved', governingLaw: pack.governingLaw, arbitration: pack.disputeResolution, version: pack.version, language, requiredLanguages: pack.requiredLanguages, mandatoryRightsSummary: pack.mandatoryRightsSummary } : baseline;
-    res.json({ documents: pack ? pack.documents.map((doc) => { const translation = doc.translations?.find((item) => item.language === language); return { type: doc.type, version: doc.version, title: documentTitle(doc, translation), language, localized: Boolean(translation), content: translation?.content || doc.content }; }) : getPublicDocuments(), versions: pack ? Object.fromEntries(pack.documents.map((doc) => [doc.type, doc.version])) : CURRENT_VERSIONS, country, language, countryPolicy });
+    // A pack may publish only SOME document types and leave the rest to the
+    // platform baseline. Building `versions` from the pack alone made the
+    // client believe the omitted documents had no version at all, so the
+    // baseline is merged under the pack's own entries.
+    const versions = pack
+      ? { ...CURRENT_VERSIONS, ...Object.fromEntries(pack.documents.map((doc) => [doc.type, doc.version])) }
+      : CURRENT_VERSIONS;
+    res.json({ documents: pack ? pack.documents.map((doc) => { const translation = doc.translations?.find((item) => item.language === language); return { type: doc.type, version: doc.version, title: documentTitle(doc, translation), language, localized: Boolean(translation), content: translation?.content || doc.content }; }) : getPublicDocuments(), versions, country, language, countryPolicy });
   } catch (error) {
     console.error('Legal documents failed:', error.message);
     res.status(500).json({ message: FAILED });
@@ -123,21 +130,31 @@ router.post('/accept', auth, async (req, res) => {
         },
       },
     );
-    await LegalAcceptance.create({
-      user: user._id,
-      country: user.country || 'US',
-      documents: [
-        { type: 'terms', version: termsVersion },
-        { type: 'privacy', version: privacyVersion },
-        ...(buyer.version ? [{ type: 'buyer', version: buyer.version }] : []),
-        ...(seller.version ? [{ type: 'seller', version: seller.version }] : []),
-      ],
-      purpose: 'reconsent',
-      acceptedAt,
-      ipHash: crypto.createHash('sha256').update(String(req.ip || '')).digest('hex'),
-      userAgent: String(req.get('user-agent') || '').slice(0, 500),
-    });
-    res.json({ accepted: true, versions: CURRENT_VERSIONS, acceptedAt });
+    // The consent above is already recorded and authoritative. A failed audit
+    // insert used to turn that into a 500, telling the buyer nothing was saved
+    // (so they retried and stacked duplicate acceptances) while their account
+    // said the opposite. The evidence write is best effort and reported.
+    let evidenceRecorded = true;
+    try {
+      await LegalAcceptance.create({
+        user: user._id,
+        country: user.country || 'US',
+        documents: [
+          { type: 'terms', version: termsVersion },
+          { type: 'privacy', version: privacyVersion },
+          ...(buyer.version ? [{ type: 'buyer', version: buyer.version }] : []),
+          ...(seller.version ? [{ type: 'seller', version: seller.version }] : []),
+        ],
+        purpose: 'reconsent',
+        acceptedAt,
+        ipHash: crypto.createHash('sha256').update(String(req.ip || '')).digest('hex'),
+        userAgent: String(req.get('user-agent') || '').slice(0, 500),
+      });
+    } catch (evidenceError) {
+      evidenceRecorded = false;
+      console.error('Legal acceptance evidence write failed:', evidenceError.message);
+    }
+    res.json({ accepted: true, evidenceRecorded, versions: CURRENT_VERSIONS, acceptedAt });
   } catch (error) {
     console.error('Legal consent accept failed:', error.message);
     res.status(500).json({ message: 'Could not record your acceptance. Please try again.' });

@@ -90,19 +90,20 @@ router.put('/', auth, async (req, res) => {
         if (!partner || typeof partner !== 'object' || Array.isArray(partner)) {
           return res.status(400).json({ message: 'Each shipping partner must be an object' });
         }
-        if (partner.name !== undefined && partner.name !== null && typeof partner.name !== 'string') {
-          return res.status(400).json({ message: 'shippingPartners[].name must be a string' });
+        // A carrier is identified by its name: an unnamed entry still took part
+        // in every checkout quote (rateMultiplier applied) but could never be
+        // shown, chosen, or removed from the list by name.
+        if (typeof partner.name !== 'string' || !partner.name.trim()) {
+          return res.status(400).json({ message: 'shippingPartners[].name is required' });
         }
-        if (typeof partner.name === 'string' && partner.name.trim().length > 100) {
+        if (partner.name.trim().length > 100) {
           return res.status(400).json({ message: 'shippingPartners[].name must be at most 100 characters' });
         }
-        if (typeof partner.name === 'string' && partner.name.trim()) {
-          const key = partner.name.trim().toLowerCase();
-          if (seenPartners.has(key)) {
-            return res.status(400).json({ message: `shippingPartners contains "${partner.name.trim()}" more than once` });
-          }
-          seenPartners.add(key);
+        const partnerKey = partner.name.trim().toLowerCase();
+        if (seenPartners.has(partnerKey)) {
+          return res.status(400).json({ message: `shippingPartners contains "${partner.name.trim()}" more than once` });
         }
+        seenPartners.add(partnerKey);
         if (partner.enabled !== undefined && typeof partner.enabled !== 'boolean') {
           return res.status(400).json({ message: 'shippingPartners[].enabled must be a boolean' });
         }
@@ -117,16 +118,36 @@ router.put('/', auth, async (req, res) => {
     }
     
     const settings = await ensureSettings(req.user);
-    {
-      if (nextCountry !== undefined) settings.country = nextCountry;
-      if (nextCurrency !== undefined) settings.currency = nextCurrency;
-      // Empty taxId is an intentional clear operation, not an omitted field.
-      if (taxId !== undefined) settings.taxId = taxId || '';
-      if (shippingPartners !== undefined) settings.shippingPartners = shippingPartners;
-      await settings.save();
+    const update = {};
+    if (nextCountry !== undefined) {
+      update.country = nextCountry;
+      // A profile that says JP but bills USD cannot quote a single price: the
+      // market move carries that market's own currency unless the client
+      // explicitly chose another one in the same request.
+      const marketCurrency = getCountry(nextCountry)?.currency;
+      update.currency = nextCurrency !== undefined
+        ? nextCurrency
+        : (marketCurrency || settings.currency);
+    } else if (nextCurrency !== undefined) {
+      update.currency = nextCurrency;
     }
-    
-    res.json(settings);
+    // Empty taxId is an intentional clear operation, not an omitted field.
+    if (taxId !== undefined) update.taxId = taxId || '';
+    if (shippingPartners !== undefined) update.shippingPartners = shippingPartners;
+
+    // ATOMIC WRITE: assigning then save()ing the document threw a VersionError
+    // (500) whenever anything else wrote the profile in the same instant — the
+    // seller's destination settings could not be changed at all under load.
+    const saved = await CrossBorder.findOneAndUpdate(
+      { _id: settings._id },
+      { $set: update },
+      { new: true, runValidators: true },
+    );
+    if (!saved) {
+      return res.status(409).json({ message: 'Cross-border settings changed in the meantime. Please retry.' });
+    }
+
+    res.json(saved);
   } catch (error) {
     res.status(500).json({ message: 'Failed to update cross-border settings' });
   }

@@ -123,8 +123,12 @@ router.post('/', auth, uploadKycDocuments, validateKycDocuments, async (req, res
     if (!isAdult(dateOfBirth)) {
       return res.status(400).json({ message: 'You must be at least 18 years old and provide a valid date of birth' });
     }
-    if (!/^[A-Z]{2}$/.test(country) || !/^[A-Z]{2}$/.test(addressCountry)) {
-      return res.status(400).json({ message: 'Provide a valid 2-letter country code' });
+    const { getCountry } = require('../config/countries');
+    if (!/^[A-Z]{2}$/.test(country) || !/^[A-Z]{2}$/.test(addressCountry)
+      || !getCountry(country) || !getCountry(addressCountry)) {
+      // A syntactically valid but unreal market ('ZZ') was stored and then
+      // failed every downstream check that resolves the reviewer's market.
+      return res.status(400).json({ message: 'Provide a supported country code' });
     }
     if (!DOCUMENT_TYPES.includes(documentType)) {
       return res.status(400).json({ message: 'Choose passport, drivers license or national ID' });

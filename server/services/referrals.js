@@ -43,6 +43,14 @@ async function applyReferralCode({ userId, code }) {
     throw new ReferralError(400, 'You cannot use your own referral code');
   }
 
+  // A code belongs to an account that is still in good standing. A suspended
+  // or deleted account's code kept recruiting new members and paid the invitee
+  // bonus out of platform funds, while the referrer could never be paid.
+  const referrer = await User.findById(referral.referrer).select('deletedAt role').lean();
+  if (!referrer || referrer.deletedAt || referrer.role === 'suspended') {
+    throw new ReferralError(400, 'This referral code is no longer available');
+  }
+
   // An account may be attributed to only one referrer. Check both the
   // attribution ledger and the per-code history so a partial historical write
   // can never be reused to pay twice.

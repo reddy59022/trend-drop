@@ -82,12 +82,30 @@ router.post('/', auth, async (req, res) => {
 router.get('/', auth, adminAuth, async (req, res) => {
   try {
     // The queue grows forever; without a bounded page size one admin request
-    // materialised (and populated) every report ever filed.
+    // materialised (and populated) every report ever filed. `page` makes the
+    // older rows reachable at all: the endpoint had no skip, so everything
+    // past the first `limit` could never be reviewed.
+    //
+    // `status` must be a plain string: `?status[$ne]=pending` arrives as an
+    // object, and copying that into the filter is a NoSQL operator injection.
+    const { status } = req.query;
+    if (status !== undefined && typeof status !== 'string') {
+      return res.status(400).json({ message: 'Invalid status filter' });
+    }
     const limit = Math.max(1, Math.min(Number(req.query.limit) || 100, 200));
-    const reports = await Report.find()
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const query = {};
+    if (status) {
+      if (!['pending', 'resolved', 'dismissed'].includes(status)) {
+        return res.status(400).json({ message: 'Invalid report status' });
+      }
+      query.status = status;
+    }
+    const reports = await Report.find(query)
       .populate('reporter', 'name email')
       .populate('listing', 'title')
       .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
       .limit(limit);
     res.json(reports);
   } catch (error) {

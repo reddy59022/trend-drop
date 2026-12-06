@@ -37,6 +37,15 @@ router.post('/', auth, async (req, res) => {
     if (['draft', 'deleted'].includes(listing.status)) {
       return res.status(400).json({ message: 'Price history is unavailable for draft or deleted listings' });
     }
+    // Re-saving the listing after an unrelated edit re-sent the same price and
+    // appended a row for a change that never happened. Duplicates pushed the
+    // genuine earlier changes out of the fixed window the listing page shows,
+    // so an unchanged price is answered with the row that already records it.
+    const latest = await PriceHistory.findOne({ listing: listingId }).sort({ createdAt: -1 });
+    if (latest && Number(latest.price) === numericPrice) {
+      return res.status(200).json(latest);
+    }
+
     // A listing's history is unbounded by design otherwise: the seller can
     // post to this route in a loop and grow the collection without limit.
     // Keep the newest PRICE_HISTORY_MAX rows.
@@ -74,7 +83,10 @@ router.get('/:listingId', async (req, res) => {
     if (!listing || ['draft', 'deleted'].includes(listing.status)) {
       return res.status(404).json({ message: 'Listing not found' });
     }
+    // Price points only: who recorded the change and how many shoppers were
+    // notified are internal facts, and this payload is public.
     const history = await PriceHistory.find({ listing: req.params.listingId })
+      .select('price oldPrice newPrice reason createdAt')
       .sort({ createdAt: -1 })
       .limit(20);
     res.json(history);

@@ -21,6 +21,9 @@ const Search = () => {
   const pageFromUrl = parseInt(searchParams.get('page'), 10);
   const page = Number.isInteger(pageFromUrl) && pageFromUrl > 0 ? pageFromUrl : 1;
   const [showFilters, setShowFilters] = useState(false);
+  // An inverted range can never match anything. Sending it produced an empty
+  // page that read as a real result set; it is a client-side mistake.
+  const [priceError, setPriceError] = useState('');
 
   const [filters, setFilters] = useState({
     category: searchParams.get('category') || '',
@@ -79,6 +82,12 @@ const Search = () => {
           
           const sizesRes = await getSearchSizes(filters.category);
           setSizeSuggestions(sizesRes.data?.slice(0, 20).map(s => s.size) || []);
+        } else {
+          // Suggestions are scoped to the chosen category. Clearing it used to
+          // leave the previous category's colours and sizes on screen, and
+          // picking one filtered by a facet that no longer applies.
+          setColorSuggestions([]);
+          setSizeSuggestions([]);
         }
       } catch (error) {
         console.error('Error loading suggestions:', error);
@@ -94,6 +103,16 @@ const Search = () => {
     const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(false);
+    const min = filters.minPrice === '' || filters.minPrice == null ? null : Number(filters.minPrice);
+    const max = filters.maxPrice === '' || filters.maxPrice == null ? null : Number(filters.maxPrice);
+    if (min !== null && max !== null && Number.isFinite(min) && Number.isFinite(max) && min > max) {
+      setPriceError('The minimum price cannot be higher than the maximum price');
+      setListings([]);
+      setPagination(null);
+      setLoading(false);
+      return;
+    }
+    setPriceError('');
     try {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
@@ -379,6 +398,9 @@ const Search = () => {
               <input type="number" placeholder="Max" aria-label="Maximum price" value={filters.maxPrice}
                 onChange={(e) => handleFilterChange('maxPrice', e.target.value)} className="form-input" style={{ flex: 1 }} />
             </div>
+            {priceError && (
+              <p role="alert" className="form-hint" style={{ color: 'var(--td-error)', marginTop: 6 }}>{priceError}</p>
+            )}
           </div>
 
           {/* Save Search Button */}

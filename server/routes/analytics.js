@@ -4,12 +4,17 @@ const { auth } = require('../middleware/auth');
 const Listing = require('../models/Listing');
 const Transaction = require('../models/Transaction');
 const { currencies } = require('../config/currencies');
+const { sellerPlatformFeePercent } = require('../services/subscriptionEntitlements');
 
 // Analytics aggregates are reported in USD so a JPY/EUR sale cannot be
 // mistaken for the same numeric amount of dollars. Rates are quoted per USD.
 const toUsdCents = (amount, currency = 'USD') => {
   const value = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
-  const rate = currencies[currency]?.rate || 1;
+  // `currencies` is keyed by upper-case ISO code. A row written as 'eur' used
+  // to miss the lookup and be valued at rate 1, reporting a 108.70 EUR sale as
+  // 108.70 USD (8.7% too much).
+  const key = String(currency || 'USD').toUpperCase();
+  const rate = Number(currencies[key]?.rate) || 1;
   return Math.round((value / rate) * 100);
 };
 const fromUsdCents = (cents) => Math.round(cents) / 100;
@@ -35,8 +40,10 @@ router.get('/dashboard', auth, async (req, res) => {
     // Get transaction stats
     const transactions = await Transaction.find({ seller: req.user._id, status: { $nin: NON_REVENUE_STATUSES } });
     
-    // Get listing stats
-    const listings = await Listing.find({ seller: req.user._id });
+    // Get listing stats. A soft-deleted listing (written when the seller's
+    // account is closed) is no longer inventory: counting it inflated the
+    // catalogue size and the active/sold split forever.
+    const listings = await Listing.find({ seller: req.user._id, status: { $ne: 'deleted' } });
     const activeListings = listings.filter(l => l.status === 'active').length;
     const soldListings = listings.filter(l => l.status === 'sold').length;
     
@@ -53,11 +60,10 @@ router.get('/dashboard', auth, async (req, res) => {
       0
     ));
 
-    // Checkout charges the platform's 8% fee for every seller. Subscription
-    // plans advertise a reduced-fee benefit, but billing/reduced-fee rating is
-    // not wired into checkout yet; reporting 5% here told sellers they paid a
-    // rate the payment ledger never applied.
-    const platformFee = 0.08;
+    // Checkout charges the platform's plan fee for every seller. Reporting a
+    // hardcoded 8% told a Pro (5%) or Basic (6%) seller they had paid a rate
+    // the payment ledger never applied.
+    const platformFee = (await sellerPlatformFeePercent(req.user._id)) / 100;
     
     const stats = {
       totalListings: listings.length,
@@ -112,7 +118,7 @@ router.get('/sales', auth, async (req, res) => {
 // GET /api/analytics/inventory - Get inventory analytics
 router.get('/inventory', auth, async (req, res) => {
   try {
-    const listings = await Listing.find({ seller: req.user._id });
+    const listings = await Listing.find({ seller: req.user._id, status: { $ne: 'deleted' } });
     
     const inventoryData = {
       total: listings.length,
@@ -141,11 +147,19 @@ router.get('/inventory', auth, async (req, res) => {
 // POST /api/analytics/forecast - Get inventory forecast
 router.post('/forecast', auth, async (req, res) => {
   try {
-    const listings = await Listing.find({ seller: req.user._id });
-    const soldItems = listings.filter(l => l.status === 'sold');
-    
-    // Simple forecast based on historical sales rate
-    const avgDailySales = soldItems.length / 30;
+    // The forecast is a forward-looking rate. Counting every listing the seller
+    // ever sold divided by 30 told a long-standing seller to expect dozens of
+    // sales a week (60 lifetime sales → 14/week) no matter how quiet the shop
+    // had become. Only the last 30 days describe the current run rate.
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const soldRecently = await Listing.countDocuments({
+      seller: req.user._id,
+      status: 'sold',
+      updatedAt: { $gte: since },
+    });
+
+    // Simple forecast based on the recent sales rate
+    const avgDailySales = soldRecently / 30;
     const forecast = {
       predictedSales: Math.round(avgDailySales * 7), // Next 7 days
       recommendedStock: Math.max(10, Math.round(avgDailySales * 14)),
@@ -168,7 +182,7 @@ router.get('/analytics/overview', auth, async (req, res) => {
     const transactions = await Transaction.find({ seller: req.user._id, createdAt: { $gte: since } })
       .populate('buyer', 'name')
       .sort({ createdAt: -1 });
-    const listings = await Listing.find({ seller: req.user._id });
+    const listings = await Listing.find({ seller: req.user._id, status: { $ne: 'deleted' } });
 
     const paidTxns = transactions.filter(t => !NON_REVENUE_STATUSES.includes(t.status));
     // `??`, not `||`: a sale that nets exactly 0 is 0, not the gross amount.
@@ -178,7 +192,12 @@ router.get('/analytics/overview', auth, async (req, res) => {
     ));
     const totalSales = paidTxns.length;
     const totalViews = listings.reduce((sum, l) => sum + (l.views || 0), 0);
-    const conversionRate = totalViews > 0 ? (totalSales / totalViews) * 100 : 0;
+    // Views are a lifetime counter while sales are windowed, and sold items
+    // leave the listing collection — so the raw ratio can report a conversion
+    // of several hundred percent. A conversion is a proportion by definition.
+    const conversionRate = totalViews > 0
+      ? Math.min(100, (totalSales / totalViews) * 100)
+      : 0;
 
     const rated = listings.filter(l => (l.averageRating || 0) > 0);
     const avgRating = rated.length ? rated.reduce((s, l) => s + l.averageRating, 0) / rated.length : 0;

@@ -8,6 +8,8 @@ const { isValidObjectId } = require('../utils/validators');
 // A collection lives in one document and every read populates its listings,
 // so an unbounded array grows the document until writes fail.
 const MAX_COLLECTION_ITEMS = 500;
+// Collection covers are URLs; a data URL that large is a payload, not a cover.
+const MAX_COLLECTION_IMAGE = 2048;
 
 // POST /api/collections - Create collection
 router.post('/', auth, async (req, res) => {
@@ -20,6 +22,11 @@ router.post('/', auth, async (req, res) => {
     if (typeof name !== 'string') {
       return res.status(400).json({ message: 'Collection name must be a string' });
     }
+    // The schema trims and requires a name, so '   ' passed every check here
+    // and then failed validation as a 500. Whitespace is not a name.
+    if (!name.trim()) {
+      return res.status(400).json({ message: 'Collection name is required' });
+    }
     if (name.trim().length > 100) {
       return res.status(400).json({ message: 'Collection name must be at most 100 characters' });
     }
@@ -31,6 +38,13 @@ router.post('/', auth, async (req, res) => {
     }
     if (image !== undefined && image !== null && typeof image !== 'string') {
       return res.status(400).json({ message: 'image must be a string' });
+    }
+    // Nothing capped this field anywhere, so a single request could store a
+    // multi-megabyte data URL that every public collection read then serves.
+    if (typeof image === 'string' && image.length > MAX_COLLECTION_IMAGE) {
+      return res.status(400).json({
+        message: `image must be at most ${MAX_COLLECTION_IMAGE} characters`,
+      });
     }
 
     const count = await Collection.countDocuments({ seller: req.user._id });
@@ -140,11 +154,19 @@ router.put('/:id', auth, async (req, res) => {
       if (typeof description === 'string' && description.length > 500) {
         return res.status(400).json({ message: 'description must be at most 500 characters' });
       }
-      collection.description = description;
+      // `null` is the client's "clear this": a String path stores it verbatim,
+      // so the same field came back null here and '' from create — and readers
+      // that touch `.length` broke only for collections edited this way.
+      collection.description = description === null ? '' : description;
     }
     if (image !== undefined) {
       if (image !== null && typeof image !== 'string') {
         return res.status(400).json({ message: 'image must be a string' });
+      }
+      if (typeof image === 'string' && image.length > MAX_COLLECTION_IMAGE) {
+        return res.status(400).json({
+          message: `image must be at most ${MAX_COLLECTION_IMAGE} characters`,
+        });
       }
       collection.image = image;
     }
@@ -185,13 +207,20 @@ router.put('/:id', auth, async (req, res) => {
         });
       }
       if (ids.length > 0) {
-        const found = await Listing.find({ _id: { $in: ids } }).select('_id seller');
+        const found = await Listing.find({ _id: { $in: ids } }).select('_id seller status');
         if (found.length !== ids.length) {
           return res.status(404).json({ message: 'One or more listings not found' });
         }
         const foreign = found.find((l) => l.seller.toString() !== req.user._id.toString());
         if (foreign) {
           return res.status(400).json({ message: 'Only your own listings can be added to a collection' });
+        }
+        // A deleted or draft listing is not merchandise: the public read strips
+        // it out, so accepting it made the collection claim an item nobody can
+        // see. Same rule as the single-add route.
+        const unavailable = found.find((l) => ['deleted', 'draft'].includes(l.status));
+        if (unavailable) {
+          return res.status(400).json({ message: 'A listing in the array is not available' });
         }
         collection.listings = ids;
       } else {
@@ -228,6 +257,11 @@ router.post('/:id/listings', auth, async (req, res) => {
     if (!listing) return res.status(404).json({ message: 'Listing not found' });
     if (listing.seller.toString() !== req.user._id.toString()) {
       return res.status(400).json({ message: 'Listing does not belong to you' });
+    }
+    // A deleted or draft listing is not merchandise: the public read strips it
+    // out, so accepting it made the collection claim an item nobody can see.
+    if (['deleted', 'draft'].includes(listing.status)) {
+      return res.status(400).json({ message: 'Listing is not available' });
     }
 
     const alreadyInCollection = collection.listings.some((id) => String(id) === String(listingId));

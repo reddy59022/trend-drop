@@ -242,7 +242,14 @@ export const CartProvider = ({ children }) => {
     cartRef.current = next;
     setCart(next);
     if (isAuthed) {
-      api.delete(`/cart/items/${listingId}`).catch(() => syncCartFromServer());
+      api.delete(`/cart/items/${listingId}`).catch(() => {
+        // A failed delete used to re-sync silently, so the removed line simply
+        // reappeared with no explanation — the tap looked ignored.
+        toast.error('Could not remove that item from your bag. Please try again.', {
+          toastId: 'cart-remove-failed',
+        });
+        syncCartFromServer();
+      });
     }
   };
 

@@ -28,6 +28,18 @@ const CATEGORY_TOGGLES = {
   priceDrop: 'priceDrop',
 };
 
+// Provider payloads are small (FCM caps a notification at ~4 KB and the APNs
+// header at 4 KB too). A message body of MAX_MESSAGE_LENGTH (5000) characters
+// made the whole push fail, so the notification for the message never arrived.
+// The body is the notification preview only; the app loads the full text.
+const MAX_PUSH_TITLE = 120;
+const MAX_PUSH_BODY = 240;
+
+const truncateForPush = (value, max) => {
+  const text = String(value);
+  return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
+};
+
 async function registerDevice(userId, { token, platform, deviceId = '', appVersion = '' }) {
   if (!token || !platform) {
     const error = new Error('Token and platform are required');
@@ -116,7 +128,11 @@ async function sendToUser(userId, { category = 'system', title, body, data = {} 
       return { ok: false, skipped: true, reason: 'no-devices' };
     }
 
-    const payload = { title, body, data: { ...data, category } };
+    const payload = {
+      title: truncateForPush(title, MAX_PUSH_TITLE),
+      body: truncateForPush(body, MAX_PUSH_BODY),
+      data: { ...data, category },
+    };
     const results = await Promise.all(
       devices.map((device) =>
         device.platform === 'iOS'
@@ -125,7 +141,23 @@ async function sendToUser(userId, { category = 'system', title, body, data = {} 
       )
     );
 
-    return { ok: true, skipped: false, sent: results.filter((r) => r && r.ok).length, results };
+    const sent = results.filter((r) => r && r.ok).length;
+    // `ok` means "the fan-out completed without throwing" (a transport error is
+    // reported per device, not as a request failure). Delivery itself was not
+    // reported at all, so a push that reached nobody looked identical to one
+    // that reached every device unless the caller parsed `results`. `delivered`
+    // and `failed` make that explicit; a fully skipped fan-out (no provider
+    // credentials configured) is named in `reason`.
+    const allSkipped = results.every((r) => r && r.skipped);
+    return {
+      ok: true,
+      skipped: false,
+      sent,
+      failed: results.length - sent,
+      delivered: sent > 0,
+      reason: sent === 0 ? (allSkipped ? 'no-transport-credentials' : 'no-device-accepted') : undefined,
+      results,
+    };
   } catch (error) {
     // Never propagate: a push failure must not break the request that
     // triggered it (message send, offer accept, order update, ...).

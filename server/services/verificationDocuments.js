@@ -17,6 +17,10 @@ const crypto = require('crypto');
 
 const KYC_FOLDER = 'trend-drop/kyc';
 const SIGNED_URL_TTL_SECONDS = 15 * 60;
+// A reviewer link must outlive the page load that mints it and must not become
+// a long-lived public link to an identity document.
+const MIN_SIGNED_URL_TTL_SECONDS = 60;
+const MAX_SIGNED_URL_TTL_SECONDS = 60 * 60;
 // Every page becomes a separate review record. More than this is almost never
 // a genuine identity document and would bury a reviewer; reject it instead of
 // silently truncating the remaining pages.
@@ -120,13 +124,20 @@ const signedVerificationDocumentUrl = (document, ttlSeconds = SIGNED_URL_TTL_SEC
   const { cloudinary } = require('../config/cloudinary');
   const isPdf = document.mimeType === 'application/pdf' || document.format === 'pdf';
   const page = Math.max(1, Number(document.page) || 1);
+  // Clamp the lifetime: a caller passing 0, a negative or a non-numeric value
+  // produced a link that was already expired (or carried NaN), so the reviewer
+  // clicked a signed URL that could never open the document.
+  const requestedTtl = Math.floor(Number(ttlSeconds));
+  const ttl = Number.isFinite(requestedTtl)
+    ? Math.min(MAX_SIGNED_URL_TTL_SECONDS, Math.max(MIN_SIGNED_URL_TTL_SECONDS, requestedTtl))
+    : SIGNED_URL_TTL_SECONDS;
   try {
     return cloudinary.url(document.publicId, {
       resource_type: document.resourceType || 'image',
       type: 'authenticated',
       sign_url: true,
       secure: true,
-      expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+      expires_at: Math.floor(Date.now() / 1000) + ttl,
       // Direct PDF delivery is denied for this Cloudinary plan. A signed
       // authenticated PNG render of the requested page is reviewable inline.
       ...(isPdf ? { transformation: [{ page }], format: 'png' } : {}),

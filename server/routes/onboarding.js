@@ -124,10 +124,12 @@ router.post('/onboarding/complete-step', auth, async (req, res) => {
       });
     }
 
-    // Mark step as complete
+    // Mark step as complete. Re-sending an already finished step (mobile
+    // clients replay it on resume) must not rewrite when it was finished: the
+    // recorded completion date is the only evidence of when setup happened.
     user.onboarding.steps[step] = {
       completed: true,
-      completedAt: new Date(),
+      completedAt: user.onboarding.steps[step]?.completedAt || new Date(),
     };
 
     // Count completed steps

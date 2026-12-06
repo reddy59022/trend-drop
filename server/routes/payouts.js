@@ -397,6 +397,17 @@ router.post('/process/:transactionId', auth, async (req, res) => {
       return res.status(400).json({ message: 'Transaction must be completed before processing payout' });
     }
 
+    // A closed or suspended account has no ledger that can receive the money:
+    // the row would sit "completed" forever and the sale could never settle.
+    // A row that ALREADY exists still answers idempotently below, so a seller
+    // who cashed out before the suspension keeps the documented behaviour.
+    if (transaction.seller && (transaction.seller.deletedAt || transaction.seller.role === 'suspended')
+        && !(await Payout.exists({ transaction: transaction._id }))) {
+      return res.status(409).json({
+        message: 'The seller account is deleted or suspended, so a payout cannot be created',
+      });
+    }
+
     // Authorization: only the seller who earned the money (or an admin) may
     // trigger payout processing. seller is populated, so compare against the
     // document id when present. Any authenticated user must not be able to
@@ -521,6 +532,16 @@ router.post('/auto-create', auth, async (req, res) => {
 
     if (transaction.status !== 'completed') {
       return res.status(400).json({ message: 'Transaction must be completed' });
+    }
+
+    // See /process: a deleted or suspended seller has no ledger to credit, and
+    // a pending row would block any later legitimate settlement of the sale.
+    // An existing row is still returned idempotently by the check below.
+    if (transaction.seller && (transaction.seller.deletedAt || transaction.seller.role === 'suspended')
+        && !(await Payout.exists({ transaction: transaction._id }))) {
+      return res.status(409).json({
+        message: 'The seller account is deleted or suspended, so a payout cannot be created',
+      });
     }
 
     // A payout record is a seller-owned financial action. The old auto-create

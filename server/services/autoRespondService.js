@@ -91,9 +91,27 @@ function buildAutoRespondForUpdate(parsed, existing, opts) {
   return { autoRespond: { enabled: true, minPrice: Number(minPrice), currency: arCurrency, autoOfferToLikers: (parsed.autoOfferToLikers !== undefined ? parsed.autoOfferToLikers : !!current.autoOfferToLikers), message: (parsed.message !== undefined ? parsed.message : (current.message || '')) } };
 }
 
+// Statuses an auto-response may answer. A declined, cancelled, expired or
+// already-accepted negotiation is closed: responding to it resurrected a dead
+// deal (a declined offer came back as accepted, at the buyer's price).
+const RESPONDABLE_OFFER_STATUSES = ['pending', 'buyer_countered'];
+
 async function applyAutoRespondToOffer(offer, listing) {
   const ar = listing && listing.autoRespond;
   if (!ar || ar.enabled !== true || !ar.minPrice || Number(ar.minPrice) <= 0) return 'none';
+  if (!RESPONDABLE_OFFER_STATUSES.includes(offer.status)) return 'none';
+  // An offer whose 24h window has passed is no longer binding: auto-accepting
+  // it presented a live checkout for an expired price.
+  if (offer.expiresAt && new Date(offer.expiresAt).getTime() <= Date.now()) return 'none';
+  // The item must still be sellable. Auto-respond ran against the catalog
+  // snapshot without checking stock, so a sold-out or withdrawn listing could
+  // auto-accept an offer checkout could never fulfil.
+  if (!listing || listing.status !== 'active' || listing.sold === true || listing.available === false) {
+    return 'none';
+  }
+  if (listing.quantity !== undefined && listing.quantity !== null && Number(listing.quantity) <= 0) {
+    return 'none';
+  }
   const least = Number(ar.minPrice);
   if (Number(offer.amount) >= least) {
     offer.status = 'accepted';

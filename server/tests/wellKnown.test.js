@@ -60,11 +60,20 @@ describe('Deep link verification endpoints (TD-2.4)', () => {
     });
 
     it('handles multiple comma-separated fingerprints', async () => {
+      // Defect batch 13 fixture update: the old value was 'AA:BB:CC, DD:EE:FF'
+      // (3 bytes each). A SHA-256 signing fingerprint is 64 hex characters, and
+      // publishing a shorter run advertised Android App Links as configured
+      // while verification could never succeed — so the route now requires the
+      // real length. The contract under test (multiple comma-separated values,
+      // normalized) is unchanged.
       process.env.ANDROID_SHA256_FINGERPRINTS =
-        'AA:BB:CC, DD:EE:FF';
+        '146DE983C5730650D8EEB9952F34FC64ADA37EDD6C3F5AFA192C41931E6A5438, FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF';
       const res = await request(app).get('/.well-known/assetlinks.json');
       expect(res.status).toBe(200);
-      expect(res.body[0].target.sha256_cert_fingerprints).toEqual(['AABBCC', 'DDEEFF']);
+      expect(res.body[0].target.sha256_cert_fingerprints).toEqual([
+        '146DE983C5730650D8EEB9952F34FC64ADA37EDD6C3F5AFA192C41931E6A5438',
+        'FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF',
+      ]);
     });
   });
 

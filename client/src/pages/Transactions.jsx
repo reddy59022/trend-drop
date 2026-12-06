@@ -335,6 +335,13 @@ function Transactions() {
               ? null
               : (txn.sellerBreakdown || deriveSellerBreakdown(breakdown, txn.currency));
             const statusColor = getStatusColor(txn.status);
+            // A listing can be deleted while its order history stays: the title
+            // used to be a Link built from `txn.listing?._id`, which rendered
+            // "/listing/undefined" — a link the API layer refuses to request.
+            const listingId = typeof txn.listing === 'string'
+              ? txn.listing
+              : txn.listing?._id;
+            const listingTitle = txn.listing?.title || 'Listing unavailable';
 
             return (
               <div key={txn._id} className="glass-card" style={{ overflow: 'hidden', animation: 'fadeInUp 0.3s ease-out' }}>
@@ -346,10 +353,16 @@ function Transactions() {
                   style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 'var(--td-space-md)', cursor: 'pointer' }}>
                   <img src={txn.listing?.images?.[0] || defaultListingImage} alt="" style={{ width: 64, height: 64, borderRadius: 'var(--td-radius-sm)', objectFit: 'cover' }} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <Link to={`/listing/${txn.listing?._id}`} onClick={e => e.stopPropagation()}
-                      style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, textDecoration: 'none', color: 'var(--td-text)', fontSize: 15 }}>
-                      {txn.listing?.title}
-                    </Link>
+                    {listingId ? (
+                      <Link to={`/listing/${listingId}`} onClick={e => e.stopPropagation()}
+                        style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, textDecoration: 'none', color: 'var(--td-text)', fontSize: 15 }}>
+                        {listingTitle}
+                      </Link>
+                    ) : (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 24, fontWeight: 600, color: 'var(--td-text-secondary)', fontSize: 15 }}>
+                        {listingTitle}
+                      </span>
+                    )}
                     <div style={{ fontSize: 13, color: 'var(--td-text-secondary)', marginTop: 2 }}>
                       {isBuyer ? `Seller: ${txn.seller?.name}` : `Buyer: ${txn.buyer?.name}`}
                     </div>

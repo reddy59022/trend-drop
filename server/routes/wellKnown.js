@@ -35,13 +35,15 @@ router.get('/.well-known/assetlinks.json', (req, res) => {
   const raw = process.env.ANDROID_SHA256_FINGERPRINTS;
   if (!raw) return json404(res, 'Android assetlinks.json');
 
-  // Each entry must be a hexadecimal certificate fingerprint (byte pairs,
-  // optionally colon-separated). Publishing a placeholder value shipped an
-  // assetlinks file Android can never verify while looking configured.
+  // Each entry must be a FULL SHA-256 certificate fingerprint: 32 bytes, i.e.
+  // exactly 64 hex characters (byte pairs, optionally colon-separated).
+  // Publishing a placeholder or truncated value ('AA:BB:CC' — three bytes)
+  // shipped an assetlinks file Android can never verify while the endpoint
+  // looked configured, so every App Link silently stayed broken.
   const fingerprints = raw
     .split(',')
     .map((s) => s.trim().toUpperCase().replace(/:/g, ''))
-    .filter((s) => /^[0-9A-F]+$/.test(s) && s.length >= 6 && s.length % 2 === 0);
+    .filter((s) => /^[0-9A-F]{64}$/.test(s));
 
   if (fingerprints.length === 0) {
     return json404(res, 'Android assetlinks.json');

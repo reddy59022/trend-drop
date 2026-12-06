@@ -172,11 +172,23 @@ router.post('/claim', auth, async (req, res) => {
     const eligibleIds = new Set(eligibleUsers.map((user) => String(user._id)));
     const rewardPerUser = convertPriceFloor(referral.rewardAmount, creditCurrency);
     const rewardTotal = Math.round(rewardPerUser * eligibleUsers.length * 100) / 100;
-    const user = await User.findByIdAndUpdate(
-      req.user._id,
-      { $inc: { 'balance.available': rewardTotal, 'balance.totalEarned': rewardTotal } },
-      { new: true }
-    );
+    let user;
+    try {
+      user = await User.findByIdAndUpdate(
+        req.user._id,
+        { $inc: { 'balance.available': rewardTotal, 'balance.totalEarned': rewardTotal } },
+        { new: true }
+      );
+    } catch (creditError) {
+      // The claim was flipped to true before the money moved. A failed credit
+      // would otherwise burn the reward permanently (the retry answers "already
+      // claimed"), so the claim is released and the referrer can try again.
+      await Referral.updateOne(
+        { _id: referral._id },
+        { $set: { rewardClaimed: false } },
+      ).catch(() => {});
+      throw creditError;
+    }
 
     // Mark all referred users as having received reward
     if (referral.referredUsers && referral.referredUsers.length > 0) {
@@ -202,7 +214,13 @@ router.post('/claim', auth, async (req, res) => {
 // GET /api/referrals/:code - Validate a referral code (public)
 router.get('/:code', async (req, res) => {
   try {
-    const referral = await Referral.findOne({ code: req.params.code.toUpperCase() });
+    // Apply normalises the code (trim + uppercase); validating it did not, so a
+    // share link copied with a stray space failed here while /apply accepted it.
+    const requestedCode = String(req.params.code || '').trim().toUpperCase();
+    if (!requestedCode) {
+      return res.status(404).json({ valid: false, message: 'Invalid referral code' });
+    }
+    const referral = await Referral.findOne({ code: requestedCode });
 
     if (!referral) {
       return res.status(404).json({ valid: false, message: 'Invalid referral code' });

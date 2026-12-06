@@ -19,8 +19,16 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ message: 'Review must be a string of 1000 characters or fewer' });
     }
     const numericRating = Number(rating);
-    if (!Number.isFinite(numericRating) || numericRating < 1 || numericRating > 5) {
-      return res.status(400).json({ message: 'Rating must be a number between 1 and 5' });
+    // Stars are whole numbers: a finite 4.5 used to be accepted and dragged a
+    // seller's average to a value no buyer can actually select.
+    if (!Number.isInteger(numericRating) || numericRating < 1 || numericRating > 5) {
+      return res.status(400).json({ message: 'Rating must be a whole number between 1 and 5' });
+    }
+    // A review of only whitespace is no review; storing it rendered a blank
+    // comment block under the stars.
+    const reviewText = typeof review === 'string' ? review.trim() : '';
+    if (reviewText.length > 1000) {
+      return res.status(400).json({ message: 'Review must be a string of 1000 characters or fewer' });
     }
     // TDD R31-2: reviews are a POST-DELIVERY signal. Resolve the buyer's
     // transaction for this listing, then gate on the lifecycle statuses that
@@ -55,7 +63,7 @@ router.post('/', auth, async (req, res) => {
       reviewer: req.user._id,
       seller: txn.seller,
       rating: numericRating,
-      review: review || '',
+      review: reviewText,
     });
     await newRating.populate(['reviewer', 'listing']);
     res.status(201).json(newRating);

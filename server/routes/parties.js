@@ -16,9 +16,22 @@ router.get('/', async (req, res) => {
     
     // Private parties are invitation-only; the public list must not announce
     // their title, host or cover image (the detail route already hides them).
-    let query = { status: { $in: ['scheduled', 'active'] }, isPublic: { $ne: false } };
-    if (category) {
-      query.category = category;
+    // A party whose window has closed is over, whatever status a background
+    // job has got round to writing: showing it as "happening tonight" sent
+    // guests to a room that no longer exists.
+    const query = {
+      status: { $in: ['scheduled', 'active'] },
+      isPublic: { $ne: false },
+      endTime: { $gt: now },
+    };
+    if (category !== undefined && category !== null && category !== '') {
+      if (typeof category !== 'string') {
+        return res.status(400).json({ message: 'category must be a string' });
+      }
+      // Sellers/tests pass the category with padding; the enum value itself is
+      // trimmed, so an untrimmed filter matched nothing.
+      const wantedCategory = category.trim();
+      if (wantedCategory) query.category = wantedCategory;
     }
     
     // Soonest first: an upcoming-parties list sorted newest-first buried the
@@ -96,6 +109,11 @@ router.post('/', auth, async (req, res) => {
     if (end <= start) {
       return res.status(400).json({ message: 'endTime must be after startTime' });
     }
+    // A party scheduled entirely in the past is already over on creation: it
+    // is invisible to the list, cannot be joined, and can never be attended.
+    if (end.getTime() <= Date.now()) {
+      return res.status(400).json({ message: 'endTime must be in the future' });
+    }
 
     const discountValue = discountPercent === undefined ? 10 : discountPercent;
     if (typeof discountValue !== 'number' || !Number.isFinite(discountValue)
@@ -157,6 +175,13 @@ router.put('/:id', auth, async (req, res) => {
     if (party.hostId.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
     }
+
+    // An ended or cancelled party is history: rewriting its schedule, discount
+    // or copy would change what attendees already saw, and joining/sharing
+    // already refuse it.
+    if (['ended', 'cancelled'].includes(party.status)) {
+      return res.status(400).json({ message: 'A party that has ended can no longer be changed' });
+    }
     
     const nextStart = req.body.startTime !== undefined ? new Date(req.body.startTime) : new Date(party.startTime);
     const nextEnd = req.body.endTime !== undefined ? new Date(req.body.endTime) : new Date(party.endTime);
@@ -174,8 +199,14 @@ router.put('/:id', auth, async (req, res) => {
         || req.body.discountPercent < 5 || req.body.discountPercent > 30)) {
       return res.status(400).json({ message: 'discountPercent must be a number between 5 and 30' });
     }
+    // Visibility is the host's to change. It was silently dropped from the
+    // allowlist, so a party created private could never be made public again
+    // (the edit answered 200 and changed nothing).
+    if (req.body.isPublic !== undefined && typeof req.body.isPublic !== 'boolean') {
+      return res.status(400).json({ message: 'isPublic must be a boolean' });
+    }
 
-    const allowedFields = ['title', 'description', 'coverImage', 'category', 'discountPercent'];
+    const allowedFields = ['title', 'description', 'coverImage', 'category', 'discountPercent', 'isPublic'];
     for (const field of allowedFields) {
       if (Object.prototype.hasOwnProperty.call(req.body, field)) {
         party[field] = field === 'title' ? req.body[field].trim() : req.body[field];
@@ -279,6 +310,15 @@ router.delete('/:id', auth, async (req, res) => {
     
     if (party.hostId.toString() !== req.user._id.toString()) {
       return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    // A party that already ran cannot be "cancelled": the transition rewrote a
+    // completed event as cancelled, erasing that it ever happened.
+    if (party.status === 'ended') {
+      return res.status(400).json({ message: 'Party has ended' });
+    }
+    if (party.status === 'cancelled') {
+      return res.json({ message: 'Party cancelled', status: 'cancelled' });
     }
     
     party.status = 'cancelled';

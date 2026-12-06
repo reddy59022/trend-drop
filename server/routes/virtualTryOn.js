@@ -5,16 +5,23 @@ const VirtualTryOn = require('../models/VirtualTryOn');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const { isValidObjectId } = require('../utils/validators');
+const { visibilityCountry } = require('../utils/listingVisibility');
 
 // GET /api/virtual-try-on - Get user's try-on history
 router.get('/', auth, async (req, res) => {
   try {
     const tryOns = await VirtualTryOn.find({ userId: req.user._id })
-      .populate('listingId', 'title images price category')
+      .populate('listingId', 'title images price category status deletedAt')
       .sort({ createdAt: -1 })
       .limit(50);
-    
-    res.json(tryOns);
+
+    // A removed listing has no detail page, so a history card for it is a dead
+    // row that still shows the unpublished item's photos.
+    res.json(tryOns.filter((entry) => {
+      const listing = entry.listingId;
+      if (!listing || !listing._id) return false;
+      return listing.status !== 'deleted' && !listing.deletedAt;
+    }));
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch try-on history' });
   }
@@ -79,9 +86,26 @@ router.post('/session', auth, async (req, res) => {
       return res.status(404).json({ message: 'Listing not found' });
     }
     // A deleted/draft listing has no live detail page; a try-on session for it
-    // is dead weight that also leaks an unpublished item's photos.
-    if (listing.status !== 'active' || listing.deletedAt) {
-      return res.status(400).json({ message: 'Try-on is only available for active listings' });
+    // is dead weight that also leaks an unpublished item's photos. A sold or
+    // out-of-stock item cannot be bought either, so a try-on for it only leads
+    // the shopper to a checkout that refuses the order.
+    if (listing.status !== 'active' || listing.deletedAt
+      || listing.sold === true
+      || listing.available === false
+      || (listing.quantity !== undefined && Number(listing.quantity) <= 0)) {
+      return res.status(400).json({
+        message: 'Try-on is only available for active listings that are in stock',
+      });
+    }
+    // The catalog and the listing page hide an item from another market while
+    // cross-border shopping is off. Try-on must apply the same scope, or it
+    // reveals the photos of an item this shopper can neither see nor buy.
+    const shopperMarket = await visibilityCountry(req);
+    const listingMarket = String(listing.shipsFrom || '').trim().toUpperCase();
+    if (shopperMarket && listingMarket && listingMarket !== shopperMarket) {
+      return res.status(400).json({
+        message: 'Try-on is only available for active listings that ship to your market',
+      });
     }
     
     // Calculate fit analysis based on measurements and listing category
@@ -147,6 +171,13 @@ router.put('/:id', auth, async (req, res) => {
         return res.status(400).json({ message: `${field} must be an http(s) or data image URL` });
       }
     }
+    // The thumbnail is rendered for every row of the history list, so an
+    // inline base64 blob is stored and re-sent on every history read. Only the
+    // captured frame itself may be inline.
+    if (thumbnailUrl !== undefined && thumbnailUrl !== null
+      && !/^https?:\/\//i.test(thumbnailUrl)) {
+      return res.status(400).json({ message: 'thumbnailUrl must be an http(s) image URL' });
+    }
     if (durationSeconds !== undefined && durationSeconds !== null
       && (!Number.isInteger(durationSeconds) || durationSeconds < 0 || durationSeconds > 86400)) {
       return res.status(400).json({ message: 'durationSeconds must be a whole number between 0 and 86400' });
@@ -206,6 +237,13 @@ router.get('/:listingId', auth, async (req, res) => {
   }
   try {
     const { listingId } = req.params;
+
+    // A removed listing must not answer a try-on read: the session still holds
+    // the item's photos and the listing has no page to open.
+    const listing = await Listing.findById(listingId).select('_id status deletedAt');
+    if (!listing || listing.status === 'deleted' || listing.deletedAt) {
+      return res.status(404).json({ message: 'No try-on session found for this listing' });
+    }
     
     const tryOn = await VirtualTryOn.findOne({ userId: req.user._id, listingId })
       .populate('listingId', 'title images price category');

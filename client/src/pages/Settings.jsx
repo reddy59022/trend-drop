@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
+import { useTheme } from '../context/ThemeContext';
 import { toast } from 'react-toastify';
-import { countries, formatPrice } from '../utils/helpers';
+import { countries, formatPrice, displayDate } from '../utils/helpers';
 import { countryRequiresState, countryUsesPostalCode } from '../utils/address';
 import api from '../services/api';
 import { FaUser, FaTruck, FaGlobe, FaCreditCard, FaShieldAlt, FaSave, FaSignOutAlt, FaTrash, FaCamera, FaInstagram, FaTiktok, FaPinterest, FaYoutube, FaTwitter, FaFacebook, FaStore } from 'react-icons/fa';
@@ -29,6 +30,7 @@ const languages = [
 
 function Settings() {
   const { user, updateProfile, updateAvatar, logout } = useAuth();
+  const theme = useTheme() || {};
   const navigate = useNavigate();
   const confirmDialog = useConfirm();
   const [loading, setLoading] = useState(false);
@@ -44,6 +46,11 @@ function Settings() {
     country: 'US', phone: '', phoneCode: '+1', currency: 'USD', language: 'en',
     shippingAddress: { fullName: '', street1: '', street2: '', city: '', state: '', postalCode: '', country: 'US', phone: '' },
     payoutMethod: { type: '', paypalEmail: '', bankName: '', accountNumber: '', routingNumber: '', accountHolder: '' },
+    // The social and storefront records are edited on their own tabs but the
+    // form submits as one document: leaving them out of state meant every save
+    // from another tab sent `{}` and erased what had been stored.
+    socialLinks: {},
+    store: {},
   });
 
   useEffect(() => {
@@ -55,6 +62,8 @@ function Settings() {
         currency: user.currency || 'USD', language: user.language || 'en',
         shippingAddress: { ...EMPTY_SHIPPING_ADDRESS, ...(user.shippingAddress || {}) },
         payoutMethod: { ...EMPTY_PAYOUT_METHOD, ...(user.payoutMethod || {}) },
+        socialLinks: { ...(user.socialLinks || {}) },
+        store: { ...(user.store || {}) },
       });
     }
   }, [user]);
@@ -144,6 +153,12 @@ function Settings() {
         socialLinks: formData.socialLinks || {},
         store: formData.store || {},
       });
+      // The choice only lived on the server record: every price kept rendering
+      // in the previous currency until the page was reloaded.
+      if (formData.currency && formData.currency !== theme.currency
+        && typeof theme.changeCurrency === 'function') {
+        theme.changeCurrency(formData.currency);
+      }
       toast.success('Profile updated!');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to update profile');
@@ -200,7 +215,9 @@ function Settings() {
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--td-space-md)' }}>
             <div className="avatar-upload" style={{ marginBottom: 12 }}>
               <label className="avatar-label">
-                <input type="file" accept="image/*" onChange={handleAvatarChange} style={{ display: 'none' }} />
+                {/* sr-only, not display:none: a hidden input is not in the
+                    accessibility tree and cannot be reached by keyboard. */}
+                <input type="file" accept="image/*" aria-label="Upload profile photo" onChange={handleAvatarChange} className="sr-only" />
                 <div style={{ position: 'relative' }}>
                   {user?.avatar ? (
                     <img
@@ -355,7 +372,7 @@ function Settings() {
           <div className="glass-card" style={{ padding: 'var(--td-space-lg)', display: 'flex', flexDirection: 'column', gap: 'var(--td-space-md)' }}>
             <div style={{ fontSize: 14, color: 'var(--td-text-secondary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
               <p><strong>Email:</strong> {user?.email}</p>
-              <p><strong>Member since:</strong> {user?.createdAt ? new Date(user.createdAt).toLocaleDateString() : 'N/A'}</p>
+              <p><strong>Member since:</strong> {user?.createdAt ? displayDate(user.createdAt) : 'N/A'}</p>
             </div>
             <div style={{ borderTop: '1px solid var(--td-border)', paddingTop: 'var(--td-space-md)' }}>
               <div className="settings-danger" style={{ marginTop: 'var(--td-space-md)' }}>

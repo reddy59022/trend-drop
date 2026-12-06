@@ -30,12 +30,25 @@ const parseDate = (value) => {
   return Number.isNaN(date.getTime()) ? undefined : date;
 };
 
+// A date-only endDate means "through that day", not "up to its midnight".
+// Exporting through 31 January used to drop every record created on the 31st.
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const dateFilter = (startDate, endDate) => {
   const start = parseDate(startDate);
   const end = parseDate(endDate);
   if (start === undefined || end === undefined || (start && end && start > end)) return null;
   if (!start && !end) return {};
-  return { createdAt: { ...(start ? { $gte: start } : {}), ...(end ? { $lte: end } : {}) } };
+  const endInclusive = end && typeof endDate === 'string' && DATE_ONLY.test(endDate.trim())
+    ? new Date(end.getTime() + DAY_MS - 1)
+    : end;
+  return {
+    createdAt: {
+      ...(start ? { $gte: start } : {}),
+      ...(endInclusive ? { $lte: endInclusive } : {}),
+    },
+  };
 };
 
 // A webhook target is fetched by the platform's own egress. Accepting a

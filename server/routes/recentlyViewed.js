@@ -85,19 +85,34 @@ router.get('/', auth, async (req, res) => {
     // to the 20 default instead of reaching .limit() as NaN.
     const limit = Math.max(1, Math.min(asNumber(req.query.limit, 20) || 20, 50));
 
-    const recentViews = await RecentlyViewed.find({ userId: req.user._id })
-      .sort({ viewedAt: -1 })
-      .limit(limit)
-      .populate('listingId', 'title price currency images available category status');
-
     // Drop entries whose listing was since deleted (populate resolves to null):
     // a null in the array crashes/shrinks the client grid. Same self-heal the
     // wishlist endpoint performs (see routes/wishlist.js).
-    res.json({
-      items: recentViews
-        .map(v => v.listingId)
-        .filter((listing) => listing && !['draft', 'deleted'].includes(listing.status)),
-    });
+    //
+    // The page is filled AFTER that filter, not by the query's `.limit()`: a run
+    // of removed listings at the top of the history used to consume the whole
+    // page and answer an empty list while valid (older) items still existed.
+    const PAGE = 50; // the history itself is capped at 200 rows (POST /:listingId)
+    const items = [];
+    let skip = 0;
+    while (items.length < limit && skip < PAGE * 4) {
+      // eslint-disable-next-line no-await-in-loop
+      const recentViews = await RecentlyViewed.find({ userId: req.user._id })
+        .sort({ viewedAt: -1 })
+        .skip(skip)
+        .limit(PAGE)
+        .populate('listingId', 'title price currency images available category status');
+      if (recentViews.length === 0) break;
+      for (const view of recentViews) {
+        const listing = view.listingId;
+        if (listing && !['draft', 'deleted'].includes(listing.status)) items.push(listing);
+        if (items.length === limit) break;
+      }
+      skip += recentViews.length;
+      if (recentViews.length < PAGE) break;
+    }
+
+    res.json({ items });
   } catch (error) {
     res.status(500).json({ message: 'Failed to fetch recently viewed' });
   }

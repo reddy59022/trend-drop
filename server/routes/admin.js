@@ -14,6 +14,7 @@ const Report = require('../models/Report');
 const Return = require('../models/Return');
 const Offer = require('../models/Offer');
 const SellerBadge = require('../models/SellerBadge');
+const Auction = require('../models/Auction');
 const AuctionAccessRequest = require('../models/AuctionAccessRequest');
 const { getSellerAuctionMetrics, metricsAreEligible } = require('../utils/auctionAccess');
 const { clawbackSellerEarnings, sellerSaleTotal } = require('../utils/balances');
@@ -38,10 +39,14 @@ router.use(auth, adminAuth);
 // GET /api/admin/seller-badges/pending - List pending seller verification requests
 router.get('/seller-badges/pending', async (req, res) => {
   try {
+    // A pending queue is a page, not the whole collection: every request ever
+    // filed was loaded and populated on each poll of the admin console.
+    const limit = Math.max(1, Math.min(asNumber(req.query.limit, 50) || 50, 200));
     const badges = await SellerBadge.find({ verificationRequested: true })
       .sort({ updatedAt: 1 })
+      .limit(limit)
       .populate('userId', 'name email country createdAt');
-    res.json({ badges });
+    res.json({ badges, limit });
   } catch (error) {
     console.error('Admin pending seller verification error:', error);
     res.status(500).json({ message: 'Failed to fetch pending seller verifications' });
@@ -63,6 +68,12 @@ router.put('/seller-badges/:userId/verification', async (req, res) => {
     if (decision === 'reject' && (typeof reason !== 'string' || !reason.trim())) {
       return res.status(400).json({ message: 'A rejection reason is required' });
     }
+    // The reason is stored on the badge (model cap 500). Exceeding it reached
+    // Mongoose as a ValidationError and answered 500 with the request still
+    // pending, so a reviewer could not record the decision at all.
+    if (typeof reason === 'string' && reason.trim().length > 500) {
+      return res.status(400).json({ message: 'A rejection reason must be 500 characters or fewer' });
+    }
 
     const badge = await SellerBadge.findOne({ userId });
     if (!badge) {
@@ -70,6 +81,20 @@ router.put('/seller-badges/:userId/verification', async (req, res) => {
     }
     if (!badge.verificationRequested && decision === 'approve') {
       return res.status(409).json({ message: 'No pending verification request' });
+    }
+
+    // Verification is a trust grant attached to an account. Approving it for an
+    // anonymized row blesses a seller that no longer exists, and approving it
+    // for a suspended one hands reduced fees and priority support to an account
+    // that cannot sell. Both are refused before anything is written.
+    const sellerAccount = await User.findById(userId).select('role deletedAt');
+    if (!sellerAccount || sellerAccount.deletedAt) {
+      return res.status(404).json({ message: 'Seller not found' });
+    }
+    if (sellerAccount.role === 'suspended' && decision === 'approve') {
+      return res.status(409).json({
+        message: 'This seller account is suspended. Unsuspend it before approving verification.',
+      });
     }
 
     const approved = decision === 'approve';
@@ -386,8 +411,10 @@ router.put('/users/:id/role', async (req, res) => {
       return res.status(400).json({ message: 'You cannot demote your own admin account' });
     }
 
-    const targetUser = await User.findById(req.params.id).select('role');
-    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+    const targetUser = await User.findById(req.params.id).select('role deletedAt');
+    // An anonymized account keeps its row and its old role; writing a new role
+    // onto it re-activates a deleted identity in every role-filtered view.
+    if (!targetUser || targetUser.deletedAt) return res.status(404).json({ message: 'User not found' });
     // A suspended account is not a role you can edit around: writing `role`
     // alone silently un-suspends it while its listings stay hidden and its
     // strikes stay at 3, so the strike backfill re-suspends it later. The
@@ -423,6 +450,14 @@ router.post('/users/:id/suspend', async (req, res) => {
     }
     const user = await User.findById(req.params.id);
     if (!user || user.deletedAt) return res.status(404).json({ message: 'User not found' });
+    // Suspending a peer administrator is the same platform lockout the
+    // self-suspension guard above prevents, reached from the other side of the
+    // table: one click disables a second admin and revokes their sessions.
+    if (user.role === 'admin') {
+      return res.status(409).json({
+        message: 'Another administrator cannot be suspended here. Demote the account first.',
+      });
+    }
 
     user.stats.strikes = 3; // Suspension threshold
     if (user.role !== 'suspended') user.previousRole = user.role;
@@ -563,6 +598,11 @@ router.post('/sellers/:id/review', async (req, res) => {
     if (!['reinstate', 'uphold'].includes(decision)) {
       return res.status(400).json({ message: 'decision must be reinstate or uphold' });
     }
+    // The note is stored on the seller's moderation record and shown to them;
+    // an unbounded body was persisted verbatim.
+    if (note.length > 1000) {
+      return res.status(400).json({ message: 'Note must be 1000 characters or fewer' });
+    }
 
     const user = await User.findById(id);
     if (!user || user.deletedAt) return res.status(404).json({ message: 'Seller not found' });
@@ -653,6 +693,27 @@ router.get('/listings', async (req, res) => {
 // DELETE /api/admin/listings/:id - Remove listing (admin override)
 router.delete('/listings/:id', async (req, res) => {
   try {
+    const existing = await Listing.findById(req.params.id).select('status adminDeletedAt adminDeletedBy');
+    if (!existing) return res.status(404).json({ message: 'Listing not found' });
+    // Removal is audited: a second click must not rewrite who removed it and
+    // when, which is exactly the evidence a dispute review relies on.
+    if (existing.status === 'deleted') {
+      return res.json({ message: 'Listing was already removed by admin' });
+    }
+    // A live auction is a promise to bidders whose card holds are binding. Taking
+    // the listing down mid-auction (the seller-facing DELETE already refuses
+    // this) leaves a close job that can crown a winner for a removed item.
+    const liveAuction = await Auction.findOne({
+      listing: existing._id,
+      status: { $in: ['active', 'scheduled'] },
+    }).select('_id');
+    if (liveAuction) {
+      return res.status(409).json({
+        message: 'This listing has a live auction. Cancel the auction before removing it.',
+        code: 'AUCTION_ACTIVE',
+      });
+    }
+
     // Soft delete. A hard delete orphaned transactions, payouts, returns,
     // carts, vendor rows, offers and reports that still reference the listing,
     // breaking buyer order history and seller payout views.
@@ -973,7 +1034,15 @@ router.post('/transactions/:id/refund', async (req, res) => {
 // POST /api/admin/auto-suspend - Check and auto-suspend users with 3+ strikes
 router.post('/auto-suspend', async (req, res) => {
   try {
-    const flaggedUsers = await User.find({ 'stats.strikes': { $gte: 3 }, role: { $ne: 'suspended' } });
+    // Account state is part of the filter, not a detail of the loop body: an
+    // anonymized row is not a seller to discipline, and an administrator is a
+    // platform lockout rather than a suspension. Privileged accounts need the
+    // explicit console decision (which refuses admins too).
+    const flaggedUsers = await User.find({
+      'stats.strikes': { $gte: 3 },
+      role: { $nin: ['suspended', 'admin'] },
+      deletedAt: null,
+    });
     let suspended = 0;
 
     for (const user of flaggedUsers) {

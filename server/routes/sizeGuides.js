@@ -123,8 +123,9 @@ router.get('/recommendations', auth, async (req, res) => {
 
 // GET /api/size-guides/:category - Get size guide for a specific category
 router.get('/:category', (req, res) => {
-  const { category } = req.params;
-  // Case-insensitive lookup
+  // Case- AND whitespace-insensitive lookup: a link built with a stray space
+  // (' Women ') used to answer 404 for a guide that exists.
+  const category = String(req.params.category || '').trim();
   const matchedKey = Object.keys(sizeGuides).find(
     k => k.toLowerCase() === category.toLowerCase()
   );
@@ -138,7 +139,8 @@ router.get('/:category', (req, res) => {
 
 // GET /api/size-guides/suggestions/:category/:size - Get size suggestions
 router.get('/suggestions/:category/:size', (req, res) => {
-  const { category, size } = req.params;
+  const { size } = req.params;
+  const category = String(req.params.category || '').trim();
   const matchedKey = Object.keys(sizeGuides).find(
     k => k.toLowerCase() === category.toLowerCase()
   );
@@ -194,6 +196,15 @@ router.post('/recommendations', auth, async (req, res) => {
       }
       measurements[field] = numeric;
     }
+    // With no measurement at all there is nothing to recommend from: the route
+    // used to answer a confident "M, 85%", which the client presented as a fit
+    // prediction. Ask for at least one measurement instead.
+    if (Object.keys(measurements).length === 0) {
+      return res.status(400).json({
+        message: 'Provide at least one measurement (bust, waist, hip, inseam, height or weight)',
+      });
+    }
+
     const { bust, waist, hip, inseam } = measurements;
 
     // Calculate recommended size based on measurements

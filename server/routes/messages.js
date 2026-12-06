@@ -271,15 +271,15 @@ router.get('/conversation/:userId', auth, async (req, res) => {
     const offers = [];
 
     for (const conv of conversations) {
-      // Deleted listings must not break the unified thread — skip that
-      // conversation but keep the rest of the thread intact.
-      if (!conv.listing) continue;
-
-      // Add messages with listing context
+      // A conversation whose listing was removed still belongs to this thread.
+      // Skipping it emptied the visible history while the inbox kept listing
+      // the thread (and its unread count was cleared by the mark-read pass), so
+      // the person opened a conversation that appeared to have been erased.
+      // The messages are returned with no listing context instead.
       conv.messages.forEach(msg => {
         allMessages.push({
           ...msg.toObject(),
-          listing: conv.listing,
+          listing: conv.listing || null,
           conversationId: conv._id
         });
       });
@@ -288,6 +288,9 @@ router.get('/conversation/:userId', auth, async (req, res) => {
       if (conv.listing && !allListings.find(l => l._id.toString() === conv.listing._id.toString())) {
         allListings.push(conv.listing);
       }
+
+      // Offers are listing-scoped; with the listing gone there is none to show.
+      if (!conv.listing) continue;
 
       // Get offers for this listing
       const offer = await Offer.findOne({

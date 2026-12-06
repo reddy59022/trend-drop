@@ -172,11 +172,16 @@ const Navbar = () => {
       const fetchUnread = async () => {
         try {
           const res = await api.get('/notifications?limit=1&unread=true');
-          // If we have an X-Total-Count header or similar mechanism
-          if (res.headers && res.headers['x-total-count']) {
+          // The list reports two numbers: X-Total-Count is the paged total of
+          // the filtered list (so a client can page it) and X-Unread-Count is
+          // the badge. Reading the paging total showed every notification the
+          // filter matched as "unread". Older servers only sent the total.
+          const unreadHeader = res.headers && (res.headers['x-unread-count']
+            || res.headers['x-total-count']);
+          if (unreadHeader) {
             // Non-numeric header values parse to NaN and would render a
             // "NaN" badge — fall back to 0.
-            setUnreadNotifications(parseInt(res.headers['x-total-count'], 10) || 0);
+            setUnreadNotifications(parseInt(unreadHeader, 10) || 0);
           } else if (res.data && res.data.unreadCount) {
             setUnreadNotifications(Number(res.data.unreadCount) || 0);
           }

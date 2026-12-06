@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
 const SellerBadge = require('../models/SellerBadge');
+const User = require('../models/User');
 const { auth } = require('../middleware/auth');
 const { computeSellerStats, tierForStats } = require('../utils/sellerStats');
 
@@ -58,6 +59,14 @@ router.get('/:userId', async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
       return res.status(400).json({ message: 'Invalid seller id' });
     }
+    // A deleted account is anonymized but its ObjectId still resolves here; the
+    // storefront badge (sales, rating, verified chip) must not keep serving a
+    // ghost profile. A user that simply has no badge still answers tier 'none'.
+    const owner = await User.findById(req.params.userId).select('deletedAt');
+    if (!owner || owner.deletedAt) {
+      return res.status(404).json({ message: 'Seller not found' });
+    }
+
     const badge = await SellerBadge.findOne({ userId: req.params.userId });
     
     if (!badge) {

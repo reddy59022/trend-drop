@@ -47,6 +47,16 @@ router.put('/preferences', auth, async (req, res) => {
       if (section === null || typeof section !== 'object' || Array.isArray(section)) {
         return res.status(400).json({ message: `${sectionName} must be an object` });
       }
+      // A misspelled switch used to be written and then dropped by the schema's
+      // strict subdocument, so the client believed it had turned price-drop
+      // alerts off while every alert kept arriving.
+      for (const field of Object.keys(section)) {
+        if (!Object.prototype.hasOwnProperty.call(fields, field)) {
+          return res.status(400).json({
+            message: `${sectionName}.${field} is not a supported preference`,
+          });
+        }
+      }
       for (const [field, expectedType] of Object.entries(fields)) {
         if (section[field] === undefined) continue;
         const value = section[field];
@@ -156,23 +166,34 @@ router.post('/push-token', auth, async (req, res) => {
       return res.status(400).json({ message: 'Push token must be a string' });
     }
 
+    // A token pasted with surrounding whitespace is the same device token; the
+    // registry (and the delete path) must agree, or unregistering the padded
+    // value silently leaves the device subscribed.
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      return res.status(400).json({ message: 'Push token is required' });
+    }
+
     // Store the device token in the push registry (clean, multi-device).
     // MobilePreferences.deviceInfo is also kept in sync for backward
     // compatibility with the app's preferences screen.
     await pushService.registerDevice(req.user._id, {
-      token,
+      token: cleanToken,
       platform,
       deviceId: deviceId || '',
       appVersion: req.body.appVersion || '',
     });
 
+    // Assign only the paths this route owns. Replacing the whole subdocument
+    // dropped the device OS version the preferences screen had stored, and the
+    // pushToken/deviceId keys are not schema paths at all — they were silently
+    // discarded while the response said the token had been registered.
+    const deviceSet = { 'deviceInfo.platform': platform };
+    if (req.body.appVersion !== undefined) deviceSet['deviceInfo.appVersion'] = req.body.appVersion;
     await MobilePreferences.findOneAndUpdate(
       { userId: req.user._id },
-      {
-        userId: req.user._id,
-        deviceInfo: { platform, appVersion: req.body.appVersion, pushToken: token, deviceId },
-      },
-      { new: true, upsert: true }
+      { $set: deviceSet, $setOnInsert: { userId: req.user._id } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
     );
 
     res.json({ message: 'Push token registered successfully' });
@@ -196,7 +217,13 @@ router.delete('/push-token', auth, async (req, res) => {
     if (typeof token !== 'string') {
       return res.status(400).json({ message: 'Push token must be a string' });
     }
-    await pushService.unregisterDevice(req.user._id, token);
+    // Registration trims the token, so removal has to trim it too: the padded
+    // value used to match no row while this route answered "unregistered".
+    const cleanToken = token.trim();
+    if (!cleanToken) {
+      return res.status(400).json({ message: 'Push token is required' });
+    }
+    await pushService.unregisterDevice(req.user._id, cleanToken);
     res.json({ message: 'Push token unregistered' });
   } catch (error) {
     if (Number.isInteger(error.status) && error.status >= 400 && error.status < 500) {

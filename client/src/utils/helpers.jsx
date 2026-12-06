@@ -211,7 +211,9 @@ export const convertAmount = (amount, fromCurrency, toCurrency) => {
 // rounds to £0.06 but must credit £0.05.
 export const convertAmountFloor = (amount, fromCurrency, toCurrency) => {
   const value = Number(amount);
-  if (!isFinite(value)) return value;
+  // Same contract as convertAmount: a non-numeric amount is zero, never NaN —
+  // this is the floor used for payout previews, which rendered "NaN" money.
+  if (!isFinite(value)) return 0;
   const from = currencies[fromCurrency] || currencies.USD;
   const to = currencies[toCurrency] || currencies.USD;
   const converted = (value / from.rate) * to.rate;
